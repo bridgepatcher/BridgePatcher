@@ -80,7 +80,7 @@ REAL_USER="${SUDO_USER:-${USER:-$(/usr/bin/id -un 2>/dev/null || echo "")}}"
 REAL_HOME="$HOME"
 LOCAL_HOST="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || echo "")"
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-    _sudo_home="$(/usr/bin/dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')"
+    _sudo_home="$(/usr/bin/dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | LC_ALL=C /usr/bin/awk '{print $2}')"
     [[ -n "$_sudo_home" && -d "$_sudo_home" ]] && REAL_HOME="$_sudo_home"
 fi
 
@@ -571,7 +571,7 @@ plist_read_data_b64() {
     local key_path="$2"
     [[ -f "$plist_path" ]] || return 1
     /usr/bin/plutil -extract "$key_path" xml1 -o - "$plist_path" 2>/dev/null |
-        /usr/bin/awk '{ends = ($0 ~ /<\/data>/)} /<data>/ {in_d=1; sub(/.*<data>/, "")} in_d {gsub(/[[:space:]]|<\/data>.*/, ""); out = out $0} ends {in_d=0} END {if (out != "") print out; else exit 1}'
+        LC_ALL=C /usr/bin/awk '{ends = ($0 ~ /<\/data>/)} /<data>/ {in_d=1; sub(/.*<data>/, "")} in_d {gsub(/[[:space:]]|<\/data>.*/, ""); out = out $0} ends {in_d=0} END {if (out != "") print out; else exit 1}'
 }
 
 # OpenCore security and boot settings of a config.plist: the part of an EFI that matters most
@@ -689,14 +689,14 @@ run_privileged_helper() {
     local disc_log="$priv_dir/efi_discovery.txt"
     : > "$disc_log"
     local -a efi_devs
-    efi_devs=(${(f)"$(/usr/sbin/diskutil list 2>/dev/null | /usr/bin/awk '/^[[:space:]]*[0-9]+:[[:space:]]+EFI[[:space:]]/ {print $NF}')"})
+    efi_devs=(${(f)"$(/usr/sbin/diskutil list 2>/dev/null | LC_ALL=C /usr/bin/awk '/^[[:space:]]*[0-9]+:[[:space:]]+EFI[[:space:]]/ {print $NF}')"})
 
     local dev info mounted mpoint tmp_mp
     for dev in "${efi_devs[@]}"; do
         [[ "$dev" == disk* ]] || continue
         info="$(/usr/sbin/diskutil info "$dev" 2>/dev/null || true)"
-        mounted="$(print -r -- "$info" | /usr/bin/awk -F': *' '/Mounted:/ {print $2; exit}')"
-        mpoint="$(print -r -- "$info" | /usr/bin/awk -F': *' '/Mount Point:/ {print $2; exit}')"
+        mounted="$(print -r -- "$info" | LC_ALL=C /usr/bin/awk -F': *' '/Mounted:/ {print $2; exit}')"
+        mpoint="$(print -r -- "$info" | LC_ALL=C /usr/bin/awk -F': *' '/Mount Point:/ {print $2; exit}')"
 
         if [[ "$mounted" == "Yes" && -n "$mpoint" && -d "$mpoint" ]]; then
             print -r -- "$dev: already mounted at $mpoint" >> "$disc_log"
@@ -1160,7 +1160,7 @@ collect_hardware() {
     real_model="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-product" || echo "")"
     [[ -z "$real_model" ]] && real_model="$reported_model"
     build_model="$(patcher_nvram_get Model || echo "Not set")"
-    reported_board="$(/usr/sbin/ioreg -l -p IODeviceTree -d 2 2>/dev/null | /usr/bin/awk -F'"' '/"board-id"/ {print $4; exit}')"
+    reported_board="$(/usr/sbin/ioreg -l -p IODeviceTree -d 2 2>/dev/null | LC_ALL=C /usr/bin/awk -F'"' '/"board-id"/ {print $4; exit}')"
     real_board="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-board" || echo "")"
     [[ -z "$real_board" ]] && real_board="${reported_board:-Unknown}"
 
@@ -1231,10 +1231,10 @@ collect_hardware() {
         print -r -- "CPU Leaf7 Features:  $(/usr/sbin/sysctl -n machdep.cpu.leaf7_features 2>/dev/null || echo "N/A")"
         print -r -- ""
         print -r -- "=== Graphics / Displays (from system_profiler) ==="
-        /usr/bin/awk '/^Graphics\/Displays:/ {in_sec=1; print; next} in_sec && /^[A-Za-z]/ {in_sec=0} in_sec {print}' "$STAGE_DIR/hardware/system_profiler.txt" 2>/dev/null || true
+        LC_ALL=C /usr/bin/awk '/^Graphics\/Displays:/ {in_sec=1; print; next} in_sec && /^[A-Za-z]/ {in_sec=0} in_sec {print}' "$STAGE_DIR/hardware/system_profiler.txt" 2>/dev/null || true
         print -r -- ""
         print -r -- "=== PCI Devices (Vendor:Device & Class) ==="
-        /usr/sbin/ioreg -l -w0 -c IOPCIDevice 2>/dev/null | /usr/bin/awk '
+        /usr/sbin/ioreg -l -w0 -c IOPCIDevice 2>/dev/null | LC_ALL=C /usr/bin/awk '
             /\+-o / {
                 if (name != "" && vid != "") {
                     printf "  %-28s vendor=%-8s device=%-8s class=%-10s ioname=%s\n", name, vid, did, cls, ioname
@@ -1529,7 +1529,7 @@ collect_efi() {
     for vol in /Volumes/*; do
         [[ -d "$vol" ]] || continue
         if [[ -d "$vol/EFI/OC" || -n "$(print -r -- "$vol"/opencore-*.txt(N) "$vol"/EFI/OC/opencore-*.txt(N))" ]]; then
-            vol_dev="$(/usr/sbin/diskutil info "$vol" 2>/dev/null | /usr/bin/awk -F': *' '/Device Identifier:/ {print $2; exit}')"
+            vol_dev="$(/usr/sbin/diskutil info "$vol" 2>/dev/null | LC_ALL=C /usr/bin/awk -F': *' '/Device Identifier:/ {print $2; exit}')"
             if [[ -n "$vol_dev" && -n "${captured_devs[$vol_dev]:-}" ]]; then
                 continue
             fi
@@ -1627,7 +1627,7 @@ collect_unified_logs() {
     # Cap boot-level kernel window at 24h on long-uptime Macs
     local -a boot_win_args=(--last boot)
     local boot_sec now_sec age_sec
-    boot_sec="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null | /usr/bin/awk -F'sec = |,' '{print $2}')"
+    boot_sec="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null | LC_ALL=C /usr/bin/awk -F'sec = |,' '{print $2}')"
     now_sec="$(/bin/date +%s)"
     if [[ "$boot_sec" == <-> && "$now_sec" == <-> ]]; then
         age_sec=$(( now_sec - boot_sec ))
@@ -1863,13 +1863,13 @@ summarize_panic_report() {
 detect_find_my_and_activation_lock() {
     local nvram_out al
     if nvram_out="$(/usr/sbin/nvram -p 2>/dev/null)" && [[ -n "$nvram_out" ]]; then
-        if print -r -- "$nvram_out" | /usr/bin/awk -F'\t' '$1 == "fmm-mobileme-token-FMM" {found=1} END {exit !found}'; then
+        if print -r -- "$nvram_out" | LC_ALL=C /usr/bin/awk -F'\t' '$1 == "fmm-mobileme-token-FMM" {found=1} END {exit !found}'; then
             FIND_MY_STATUS="enabled (Find My Mac token is set in NVRAM)"
         else
             FIND_MY_STATUS="disabled (no Find My Mac token in NVRAM)"
         fi
     fi
-    al="$(/usr/bin/awk -F': *' '/Activation Lock Status:/ {print $2; exit}' "$STAGE_DIR/hardware/system_profiler.txt" 2>/dev/null)"
+    al="$(LC_ALL=C /usr/bin/awk -F': *' '/Activation Lock Status:/ {print $2; exit}' "$STAGE_DIR/hardware/system_profiler.txt" 2>/dev/null)"
     if [[ -n "$al" ]]; then
         ACTIVATION_LOCK_STATUS="$al"
     else
@@ -1883,7 +1883,7 @@ collect_t2_research() {
 
     /usr/sbin/system_profiler -timeout 20 SPiBridgeDataType 2>&1 | sanitize_text > "$STAGE_DIR/t2/ibridge.txt" || true
     local fw
-    fw="$(/usr/bin/awk -F': *' '/Firmware Version:/ {print $2; exit}' "$STAGE_DIR/t2/ibridge.txt" 2>/dev/null)"
+    fw="$(LC_ALL=C /usr/bin/awk -F': *' '/Firmware Version:/ {print $2; exit}' "$STAGE_DIR/t2/ibridge.txt" 2>/dev/null)"
     [[ -n "$fw" ]] && T2_BRIDGE_FIRMWARE="$fw"
     detect_find_my_and_activation_lock
 
@@ -2355,7 +2355,7 @@ main() {
     print -r -- "Diagnostic bundle ready:"
     local arch sz_human
     for arch in "${OUTPUT_ARCHIVES[@]}"; do
-        sz_human="$(/bin/ls -lh "$arch" 2>/dev/null | /usr/bin/awk '{print $5}')"
+        sz_human="$(/bin/ls -lh "$arch" 2>/dev/null | LC_ALL=C /usr/bin/awk '{print $5}')"
         print -r -- "  $arch ($sz_human)"
     done
     print -r -- ""
