@@ -166,6 +166,8 @@ To run the project from source, see here: [Build and run from source](./SOURCE.m
     * fix Unsupported Mantissa speed kernel panics on T2 MacBooks
 * [laobamac](https://github.com/laobamac)
     * [SimpleHDA](https://github.com/laobamac/SimpleHDA), which restores audio on macOS 26 Tahoe for the iMac19,1 and iMac19,2 without root patching (downloaded from laobamac's releases while building OpenCore, not bundled)
+* [cook0001](https://github.com/cook0001)
+    * [diagnostics collector for T2 research](https://github.com/cook0001/T2-OCLP-RnD), which BridgePatcher's diagnostics collector is based on
 <!-- credit-autofix: new contributors are added above this line -->
 * [EduCovas](https://github.com/covasedu)
   * macOS Tahoe patch set
