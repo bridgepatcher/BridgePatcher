@@ -2055,7 +2055,7 @@ generate_summary_and_manifest() {
         [[ -n "$safe_stage" ]] && print -r -- "- Reported Stage: $safe_stage"
         [[ -n "$safe_note" ]] && print -r -- "- User Note: $safe_note"
         print -r -- ""
-        print -r -- "## System Snapshot"
+        print -r -- "## Running System (the macOS the collector ran on)"
         print -r -- ""
         print -r -- "- Real Mac Model: \`$real_model\` (Reported SMBIOS: \`$reported_model\`, Build Model: \`$build_model\`)"
         print -r -- "- macOS: \`$os_ver ($os_build)\` / XNU \`$xnu_rel\`"
@@ -2064,7 +2064,7 @@ generate_summary_and_manifest() {
         print -r -- "- SIP: $sip_line"
         print -r -- "- Authenticated Root: $auth_root_line"
         print -r -- ""
-        print -r -- "## Panic Install"
+        print -r -- "## Panic Install (the macOS picked as the one that had the kernel panic)"
         print -r -- ""
         if [[ $OFFLINE_CAPTURED -eq 1 ]]; then
             print -r -- "- Volume: \`$safe_target\` ($OFFLINE_MACOS)"
