@@ -67,6 +67,10 @@ T2_BRIDGE_FIRMWARE="unknown"
 T2_LATEST_PANIC=""
 FIND_MY_STATUS="unknown"
 ACTIVATION_LOCK_STATUS="unknown"
+OFFLINE_MACOS=""
+OFFLINE_DRIVE=""
+OFFLINE_ENCRYPTION=""
+OFFLINE_VERIFY=""
 SPLIT_MODE=0
 typeset -a OUTPUT_ARCHIVES
 typeset -a SECTION_STATUSES
@@ -768,6 +772,17 @@ run_privileged_helper() {
             [[ -f "$df" && -r "$df" ]] || continue
             /bin/cp "$df" "$priv_dir/offline_diag/${df:t}" 2>/dev/null || true
         done
+
+        # Read-only file system check of the panic install, the verify half of Disk Utility's
+        # First Aid (diskutil verifyVolume never repairs)
+        local vv
+        typeset -U verify_vols=("$offline_target" "$data_root")
+        for vv in "${verify_vols[@]}"; do
+            print -r -- "=== diskutil verifyVolume $vv ===" >> "$priv_dir/offline_verify.txt"
+            /usr/sbin/diskutil verifyVolume "$vv" >> "$priv_dir/offline_verify.txt" 2>&1
+            print -r -- "exit code: $?" >> "$priv_dir/offline_verify.txt"
+            print -r -- "" >> "$priv_dir/offline_verify.txt"
+        done
     fi
 
     exit 0
@@ -825,6 +840,9 @@ prompt_panic_volume() {
             label="${vol:t} (macOS ${ver})"
         elif [[ -d "$vol/Library/Logs/DiagnosticReports" || -d "$vol/Users" ]]; then
             label="${vol:t} (data volume)"
+        elif /usr/sbin/diskutil info "$vol" 2>/dev/null | /usr/bin/grep -qE 'Type \(Bundle\): +apfs|File System Personality: +APFS'; then
+            # An APFS volume without macOS, ie. an install that never finished: still worth a drive report
+            label="${vol:t} (APFS, no macOS found)"
         else
             continue
         fi
@@ -1813,8 +1831,65 @@ collect_offline_target() {
         done
     fi
 
+    collect_offline_drive_report "$sys_root" "$data_root"
+
     OFFLINE_CAPTURED=1
     record_section "offline_target" "ok" "patcher_logs=$off_logs diag=$off_diags var_log=$off_vars"
+}
+
+# Report on the drive of the panic install: which disk it is on and how it is connected, its
+# APFS container and volume group, encryption / FileVault state and crypto users, and the
+# read-only file system check the privileged helper ran on it (if admin access was given).
+collect_offline_drive_report() {
+    local sys_root="$1"
+    local data_root="$2"
+    local v info container
+    typeset -U vols=("$sys_root" "$data_root")
+
+    local sv="$sys_root/System/Library/CoreServices/SystemVersion.plist"
+    if [[ -f "$sv" ]]; then
+        OFFLINE_MACOS="macOS $(plist_read_key "$sv" "ProductVersion" || echo "unknown") ($(plist_read_key "$sv" "ProductBuildVersion" || echo "unknown build"))"
+    else
+        OFFLINE_MACOS="no macOS found on the volume"
+    fi
+
+    {
+        print -r -- "Panic install: $sys_root"
+        print -r -- "System: $OFFLINE_MACOS"
+        for v in "${vols[@]}"; do
+            print -r -- ""
+            print -r -- "=== diskutil info $v ==="
+            /usr/sbin/diskutil info "$v" 2>&1 || true
+            print -r -- ""
+            print -r -- "=== diskutil apfs listCryptoUsers $v ==="
+            /usr/sbin/diskutil apfs listCryptoUsers "$v" 2>&1 || true
+        done
+        container="$(/usr/sbin/diskutil info "$sys_root" 2>/dev/null | LC_ALL=C /usr/bin/awk -F': *' '/APFS Container:/ {print $2; exit}')"
+        if [[ -n "$container" ]]; then
+            print -r -- ""
+            print -r -- "=== diskutil apfs list $container ==="
+            /usr/sbin/diskutil apfs list "$container" 2>&1 || true
+        fi
+    } | sanitize_text > "$STAGE_DIR/offline_target/drive_info.txt"
+
+    # Summary values: the system volume tells the disk, the data volume the encryption state
+    info="$(/usr/sbin/diskutil info "$sys_root" 2>/dev/null)"
+    OFFLINE_DRIVE="$(print -r -- "$info" | LC_ALL=C /usr/bin/awk -F': *' '
+        /Device Identifier:/ {dev=$2} /Protocol:/ {proto=$2} /Device Location:/ {loc=$2}
+        END {s=dev; if (proto != "") s=s ", " proto; if (loc != "") s=s ", " loc; print s}')"
+    info="$(/usr/sbin/diskutil info "$data_root" 2>/dev/null)"
+    OFFLINE_ENCRYPTION="$(print -r -- "$info" | LC_ALL=C /usr/bin/awk -F': *' '
+        /^ *(FileVault|Encrypted|Locked):/ {k=$1; sub(/^ */, "", k); s=s (s == "" ? "" : ", ") k " " $2}
+        END {print s}')"
+
+    if [[ -s "$WORK_DIR/privileged/offline_verify.txt" ]]; then
+        sanitize_text < "$WORK_DIR/privileged/offline_verify.txt" > "$STAGE_DIR/offline_target/verify_volume.txt"
+        OFFLINE_VERIFY="$(LC_ALL=C /usr/bin/awk '/^=== / {vol=$0; sub(/^=== diskutil verifyVolume /, "", vol); sub(/ ===$/, "", vol)}
+            /^exit code: / {res = res (res == "" ? "" : "; ") vol ": " ($3 == "0" ? "OK" : "FAILED (" last ")")}
+            NF && !/^exit code: / && !/^=== / {last=$0} END {print res}' "$WORK_DIR/privileged/offline_verify.txt")"
+    else
+        OFFLINE_VERIFY="not run (needs admin access)"
+    fi
 }
 
 # Panic summary for T2 research: for every staged panic report, the panic line, whether it
@@ -1988,7 +2063,18 @@ generate_summary_and_manifest() {
         print -r -- "- Root Patch Status: \`$root_patch_ver\`"
         print -r -- "- SIP: $sip_line"
         print -r -- "- Authenticated Root: $auth_root_line"
-        [[ $OFFLINE_CAPTURED -eq 1 ]] && print -r -- "- Offline Target Volume: \`$safe_target\`"
+        print -r -- ""
+        print -r -- "## Panic Install"
+        print -r -- ""
+        if [[ $OFFLINE_CAPTURED -eq 1 ]]; then
+            print -r -- "- Volume: \`$safe_target\` ($OFFLINE_MACOS)"
+            print -r -- "- Drive: ${OFFLINE_DRIVE:-unknown}"
+            print -r -- "- Encryption: ${OFFLINE_ENCRYPTION:-unknown}"
+            print -r -- "- File system check: $OFFLINE_VERIFY"
+            print -r -- "- Details: \`offline_target/drive_info.txt\`, \`offline_target/verify_volume.txt\`"
+        else
+            print -r -- "- The macOS running now (or not specified)"
+        fi
         print -r -- ""
         print -r -- "## T2 / SEP Snapshot"
         print -r -- ""
@@ -2035,6 +2121,7 @@ generate_summary_and_manifest() {
         print -r -- "Root Patches: $root_patch_ver"
         print -r -- "SIP: $sip_line | AuthRoot: $auth_root_line"
         print -r -- "Find My Mac: $FIND_MY_STATUS | Activation Lock: $ACTIVATION_LOCK_STATUS"
+        [[ $OFFLINE_CAPTURED -eq 1 ]] && print -r -- "Panic install: $OFFLINE_MACOS on ${OFFLINE_DRIVE:-unknown drive} | check: $OFFLINE_VERIFY"
         [[ -n "$safe_stage" ]] && print -r -- "Stage: $safe_stage"
         [[ -n "$safe_note" ]] && print -r -- "Note: $safe_note"
         print -r -- "\`\`\`"
@@ -2066,6 +2153,13 @@ generate_summary_and_manifest() {
         print -r -- "  \"issue\": {"
         print -r -- "    \"stage\": \"$(json_escape "$safe_stage")\","
         print -r -- "    \"note\": \"$(json_escape "$safe_note")\""
+        print -r -- "  },"
+        print -r -- "  \"panic_install\": {"
+        print -r -- "    \"volume\": \"$(json_escape "$safe_target")\","
+        print -r -- "    \"macos\": \"$(json_escape "$OFFLINE_MACOS")\","
+        print -r -- "    \"drive\": \"$(json_escape "$OFFLINE_DRIVE")\","
+        print -r -- "    \"encryption\": \"$(json_escape "$OFFLINE_ENCRYPTION")\","
+        print -r -- "    \"file_system_check\": \"$(json_escape "$(sanitize_string "$OFFLINE_VERIFY")")\""
         print -r -- "  },"
         print -r -- "  \"t2\": {"
         print -r -- "    \"bridge_firmware\": \"$(json_escape "$T2_BRIDGE_FIRMWARE")\","

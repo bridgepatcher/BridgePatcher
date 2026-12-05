@@ -46,6 +46,12 @@ Run `zsh ./Collect-BridgePatcher-Diagnostics.command --help` for all options.
   boot-args, csr-active-config)
 - Logs: kernel panics and crash reports, `/var/log`, macOS unified logs (with a slice for
   SEP / AppleKeyStore / bridgeOS messages)
+- Panic install (when you pick one): its panic reports and logs, plus a drive report in
+  `offline_target/drive_info.txt`: the disk and how it's connected, the APFS container and volume
+  group, FileVault / encryption state and crypto users. With admin access the collector also runs
+  a read-only file system check (`diskutil verifyVolume`, the check half of Disk Utility's First
+  Aid, without repairing) and saves it in `offline_target/verify_volume.txt`. APFS volumes without
+  macOS (an install that never finished) can be picked too.
 - `t2/`: the T2 bridge firmware version, Find My Mac and Activation Lock status, and a panic
   summary listing, for every panic report, the panic line, whether it names the SEP, AppleKeyStore
   or bridgeOS, and the kexts in its backtrace
