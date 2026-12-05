@@ -51,17 +51,18 @@ Run `zsh ./Collect-BridgePatcher-Diagnostics.command --help` for all options.
 
 ## Privacy
 
-Before packaging, the collector removes ROM and UUIDs, serial numbers of USB devices and disks,
-Find My tokens, MAC addresses, Wi-Fi network names and passwords, email addresses, the computer name
-and `/Users/<name>` paths.
+Before packaging, the collector removes MAC addresses, Find My tokens, Wi-Fi network names and
+passwords, email addresses, the computer name and `/Users/<name>` paths.
 
-It keeps some identifiers on purpose, because the T2 research depends on them: the Mac's own serial
-number and MLB, the spoofed serial NVRAM variables (`BridgePatcher-Spoofed-SN/MLB`, including a
-custom serial number entered in BridgePatcher) and OpenCore's `ApECID`. Instead of the Find My tokens,
-the bundle says whether Find My Mac is on and whether the Mac is Activation Locked. Because the
-bundle contains the Mac's serial number, share it privately rather than posting it publicly. Please unzip the bundle and look through it before you share
-it anyway: no automatic filter catches everything. The optional `--sysdiagnose` archive is **not**
-redacted.
+It keeps hardware identifiers on purpose, because the T2 research depends on them: serial numbers
+(the Mac's, the MLB, USB devices and disks), ROM, UUIDs, the spoofed serial NVRAM variables
+(`BridgePatcher-Spoofed-SN/MLB`, including a custom serial number entered in BridgePatcher) and
+OpenCore's `ApECID`. Instead of the Find My tokens, the bundle says whether Find My Mac is on and
+whether the Mac is Activation Locked. Because the bundle contains these identifiers, share it
+privately rather than posting it publicly.
+
+Please unzip the bundle and look through it before you share it anyway: no automatic filter catches
+everything. The optional `--sysdiagnose` archive is **not** redacted.
 
 ## Credits
 

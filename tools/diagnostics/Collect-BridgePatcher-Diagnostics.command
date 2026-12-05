@@ -247,23 +247,9 @@ sanitize_text() {
             }
         }
 
-        # Hardware, host, and platform identifiers (guarded with index() so huge ioreg hex lines stay O(N))
-        if (index(line, "Serial") > 0 || index(line, "serial") > 0) {
-            # The serial numbers of the Mac itself ("Serial Number (system)", IOPlatformSerialNumber,
-            # serial-number, MLB) are kept on purpose: T2 research depends on them. Serial
-            # numbers of USB devices, disks and other peripherals are still redacted.
-            gsub(/Serial Number:[[:space:]]*.*/, "Serial Number: [REDACTED]", line)
-            gsub(/"kUSBSerialNumberString"[[:space:]]*=[[:space:]]*"[^"]*"/, "\"kUSBSerialNumberString\" = \"[REDACTED]\"", line)
-            gsub(/"USB Serial Number"[[:space:]]*=[[:space:]]*"[^"]*"/, "\"USB Serial Number\" = \"[REDACTED]\"", line)
-        }
-        if (index(line, "UUID") > 0 || index(line, "UDID") > 0 || index(line, "uuid_sha1") > 0 || index(line, "system-id") > 0) {
-            gsub(/Hardware UUID:.*/, "Hardware UUID: [REDACTED]", line)
-            gsub(/Provisioning UDID:.*/, "Provisioning UDID: [REDACTED]", line)
-            gsub(/Platform UUID:.*/, "Platform UUID: [REDACTED]", line)
-            gsub(/"IOPlatformUUID"[[:space:]]*=[[:space:]]*[^,;)}]+/, "\"IOPlatformUUID\" = \"[REDACTED]\"", line)
-            gsub(/"system-id"[[:space:]]*=[[:space:]]*<[^>]+>/, "\"system-id\" = <[REDACTED]>", line)
-            gsub(/\047uuid_sha1\047:[[:space:]]*\047[^\047]*\047/, "\047uuid_sha1\047: \047[REDACTED]\047", line)
-        }
+        # Hardware identifiers are kept on purpose, T2 research depends on them: serial numbers
+        # (of the Mac, MLB, USB devices and disks), ROM, SystemUUID, Hardware UUID, Provisioning
+        # UDID, IOPlatformUUID and system-id. Host and personal identifiers below are redacted.
         if (index(line, "Name:") > 0 || index(line, "Network") > 0) {
             gsub(/Computer Name:[[:space:]]*.*/, "Computer Name: [REDACTED]", line)
             gsub(/User Name:[[:space:]]*.*/, "User Name: [REDACTED]", line)
@@ -281,13 +267,6 @@ sanitize_text() {
         if (index(line, "fmm-") > 0 || index(line, "bluetooth") > 0 || index(line, "SerialNumber") > 0) {
             if (match(line, /(fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo)/)) {
                 line = substr(line, 1, RSTART + RLENGTH - 1) " [REDACTED]"
-            }
-        }
-        if (index(line, "ROM") > 0 || index(line, "SystemUUID") > 0) {
-            if (line ~ /(^|[[:space:]])(ROM|SystemUUID)[[:space:]]*[:=]/) {
-                if (match(line, /(ROM|SystemUUID)[[:space:]]*[:=]/)) {
-                    line = substr(line, 1, RSTART + RLENGTH - 1) " [REDACTED]"
-                }
             }
         }
 
@@ -357,7 +336,7 @@ sanitize_plist_xml() {
         in_data = 0
         hex2 = "[0-9A-Fa-f][0-9A-Fa-f]"
         mac_re = hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2
-        sensitive_re = "<key>(IOPlatformUUID|system-id|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
+        sensitive_re = "<key>(IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
     }
     in_data {
         if ($0 ~ /<\/data>/) {
@@ -401,18 +380,8 @@ sanitize_config_plist() {
     local dst="$1"
     [[ -f "$dst" ]] || return 0
 
-    local pb="/usr/libexec/PlistBuddy"
-    local -a keys_to_delete=(
-        ":PlatformInfo:Generic:SystemUUID"
-        ":PlatformInfo:Generic:ROM"
-        ":PlatformInfo:SMBIOS:SystemUUID"
-        ":PlatformInfo:DataHub:SystemUUID"
-    )
-    local k
-    for k in "${keys_to_delete[@]}"; do
-        "$pb" -c "Delete ${k}" "$dst" 2>/dev/null || true
-    done
-
+    # PlatformInfo (serial numbers, MLB, ROM, SystemUUID) and ApECID are kept on purpose for
+    # T2 research; only MAC addresses, Wi-Fi and Find My data are scrubbed from the XML.
     local tmp_xml="${dst}.sanitized"
     if /usr/bin/plutil -convert xml1 -o "$tmp_xml" "$dst" 2>/dev/null; then
         sanitize_plist_xml < "$tmp_xml" > "${tmp_xml}.2" && /bin/mv "${tmp_xml}.2" "$dst"
@@ -2001,10 +1970,10 @@ generate_summary_and_manifest() {
         print -r -- "## Automatic Privacy Redaction"
         print -r -- ""
         print -r -- "Before packaging, the collector automatically scrubbed:"
-        print -r -- "- ROM, SystemUUID, Hardware UUID, Provisioning UDID, IOPlatformUUID, serial numbers of USB devices and disks"
-        print -r -- "- Kept on purpose for T2 research: the Mac's serial number and MLB, spoofed serial NVRAM variables, OpenCore ApECID"
-        print -r -- "- MAC addresses, USB serial numbers, FindMy/iCloud/Bluetooth NVRAM tokens"
+        print -r -- "- MAC addresses, FindMy/iCloud/Bluetooth NVRAM tokens, computer and user names"
         print -r -- "- Wi-Fi SSIDs/BSSIDs/passphrases, email addresses, and local \`/Users/<username>\` paths (preserving \`/Users/Shared\`)"
+        print -r -- ""
+        print -r -- "Kept on purpose for T2 research: serial numbers (Mac, MLB, USB devices, disks), ROM, UUIDs, spoofed serial NVRAM variables and OpenCore ApECID. Share this bundle privately."
         print -r -- ""
         if [[ ${#WARNINGS[@]} -gt 0 ]]; then
             print -r -- "## Warnings"
@@ -2076,7 +2045,7 @@ generate_summary_and_manifest() {
         print -r -- "  \"redaction\": {"
         print -r -- "    \"enabled\": true,"
         print -r -- "    \"scope\": [\"text_logs\", \"config_plist\", \"ioreg_xml\"],"
-        print -r -- "    \"scrubbed_categories\": [\"peripheral_serial_numbers\", \"rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
+        print -r -- "    \"scrubbed_categories\": [\"mac_addresses\", \"findmy_icloud_tokens\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
         print -r -- "  },"
         print -r -- "  \"sections\": ["
         local idx=0 total=${#SECTION_STATUSES[@]} entry s_name s_stat s_det comma
@@ -2368,8 +2337,9 @@ main() {
         fi
     fi
     print -r -- ""
-    print -r -- "Privacy: ROM/UUIDs, MAC addresses, Wi-Fi SSIDs, emails and /Users/<username>"
-    print -r -- "paths were automatically redacted. The Mac's serial number and MLB are included."
+    print -r -- "Privacy: MAC addresses, Wi-Fi SSIDs, emails and /Users/<username> paths were"
+    print -r -- "automatically redacted. Serial numbers, MLB, ROM and UUIDs are included, so share"
+    print -r -- "the bundle privately."
     print -r -- "You can unzip and inspect the bundle before uploading."
 
     if [[ $REVEAL_OUTPUT -eq 1 && $HAS_GUI -eq 1 && ${#OUTPUT_ARCHIVES[@]} -gt 0 ]]; then
@@ -2380,7 +2350,7 @@ main() {
 Saved to:
 ${OUTPUT_ARCHIVES[1]}
 
-Personal identifiers (UUIDs, MAC addresses, Wi-Fi SSIDs, emails, usernames) were automatically redacted. The Mac's serial number and MLB are included. Attach the generated .zip file(s) to your GitHub issue."
+Personal identifiers (MAC addresses, Wi-Fi SSIDs, emails, usernames) were automatically redacted. Serial numbers, MLB, ROM and UUIDs are included, so share the bundle privately. Attach the generated .zip file(s) to your GitHub issue."
             /usr/bin/osascript - "$done_msg" <<'APPLESCRIPT' >/dev/null 2>&1 || true
 on run argv
     activate
