@@ -275,9 +275,10 @@ sanitize_text() {
             gsub("Address: " mac_dash_re, "Address: [REDACTED_MAC]", line)
         }
 
-        # NVRAM spoofed serial tokens (BridgePatcher-Spoofed-SN/MLB and those of legacy installs) / Find My / iCloud
-        if (index(line, "-Spoofed-") > 0 || index(line, "fmm-") > 0 || index(line, "bluetooth") > 0 || index(line, "SerialNumber") > 0) {
-            if (match(line, /([A-Za-z]+-Spoofed-(SN|MLB)|fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SystemSerialNumber|BoardSerialNumber)/)) {
+        # Find My / iCloud / Bluetooth NVRAM tokens. The spoofed serial NVRAM variables
+        # (BridgePatcher-Spoofed-SN/MLB) are kept on purpose: T2 research depends on them.
+        if (index(line, "fmm-") > 0 || index(line, "bluetooth") > 0 || index(line, "SerialNumber") > 0) {
+            if (match(line, /(fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SystemSerialNumber|BoardSerialNumber)/)) {
                 line = substr(line, 1, RSTART + RLENGTH - 1) " [REDACTED]"
             }
         }
@@ -355,7 +356,7 @@ sanitize_plist_xml() {
         in_data = 0
         hex2 = "[0-9A-Fa-f][0-9A-Fa-f]"
         mac_re = hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2
-        sensitive_re = "<key>(IOPlatformSerialNumber|IOPlatformUUID|serial-number|system-id|SystemSerialNumber|BoardSerialNumber|MLB|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|ApECID|[A-Za-z]+-Spoofed-SN|[A-Za-z]+-Spoofed-MLB|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
+        sensitive_re = "<key>(IOPlatformSerialNumber|IOPlatformUUID|serial-number|system-id|SystemSerialNumber|BoardSerialNumber|MLB|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
     }
     in_data {
         if ($0 ~ /<\/data>/) {
@@ -367,11 +368,6 @@ sanitize_plist_xml() {
         redact_next = 0
         if ($0 ~ /<string>.*<\/string>/) {
             sub(/<string>.*<\/string>/, "<string>[REDACTED]</string>")
-            print
-            next
-        }
-        if ($0 ~ /<integer>.*<\/integer>/) {
-            sub(/<integer>.*<\/integer>/, "<string>[REDACTED]</string>")
             print
             next
         }
@@ -415,11 +411,6 @@ sanitize_config_plist() {
         ":PlatformInfo:SMBIOS:SystemUUID"
         ":PlatformInfo:DataHub:SystemSerialNumber"
         ":PlatformInfo:DataHub:SystemUUID"
-        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${PATCHER_NVRAM_PREFIX}Spoofed-SN"
-        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${PATCHER_NVRAM_PREFIX}Spoofed-MLB"
-        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${LEGACY_NVRAM_PREFIX}Spoofed-SN"
-        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${LEGACY_NVRAM_PREFIX}Spoofed-MLB"
-        ":Misc:Security:ApECID"
     )
     local k
     for k in "${keys_to_delete[@]}"; do
@@ -618,23 +609,14 @@ plist_read_data_b64() {
 }
 
 # OpenCore security and boot settings of a config.plist: the part of an EFI that matters most
-# for T2 / SEP research. Read before sanitize_config_plist() removes ApECID, whose value is a
-# per-Mac identifier and so is only reported as set or not set.
+# for T2 / SEP research
 efi_security_summary() {
     local cfg="$1"
     local k v
-    for k in SecureBootModel Vault ScanPolicy DmgLoading; do
+    for k in SecureBootModel ApECID Vault ScanPolicy DmgLoading; do
         v="$(plist_read_key "$cfg" "Misc:Security:${k}" || echo "(not set)")"
         print -r -- "Misc/Security/${k}: ${v}"
     done
-    v="$(plist_read_key "$cfg" "Misc:Security:ApECID" || echo "")"
-    if [[ -z "$v" ]]; then
-        print -r -- "Misc/Security/ApECID: (not set)"
-    elif [[ "$v" == "0" ]]; then
-        print -r -- "Misc/Security/ApECID: 0"
-    else
-        print -r -- "Misc/Security/ApECID: set (value redacted)"
-    fi
     v="$(plist_read_key "$cfg" "NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C9F82:boot-args" || echo "(not set)")"
     print -r -- "NVRAM/boot-args: ${v}"
     v="$(plist_read_data_b64 "$cfg" "NVRAM.Add.7C436110-AB2A-4BBB-A880-FE41995C9F82.csr-active-config" || echo "(not set)")"
@@ -1996,7 +1978,7 @@ generate_summary_and_manifest() {
         print -r -- ""
         print -r -- "Before packaging, the collector automatically scrubbed:"
         print -r -- "- Serial numbers (system, board, USB), MLB, ROM, SystemUUID, Hardware UUID, Provisioning UDID, IOPlatformUUID"
-        print -r -- "- MAC addresses, USB serial numbers, FindMy/iCloud/Bluetooth NVRAM tokens, spoofed SN/MLB NVRAM variables, OpenCore ApECID"
+        print -r -- "- MAC addresses, USB serial numbers, FindMy/iCloud/Bluetooth NVRAM tokens"
         print -r -- "- Wi-Fi SSIDs/BSSIDs/passphrases, email addresses, and local \`/Users/<username>\` paths (preserving \`/Users/Shared\`)"
         print -r -- ""
         if [[ ${#WARNINGS[@]} -gt 0 ]]; then
@@ -2066,7 +2048,7 @@ generate_summary_and_manifest() {
         print -r -- "  \"redaction\": {"
         print -r -- "    \"enabled\": true,"
         print -r -- "    \"scope\": [\"text_logs\", \"config_plist\", \"ioreg_xml\"],"
-        print -r -- "    \"scrubbed_categories\": [\"serial_numbers\", \"mlb_rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"apecid\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
+        print -r -- "    \"scrubbed_categories\": [\"serial_numbers\", \"mlb_rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
         print -r -- "  },"
         print -r -- "  \"sections\": ["
         local idx=0 total=${#SECTION_STATUSES[@]} entry s_name s_stat s_det comma

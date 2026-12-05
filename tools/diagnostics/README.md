@@ -38,8 +38,8 @@ Run `zsh ./Collect-BridgePatcher-Diagnostics.command --help` for all options.
 - BridgePatcher: booted version and settings from NVRAM, installed app versions, root patch
   manifest, settings and logs (also those of installs from before the rename)
 - EFI: sanitized OpenCore `config.plist`, kext versions, OpenCore and Lilu logs, and `security.txt`
-  with the OpenCore security settings (SecureBootModel, Vault, ScanPolicy, DmgLoading, boot-args,
-  csr-active-config)
+  with the OpenCore security settings (SecureBootModel, ApECID, Vault, ScanPolicy, DmgLoading,
+  boot-args, csr-active-config)
 - Logs: kernel panics and crash reports, `/var/log`, macOS unified logs (with a slice for
   SEP / AppleKeyStore / bridgeOS messages)
 - `t2/`: the T2 bridge firmware version and a panic summary listing, for every panic report, the
@@ -50,9 +50,11 @@ Run `zsh ./Collect-BridgePatcher-Diagnostics.command --help` for all options.
 
 ## Privacy
 
-Before packaging, the collector removes serial numbers, MLB, ROM, UUIDs, OpenCore's ApECID, spoofed
-serial NVRAM variables, MAC addresses, Wi-Fi network names and passwords, email addresses, the
-computer name and `/Users/<name>` paths. Please unzip the bundle and look through it before you share
+Before packaging, the collector removes the Mac's own serial numbers, MLB, ROM and UUIDs, MAC
+addresses, Wi-Fi network names and passwords, email addresses, the computer name and `/Users/<name>`
+paths. It keeps the spoofed serial NVRAM variables (`BridgePatcher-Spoofed-SN/MLB`) and OpenCore's
+`ApECID` on purpose, because the T2 research depends on them. If you entered a custom serial number
+in BridgePatcher, it will be in the bundle. Please unzip the bundle and look through it before you share
 it anyway: no automatic filter catches everything. The optional `--sysdiagnose` archive is **not**
 redacted.
 
