@@ -1,14 +1,36 @@
 #!/bin/zsh
-# Collect-OCLP-Diagnostics.command
-# Standalone read-only diagnostic and log collector for OpenCore Legacy Patcher.
+# Collect-BridgePatcher-Diagnostics.command
+# Standalone read-only diagnostic and log collector for BridgePatcher, used for our own
+# research into booting newer macOS on T2 Macs (SEP / AppleKeyStore / bridgeOS).
 # Zero Python or Xcode Command Line Tools required; runs on macOS 10.13+ and RecoveryOS.
+#
+# Based on Collect-OCLP-Diagnostics.command (collector v1.0.3) written by cook0001  # branding: keep - original file name
+# (https://github.com/cook0001/T2-OCLP-RnD, tools/diagnostics), which is distributed under
+# the BSD 3-Clause licence of Dortania's OpenCore Legacy Patcher, see LICENSE.txt.
+# Adapted for BridgePatcher: its own NVRAM keys, root patch manifest, settings, logs and
+# app folders (with the paths of legacy installs as fallback), extra T2 / SEP collection.
 
 emulate -L zsh
 setopt NULL_GLOB
 
-SCRIPT_VERSION="1.0.3"
+SCRIPT_VERSION="1.0.3-bp1"
 SCRIPT_PATH="${0:A}"
 SCRIPT_DIR="${SCRIPT_PATH:h}"
+
+# Mirrors bridgepatcher/constants.py and bridgepatcher/support/{global_settings,logging_handler}.py
+PATCHER_NVRAM_GUID="4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102"
+PATCHER_NVRAM_PREFIX="BridgePatcher-"
+LEGACY_NVRAM_PREFIX="OCLP-"  # branding: legacy - NVRAM prefix of legacy installs
+ROOT_PATCH_MANIFEST="/System/Library/CoreServices/BridgePatcher.plist"
+ROOT_PATCH_MANIFEST_VERSION_KEY="BridgePatcher"
+LEGACY_ROOT_PATCH_MANIFEST="/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist"
+LEGACY_ROOT_PATCH_MANIFEST_VERSION_KEY="OpenCore Legacy Patcher"  # branding: keep - manifest key of legacy installs
+SETTINGS_PLIST="/Users/Shared/.com.bridgepatcher.bridgepatcher.plist"
+LEGACY_SETTINGS_PLIST="/Users/Shared/.com.dortania.opencore-legacy-patcher.plist"
+APP_INSTALL_DIRECTORY="/Library/Application Support/albert-mueller/BridgePatcher"
+LEGACY_APP_INSTALL_DIRECTORY="/Library/Application Support/albert-mueller/OpenCore-Patcher-T2"
+LEGACY_DORTANIA_INSTALL_DIRECTORY="/Library/Application Support/Dortania"
+METALLIB_INSTALL_PATH="/Library/Application Support/Pyquick/MetallibSupportPkg"
 
 OUT_DIR=""
 TARGET_VOL=""
@@ -39,6 +61,10 @@ PANIC_COUNT=0
 APP_LOG_COUNT=0
 VAR_LOG_COUNT=0
 OFFLINE_CAPTURED=0
+T2_PANIC_TOTAL=0
+T2_PANIC_SEP=0
+T2_BRIDGE_FIRMWARE="unknown"
+T2_LATEST_PANIC=""
 SPLIT_MODE=0
 typeset -a OUTPUT_ARCHIVES
 typeset -a SECTION_STATUSES
@@ -58,9 +84,9 @@ fi
 
 usage() {
     cat <<'EOF'
-Usage: Collect-OCLP-Diagnostics.command [options]
+Usage: Collect-BridgePatcher-Diagnostics.command [options]
 
-Collects hardware specs, IORegistry dumps, OCLP state/logs, sanitized EFI configs,
+Collects hardware specs, IORegistry dumps, BridgePatcher state/logs, sanitized EFI configs,
 kernel panics, crash reports, /var/log, macOS Unified Logs, and optional screenshots
 into a privacy-redacted zip archive.
 
@@ -127,6 +153,27 @@ nvram_get_clean() {
     val="${val%%\%00*}"
     val="${val//$'\r'/}"
     print -r -- "$val"
+}
+
+# BridgePatcher NVRAM variable (ie. "Version" -> BridgePatcher-Version), falling back to the
+# key legacy installs wrote before the rename
+patcher_nvram_get() {
+    nvram_get_clean "${PATCHER_NVRAM_GUID}:${PATCHER_NVRAM_PREFIX}$1" ||
+        nvram_get_clean "${PATCHER_NVRAM_GUID}:${LEGACY_NVRAM_PREFIX}$1"
+}
+
+# Prints the root patch manifest of a system root ("" for the booted system) and the key
+# holding the patcher version in it, separated by a tab. The manifest of legacy installs
+# is used when BridgePatcher's own one isn't present.
+root_patch_manifest_of() {
+    local sys_root="$1"
+    if [[ -f "${sys_root}${ROOT_PATCH_MANIFEST}" ]]; then
+        print -r -- "${sys_root}${ROOT_PATCH_MANIFEST}"$'\t'"${ROOT_PATCH_MANIFEST_VERSION_KEY}"
+    elif [[ -f "${sys_root}${LEGACY_ROOT_PATCH_MANIFEST}" ]]; then
+        print -r -- "${sys_root}${LEGACY_ROOT_PATCH_MANIFEST}"$'\t'"${LEGACY_ROOT_PATCH_MANIFEST_VERSION_KEY}"
+    else
+        return 1
+    fi
 }
 
 plist_read_key() {
@@ -228,9 +275,9 @@ sanitize_text() {
             gsub("Address: " mac_dash_re, "Address: [REDACTED_MAC]", line)
         }
 
-        # NVRAM & OCLP spoofed tokens / Find My / iCloud
-        if (index(line, "OCLP-Spoofed") > 0 || index(line, "fmm-") > 0 || index(line, "bluetooth") > 0 || index(line, "SerialNumber") > 0) {
-            if (match(line, /(OCLP-Spoofed-SN|OCLP-Spoofed-MLB|fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SystemSerialNumber|BoardSerialNumber)/)) {
+        # NVRAM spoofed serial tokens (BridgePatcher-Spoofed-SN/MLB and those of legacy installs) / Find My / iCloud
+        if (index(line, "-Spoofed-") > 0 || index(line, "fmm-") > 0 || index(line, "bluetooth") > 0 || index(line, "SerialNumber") > 0) {
+            if (match(line, /([A-Za-z]+-Spoofed-(SN|MLB)|fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SystemSerialNumber|BoardSerialNumber)/)) {
                 line = substr(line, 1, RSTART + RLENGTH - 1) " [REDACTED]"
             }
         }
@@ -308,7 +355,7 @@ sanitize_plist_xml() {
         in_data = 0
         hex2 = "[0-9A-Fa-f][0-9A-Fa-f]"
         mac_re = hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2
-        sensitive_re = "<key>(IOPlatformSerialNumber|IOPlatformUUID|serial-number|system-id|SystemSerialNumber|BoardSerialNumber|MLB|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|OCLP-Spoofed-SN|OCLP-Spoofed-MLB|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
+        sensitive_re = "<key>(IOPlatformSerialNumber|IOPlatformUUID|serial-number|system-id|SystemSerialNumber|BoardSerialNumber|MLB|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|ApECID|[A-Za-z]+-Spoofed-SN|[A-Za-z]+-Spoofed-MLB|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
     }
     in_data {
         if ($0 ~ /<\/data>/) {
@@ -320,6 +367,11 @@ sanitize_plist_xml() {
         redact_next = 0
         if ($0 ~ /<string>.*<\/string>/) {
             sub(/<string>.*<\/string>/, "<string>[REDACTED]</string>")
+            print
+            next
+        }
+        if ($0 ~ /<integer>.*<\/integer>/) {
+            sub(/<integer>.*<\/integer>/, "<string>[REDACTED]</string>")
             print
             next
         }
@@ -363,8 +415,11 @@ sanitize_config_plist() {
         ":PlatformInfo:SMBIOS:SystemUUID"
         ":PlatformInfo:DataHub:SystemSerialNumber"
         ":PlatformInfo:DataHub:SystemUUID"
-        ":NVRAM:Add:4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Spoofed-SN"
-        ":NVRAM:Add:4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Spoofed-MLB"
+        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${PATCHER_NVRAM_PREFIX}Spoofed-SN"
+        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${PATCHER_NVRAM_PREFIX}Spoofed-MLB"
+        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${LEGACY_NVRAM_PREFIX}Spoofed-SN"
+        ":NVRAM:Add:${PATCHER_NVRAM_GUID}:${LEGACY_NVRAM_PREFIX}Spoofed-MLB"
+        ":Misc:Security:ApECID"
     )
     local k
     for k in "${keys_to_delete[@]}"; do
@@ -553,6 +608,41 @@ APPLESCRIPT
     done
 }
 
+# Value of a data key of a plist, as the base64 text plutil prints for it
+plist_read_data_b64() {
+    local plist_path="$1"
+    local key_path="$2"
+    [[ -f "$plist_path" ]] || return 1
+    /usr/bin/plutil -extract "$key_path" xml1 -o - "$plist_path" 2>/dev/null |
+        /usr/bin/awk '{ends = ($0 ~ /<\/data>/)} /<data>/ {in_d=1; sub(/.*<data>/, "")} in_d {gsub(/[[:space:]]|<\/data>.*/, ""); out = out $0} ends {in_d=0} END {if (out != "") print out; else exit 1}'
+}
+
+# OpenCore security and boot settings of a config.plist: the part of an EFI that matters most
+# for T2 / SEP research. Read before sanitize_config_plist() removes ApECID, whose value is a
+# per-Mac identifier and so is only reported as set or not set.
+efi_security_summary() {
+    local cfg="$1"
+    local k v
+    for k in SecureBootModel Vault ScanPolicy DmgLoading; do
+        v="$(plist_read_key "$cfg" "Misc:Security:${k}" || echo "(not set)")"
+        print -r -- "Misc/Security/${k}: ${v}"
+    done
+    v="$(plist_read_key "$cfg" "Misc:Security:ApECID" || echo "")"
+    if [[ -z "$v" ]]; then
+        print -r -- "Misc/Security/ApECID: (not set)"
+    elif [[ "$v" == "0" ]]; then
+        print -r -- "Misc/Security/ApECID: 0"
+    else
+        print -r -- "Misc/Security/ApECID: set (value redacted)"
+    fi
+    v="$(plist_read_key "$cfg" "NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C9F82:boot-args" || echo "(not set)")"
+    print -r -- "NVRAM/boot-args: ${v}"
+    v="$(plist_read_data_b64 "$cfg" "NVRAM.Add.7C436110-AB2A-4BBB-A880-FE41995C9F82.csr-active-config" || echo "(not set)")"
+    print -r -- "NVRAM/csr-active-config (base64): ${v}"
+    v="$(plist_read_key "$cfg" "NVRAM:Add:${PATCHER_NVRAM_GUID}:${PATCHER_NVRAM_PREFIX}Version" || plist_read_key "$cfg" "NVRAM:Add:${PATCHER_NVRAM_GUID}:${LEGACY_NVRAM_PREFIX}Version" || echo "(not set)")"
+    print -r -- "Patcher version in EFI: ${v}"
+}
+
 capture_efi_tree_from() {
     local efi_root="$1"
     local tag="$2"
@@ -580,6 +670,7 @@ capture_efi_tree_from() {
         /bin/mkdir -p "$dst"
         if [[ -f "$efi_root/EFI/OC/config.plist" ]]; then
             /bin/cp "$efi_root/EFI/OC/config.plist" "$dst/config.plist" 2>/dev/null || true
+            efi_security_summary "$dst/config.plist" | sanitize_text > "$dst/security.txt"
             sanitize_config_plist "$dst/config.plist"
         fi
         {
@@ -629,7 +720,7 @@ run_privileged_helper() {
 
     local -a temp_mounts=()
     local mnt_root
-    mnt_root="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oclp-diag-efi.XXXXXX")"
+    mnt_root="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/bridgepatcher-diag-efi.XXXXXX")"
 
     cleanup_priv() {
         local mp
@@ -742,17 +833,18 @@ prompt_issue_context() {
             "Building or installing OpenCore EFI"
             "macOS installer download or USB creation"
             "Booting macOS (pre-login / kernel panic)"
+            "T2 Mac: SEP / AppleKeyStore / bridgeOS panic or hang"
             "Post-install root patching"
             "Graphics / Metal / OpenCL / Video acceleration"
             "Wi-Fi / Bluetooth / Audio / USB / Hardware"
             "GUI / Settings / Updater"
             "Other"
         )
-        ISSUE_STAGE="$(ui_choose_from_list "OCLP Diagnostics" "Where does the issue happen? (Optional — click Skip to leave blank)" "${stages[@]}")"
+        ISSUE_STAGE="$(ui_choose_from_list "BridgePatcher Diagnostics" "Where does the issue happen? (Optional — click Skip to leave blank)" "${stages[@]}")"
     fi
 
     if [[ -z "$ISSUE_NOTE" ]]; then
-        ISSUE_NOTE="$(ui_ask_text "OCLP Diagnostics" "Briefly describe what went wrong (optional — included in SUMMARY.md):")"
+        ISSUE_NOTE="$(ui_ask_text "BridgePatcher Diagnostics" "Briefly describe what went wrong (optional — included in SUMMARY.md):")"
     fi
 }
 
@@ -774,7 +866,7 @@ prompt_offline_target_if_recovery() {
     if [[ ${#candidates[@]} -gt 0 ]]; then
         candidates+=("Skip offline target volume")
         local picked
-        picked="$(ui_choose_from_list "OCLP Diagnostics (Recovery)" "Select an installed macOS volume to pull offline logs from:" "${candidates[@]}")"
+        picked="$(ui_choose_from_list "BridgePatcher Diagnostics (Recovery)" "Select an installed macOS volume to pull offline logs from:" "${candidates[@]}")"
         if [[ -n "$picked" && "$picked" != "Skip offline target volume" ]]; then
             TARGET_VOL="$picked"
         fi
@@ -819,8 +911,8 @@ With admin access, the collector will:
 - Mount unmounted EFI partitions read-only to copy sanitized config.plist & OpenCore logs (then unmount them back)
 - Capture kernel dmesg and protected /var/log entries
 
-If you click Skip, all standard hardware, OCLP, crash, and unified logs are still collected."
-        if ui_ask_yes_no "OCLP Diagnostics - Optional Admin Access" "$msg" "Grant Admin Access" "Skip"; then
+If you click Skip, all standard hardware, BridgePatcher, crash, and unified logs are still collected."
+        if ui_ask_yes_no "BridgePatcher Diagnostics - Optional Admin Access" "$msg" "Grant Admin Access" "Skip"; then
             do_elevate=1
         else
             log_msg "User skipped admin elevation; continuing with unprivileged read-only capture."
@@ -941,7 +1033,7 @@ capture_interactive_screenshots() {
         if [[ $NON_INTERACTIVE -eq 1 ]]; then
             break
         fi
-        if ! ui_ask_yes_no "OCLP Diagnostics - Screenshots" "Take another window or region screenshot?" "Take Another" "Done"; then
+        if ! ui_ask_yes_no "BridgePatcher Diagnostics - Screenshots" "Take another window or region screenshot?" "Take Another" "Done"; then
             break
         fi
     done
@@ -1004,7 +1096,7 @@ collect_screenshots() {
 
 Note: On macOS 10.15+, macOS may ask for Screen Recording permission for Terminal so other app windows appear. If only your wallpaper is captured, grant Terminal access in System Settings > Privacy & Security, or choose Attach existing photo."
             local picked
-            picked="$(ui_choose_from_list "OCLP Diagnostics - Screenshots" "$prompt_text" "${choices[@]}")"
+            picked="$(ui_choose_from_list "BridgePatcher Diagnostics - Screenshots" "$prompt_text" "${choices[@]}")"
             case "$picked" in
                 "Capture full screen (all displays)") effective_mode="full" ;;
                 "Select specific window or region") effective_mode="interactive" ;;
@@ -1019,7 +1111,7 @@ Note: On macOS 10.15+, macOS may ask for Screen Recording permission for Termina
             info_lines+=("Capture mode: full screen (all displays)")
             capture_fullscreen_displays
             if [[ $NON_INTERACTIVE -eq 0 ]]; then
-                if ui_ask_yes_no "OCLP Diagnostics - Attach Photos" "Also attach an existing screenshot or phone photo (e.g. boot/panic screen)?" "Attach File(s)" "No"; then
+                if ui_ask_yes_no "BridgePatcher Diagnostics - Attach Photos" "Also attach an existing screenshot or phone photo (e.g. boot/panic screen)?" "Attach File(s)" "No"; then
                     local extra_paths p
                     extra_paths="$(ui_pick_files "Select screenshots or photos to include:")"
                     while IFS= read -r p; do
@@ -1032,7 +1124,7 @@ Note: On macOS 10.15+, macOS may ask for Screen Recording permission for Termina
             info_lines+=("Capture mode: interactive selection/window")
             capture_interactive_screenshots
             if [[ $NON_INTERACTIVE -eq 0 ]]; then
-                if ui_ask_yes_no "OCLP Diagnostics - Attach Photos" "Also attach an existing screenshot or phone photo (e.g. boot/panic screen)?" "Attach File(s)" "No"; then
+                if ui_ask_yes_no "BridgePatcher Diagnostics - Attach Photos" "Also attach an existing screenshot or phone photo (e.g. boot/panic screen)?" "Attach File(s)" "No"; then
                     local extra_paths p
                     extra_paths="$(ui_pick_files "Select screenshots or photos to include:")"
                     while IFS= read -r p; do
@@ -1079,7 +1171,7 @@ collect_hardware() {
     reported_model="$(/usr/sbin/sysctl -n hw.model 2>/dev/null || echo "Unknown")"
     real_model="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-product" || echo "")"
     [[ -z "$real_model" ]] && real_model="$reported_model"
-    build_model="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Model" || echo "Not set")"
+    build_model="$(patcher_nvram_get Model || echo "Not set")"
     reported_board="$(/usr/sbin/ioreg -l -p IODeviceTree -d 2 2>/dev/null | /usr/bin/awk -F'"' '/"board-id"/ {print $4; exit}')"
     real_board="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-board" || echo "")"
     [[ -z "$real_board" ]] && real_board="${reported_board:-Unknown}"
@@ -1137,7 +1229,7 @@ collect_hardware() {
         print -r -- "=== Identity & OS ==="
         print -r -- "Real Mac Model:      $real_model"
         print -r -- "Reported SMBIOS:     $reported_model"
-        print -r -- "OCLP Build Model:    $build_model"
+        print -r -- "Build Model:    $build_model"
         print -r -- "Real Board ID:       $real_board"
         print -r -- "Reported Board ID:   ${reported_board:-Unknown}"
         print -r -- "macOS Version:       $os_ver ($os_build)"
@@ -1237,7 +1329,7 @@ collect_system_state() {
         print -r -- "=== Boot Args & Security NVRAM ==="
         print -r -- "boot-args:         $(nvram_get_clean "7C436110-AB2A-4BBB-A880-FE41995C9F82:boot-args" || echo "(not set)")"
         print -r -- "csr-active-config: $(nvram_get_clean "7C436110-AB2A-4BBB-A880-FE41995C9F82:csr-active-config" || echo "(not set)")"
-        print -r -- "OCLP-Settings:     $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Settings" || echo "(not set)")"
+        print -r -- "BridgePatcher-Settings: $(patcher_nvram_get Settings || echo "(not set)")"
         print -r -- ""
         print -r -- "=== Power Management (pmset -g) ==="
         /usr/bin/pmset -g 2>&1 || true
@@ -1305,26 +1397,55 @@ collect_system_state() {
     record_section "system" "ok" "elevated=$ELEVATED"
 }
 
-collect_oclp_state() {
-    log_msg "Collecting OCLP state, root patch manifest, KDKs, and patcher logs..."
-    /bin/mkdir -p "$STAGE_DIR/oclp/logs"
+# Newest patcher logs in a home folder: BridgePatcher's own, then those of legacy installs
+# (before the rename) and of Dortania's app, which T2 users sometimes run side by side.
+patcher_logs_in_home() {
+    local home="$1"
+    print -rl -- \
+        "$home"/Library/Logs/albert-mueller/BridgePatcher/BridgePatcher_*.log(N.om[1,10]) \
+        "$home"/Library/Logs/albert-mueller/OpenCore-Patcher-T2/*.log(N.om[1,5]) \
+        "$home"/Library/Logs/Dortania/OpenCore-Patcher*.log(N.om[1,5])
+}
+
+# Copies a patcher settings plist (ours, or the one of legacy installs) as sanitized XML
+copy_settings_plist() {
+    local src="$1"
+    local dst="$2"
+    [[ -f "$src" ]] || return 1
+    local tmp_xml="$WORK_DIR/settings.${RANDOM}.xml"
+    /usr/bin/plutil -convert xml1 -o "$tmp_xml" "$src" 2>/dev/null || return 1
+    sanitize_plist_xml < "$tmp_xml" | sanitize_text > "$dst"
+    /bin/rm -f "$tmp_xml"
+}
+
+collect_patcher_state() {
+    log_msg "Collecting BridgePatcher state, root patch manifest, KDKs, and patcher logs..."
+    /bin/mkdir -p "$STAGE_DIR/patcher/logs"
+
+    local manifest_info manifest_path
+    manifest_info="$(root_patch_manifest_of "" || echo "")"
+    manifest_path="${manifest_info%%$'\t'*}"
 
     {
-        print -r -- "=== Booted OpenCore / OCLP NVRAM ==="
-        print -r -- "OCLP-Version:      $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Version" || echo "(not set)")"
-        print -r -- "OCLP-Model:        $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Model" || echo "(not set)")"
-        print -r -- "OCLP-Settings:     $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Settings" || echo "(not set)")"
-        print -r -- "opencore-version:  $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:opencore-version" || echo "(not set)")"
-        print -r -- "oem-product:       $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-product" || echo "(not set)")"
-        print -r -- "oem-board:         $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-board" || echo "(not set)")"
-        print -r -- "boot-path:         $(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:boot-path" || echo "(not set)")"
+        print -r -- "=== Booted OpenCore / BridgePatcher NVRAM ==="
+        print -r -- "BridgePatcher-Version:  $(patcher_nvram_get Version || echo "(not set)")"
+        print -r -- "BridgePatcher-Model:    $(patcher_nvram_get Model || echo "(not set)")"
+        print -r -- "BridgePatcher-Settings: $(patcher_nvram_get Settings || echo "(not set)")"
+        print -r -- "opencore-version:       $(nvram_get_clean "${PATCHER_NVRAM_GUID}:opencore-version" || echo "(not set)")"
+        print -r -- "oem-product:            $(nvram_get_clean "${PATCHER_NVRAM_GUID}:oem-product" || echo "(not set)")"
+        print -r -- "oem-board:              $(nvram_get_clean "${PATCHER_NVRAM_GUID}:oem-board" || echo "(not set)")"
+        print -r -- "boot-path:              $(nvram_get_clean "${PATCHER_NVRAM_GUID}:boot-path" || echo "(not set)")"
         print -r -- ""
-        print -r -- "=== Installed OCLP App Bundles ==="
+        print -r -- "=== Installed Patcher App Bundles ==="
         local app_path aver abuild
         for app_path in \
+            "/Applications/BridgePatcher.app" \
+            "$REAL_HOME/Applications/BridgePatcher.app" \
+            "$APP_INSTALL_DIRECTORY/BridgePatcher.app" \
+            "/Applications/OpenCore-Patcher-T2.app" \
+            "$LEGACY_APP_INSTALL_DIRECTORY/OpenCore-Patcher-T2.app" \
             "/Applications/OpenCore-Patcher.app" \
-            "/Library/Application Support/Dortania/OpenCore-Patcher.app" \
-            "$REAL_HOME/Applications/OpenCore-Patcher.app"
+            "$LEGACY_DORTANIA_INSTALL_DIRECTORY/OpenCore-Patcher.app"
         do
             if [[ -d "$app_path" ]]; then
                 aver="$(plist_read_key "$app_path/Contents/Info.plist" "CFBundleShortVersionString" || echo "unknown")"
@@ -1333,51 +1454,46 @@ collect_oclp_state() {
             fi
         done
         print -r -- ""
-        print -r -- "=== /System/Library/CoreServices/OpenCore-Legacy-Patcher.plist ==="
-        if [[ -f "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" ]]; then
-            /usr/bin/plutil -p "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" 2>&1 || true
+        print -r -- "=== Root patch manifest ==="
+        if [[ -n "$manifest_path" ]]; then
+            print -r -- "$manifest_path"
+            /usr/bin/plutil -p "$manifest_path" 2>&1 || true
         else
             print -r -- "Not present (root patches not applied or volume sealed)"
         fi
         print -r -- ""
         print -r -- "=== /Library/Developer/KDKs ==="
         /bin/ls -la /Library/Developer/KDKs 2>&1 || true
-        print -r -- ""
-        print -r -- "=== /Library/Application Support/Dortania ==="
-        /bin/ls -la "/Library/Application Support/Dortania" 2>&1 || true
-        print -r -- ""
-        print -r -- "=== /Library/Application Support/Dortania/MetallibSupportPkg ==="
-        /bin/ls -la "/Library/Application Support/Dortania/MetallibSupportPkg" 2>&1 || true
-    } | sanitize_text > "$STAGE_DIR/oclp/oclp_state.txt"
+        local d
+        for d in "$APP_INSTALL_DIRECTORY" "$LEGACY_APP_INSTALL_DIRECTORY" "$LEGACY_DORTANIA_INSTALL_DIRECTORY" \
+                 "$METALLIB_INSTALL_PATH" "$LEGACY_DORTANIA_INSTALL_DIRECTORY/MetallibSupportPkg"; do
+            [[ -e "$d" ]] || continue
+            print -r -- ""
+            print -r -- "=== $d ==="
+            /bin/ls -la "$d" 2>&1 || true
+        done
+    } | sanitize_text > "$STAGE_DIR/patcher/patcher_state.txt"
 
-    if [[ -f "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" ]]; then
-        /usr/bin/plutil -convert xml1 -o "$STAGE_DIR/oclp/root_patch_manifest.plist" "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" 2>/dev/null || true
+    if [[ -n "$manifest_path" ]]; then
+        /usr/bin/plutil -convert xml1 -o "$STAGE_DIR/patcher/root_patch_manifest.plist" "$manifest_path" 2>/dev/null || true
     fi
 
-    if [[ -f "/Users/Shared/.com.dortania.opencore-legacy-patcher.plist" ]]; then
-        /usr/bin/plutil -convert xml1 -o "$WORK_DIR/global_settings.xml" "/Users/Shared/.com.dortania.opencore-legacy-patcher.plist" 2>/dev/null || true
-        if [[ -f "$WORK_DIR/global_settings.xml" ]]; then
-            sanitize_plist_xml < "$WORK_DIR/global_settings.xml" | sanitize_text > "$STAGE_DIR/oclp/global_settings.plist"
-        fi
-    fi
+    copy_settings_plist "$SETTINGS_PLIST" "$STAGE_DIR/patcher/global_settings.plist" ||
+        copy_settings_plist "$LEGACY_SETTINGS_PLIST" "$STAGE_DIR/patcher/global_settings_legacy.plist" || true
 
     typeset -U app_logs
     app_logs=(
-        "$REAL_HOME/Library/Logs/Dortania"/OpenCore-Patcher*.log(N.om[1,10])
-        "$REAL_HOME/Library/Logs"/OpenCore-Patcher*.log(N.om[1,5])
-        /Users/Shared/OpenCore-Patcher*.log(N.om[1,5])
-        /tmp/OpenCore-Patcher*.log(N.om[1,5])
-        "$REAL_HOME/Library/Logs"/Dortania/*ocpbp*.log(N.om[1,5])
-        "$REAL_HOME/Library/Logs"/*Bridge*/*.log(N.om[1,4])
+        ${(f)"$(patcher_logs_in_home "$REAL_HOME")"}
+        /Users/Shared/BridgePatcher_*.log(N.om[1,5])
     )
     local lf
     for lf in "${app_logs[@]}"; do
         [[ -f "$lf" && -r "$lf" ]] || continue
-        sanitize_text < "$lf" > "$STAGE_DIR/oclp/logs/${lf:t}"
+        sanitize_text < "$lf" > "$STAGE_DIR/patcher/logs/${lf:t}"
         ((APP_LOG_COUNT++))
     done
 
-    record_section "oclp" "ok" "$APP_LOG_COUNT patcher logs"
+    record_section "patcher" "ok" "$APP_LOG_COUNT patcher logs"
 }
 
 collect_efi() {
@@ -1557,14 +1673,16 @@ collect_unified_logs() {
     local f_kern="$STAGE_DIR/logs/unified_filtered/kernel_and_kexts.log"
     local f_gfx="$STAGE_DIR/logs/unified_filtered/graphics_and_metal.log"
     local f_io="$STAGE_DIR/logs/unified_filtered/hardware_io.log"
-    local f_oclp="$STAGE_DIR/logs/unified_filtered/oclp_and_installer.log"
+    local f_patcher="$STAGE_DIR/logs/unified_filtered/patcher_and_installer.log"
+    local f_t2="$STAGE_DIR/logs/unified_filtered/t2_sep_bridge.log"
     : > "$f_kern"
     : > "$f_gfx"
     : > "$f_io"
-    : > "$f_oclp"
+    : > "$f_patcher"
+    : > "$f_t2"
 
     LC_ALL=C /usr/bin/awk \
-        -v fk="$f_kern" -v fg="$f_gfx" -v fi="$f_io" -v fo="$f_oclp" '
+        -v fk="$f_kern" -v fg="$f_gfx" -v fi="$f_io" -v fo="$f_patcher" -v ft="$f_t2" '
     {
         low = tolower($0)
         if (index(low, "kernel[") > 0 || index(low, "kextd[") > 0 || index(low, "kmutil[") > 0 ||
@@ -1584,10 +1702,15 @@ collect_unified_logs() {
             index(low, "usb") > 0 || index(low, "hda") > 0) {
             print $0 >> fi
         }
-        if (index(low, "opencore") > 0 || index(low, "dortania") > 0 || index(low, "installer[") > 0 ||
+        if (index(low, "opencore") > 0 || index(low, "bridgepatcher") > 0 || index(low, "installer[") > 0 ||
             index(low, "softwareupdated[") > 0 || index(low, "osinstallersetupd[") > 0 ||
             index(low, "installd[") > 0 || index(low, "kdk") > 0 || index(low, "metallib") > 0) {
             print $0 >> fo
+        }
+        if (index(low, "applesep") > 0 || index(low, "applekeystore") > 0 || index(low, "keybag") > 0 ||
+            index(low, "sepos") > 0 || index(low, "ibridge") > 0 || index(low, "bridgeos") > 0 ||
+            index(low, "bridgeaudio") > 0) {
+            print $0 >> ft
         }
     }' "$kernel_boot_log" "$full_log" 2>/dev/null || true
 
@@ -1607,7 +1730,7 @@ collect_offline_target() {
     fi
 
     log_msg "Collecting diagnostics from offline target volume: $TARGET_VOL"
-    /bin/mkdir -p "$STAGE_DIR/offline_target/oclp_logs" "$STAGE_DIR/offline_target/diagnostic_reports" "$STAGE_DIR/offline_target/var_log"
+    /bin/mkdir -p "$STAGE_DIR/offline_target/patcher_logs" "$STAGE_DIR/offline_target/diagnostic_reports" "$STAGE_DIR/offline_target/var_log"
 
     local sys_root="$TARGET_VOL"
     local data_root="$TARGET_VOL"
@@ -1616,6 +1739,10 @@ collect_offline_target() {
     elif [[ "$TARGET_VOL" == *" - Data" && -d "${TARGET_VOL% - Data}" ]]; then
         sys_root="${TARGET_VOL% - Data}"
     fi
+
+    local off_manifest
+    off_manifest="$(root_patch_manifest_of "$sys_root" || echo "")"
+    off_manifest="${off_manifest%%$'\t'*}"
 
     {
         print -r -- "Target System Root: $sys_root"
@@ -1628,9 +1755,10 @@ collect_offline_target() {
             print -r -- "Not found"
         fi
         print -r -- ""
-        print -r -- "=== Target OpenCore-Legacy-Patcher.plist ==="
-        if [[ -f "$sys_root/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" ]]; then
-            /usr/bin/plutil -p "$sys_root/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" 2>&1 || true
+        print -r -- "=== Target root patch manifest ==="
+        if [[ -n "$off_manifest" ]]; then
+            print -r -- "$off_manifest"
+            /usr/bin/plutil -p "$off_manifest" 2>&1 || true
         else
             print -r -- "Not found"
         fi
@@ -1642,27 +1770,22 @@ collect_offline_target() {
         /bin/ls -la "$data_root/Library/Developer/KDKs" 2>&1 || true
     } | sanitize_text > "$STAGE_DIR/offline_target/target_info.txt"
 
-    if [[ -f "$sys_root/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" ]]; then
-        /usr/bin/plutil -convert xml1 -o "$STAGE_DIR/offline_target/root_patch_manifest.plist" "$sys_root/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" 2>/dev/null || true
+    if [[ -n "$off_manifest" ]]; then
+        /usr/bin/plutil -convert xml1 -o "$STAGE_DIR/offline_target/root_patch_manifest.plist" "$off_manifest" 2>/dev/null || true
     fi
 
-    if [[ -f "$data_root/Users/Shared/.com.dortania.opencore-legacy-patcher.plist" ]]; then
-        /usr/bin/plutil -convert xml1 -o "$WORK_DIR/off_settings.xml" "$data_root/Users/Shared/.com.dortania.opencore-legacy-patcher.plist" 2>/dev/null || true
-        if [[ -f "$WORK_DIR/off_settings.xml" ]]; then
-            sanitize_plist_xml < "$WORK_DIR/off_settings.xml" | sanitize_text > "$STAGE_DIR/offline_target/global_settings.plist"
-        fi
-    fi
+    copy_settings_plist "${data_root}${SETTINGS_PLIST}" "$STAGE_DIR/offline_target/global_settings.plist" ||
+        copy_settings_plist "${data_root}${LEGACY_SETTINGS_PLIST}" "$STAGE_DIR/offline_target/global_settings_legacy.plist" || true
 
-    local off_logs=0 off_diags=0 off_vars=0 f
-    typeset -a target_oclp_logs=(
-        "$data_root"/Users/*/Library/Logs/Dortania/OpenCore-Patcher*.log(N.om[1,10])
-        "$data_root"/Users/*/Library/Logs/Dortania/*ocpbp*.log(N.om[1,5])
-        "$data_root"/Users/*/Library/Logs/*Bridge*/*.log(N.om[1,4])
-        "$data_root"/Users/Shared/OpenCore-Patcher*.log(N.om[1,5])
-    )
-    for f in "${target_oclp_logs[@]}"; do
+    local off_logs=0 off_diags=0 off_vars=0 f home
+    typeset -a target_patcher_logs=()
+    for home in "$data_root"/Users/*(N/); do
+        target_patcher_logs+=(${(f)"$(patcher_logs_in_home "$home")"})
+    done
+    target_patcher_logs+=("$data_root"/Users/Shared/BridgePatcher_*.log(N.om[1,5]))
+    for f in "${target_patcher_logs[@]}"; do
         [[ -f "$f" && -r "$f" ]] || continue
-        sanitize_text < "$f" > "$STAGE_DIR/offline_target/oclp_logs/${f:t}"
+        sanitize_text < "$f" > "$STAGE_DIR/offline_target/patcher_logs/${f:t}"
         ((off_logs++))
     done
 
@@ -1703,7 +1826,84 @@ collect_offline_target() {
     fi
 
     OFFLINE_CAPTURED=1
-    record_section "offline_target" "ok" "oclp_logs=$off_logs diag=$off_diags var_log=$off_vars"
+    record_section "offline_target" "ok" "patcher_logs=$off_logs diag=$off_diags var_log=$off_vars"
+}
+
+# Panic summary for T2 research: for every staged panic report, the panic line, whether it
+# names the SEP / AppleKeyStore / bridgeOS, and the kexts in its backtrace. Works on both
+# plain .panic files and .ips files, where the panic text is one JSON string with "\n" escapes.
+summarize_panic_report() {
+    LC_ALL=C /usr/bin/awk '
+    {
+        gsub(/\\n/, "\n")
+        gsub(/\\"/, "\"")
+        n = split($0, parts, "\n")
+        for (i = 1; i <= n; i++) {
+            l = parts[i]
+            if (panic_line == "" && index(l, "panic(cpu") > 0) {
+                panic_line = substr(l, index(l, "panic(cpu"), 300)
+            }
+            low = tolower(l)
+            if (index(low, "applekeystore") > 0) kw["AppleKeyStore"] = 1
+            if (index(low, "applesep") > 0 || l ~ /(^|[^A-Za-z])SEP([^A-Za-z]|$)/) kw["SEP"] = 1
+            if (index(low, "bridgeos") > 0 || index(low, "ibridge") > 0) kw["bridgeOS"] = 1
+            if (index(l, "Kernel Extensions in backtrace") > 0) { in_bt = 1; continue }
+            if (in_bt) {
+                if (l ~ /^[[:space:]]*(com|org|net|as|io)\.[A-Za-z0-9._-]+/) {
+                    k = l; sub(/^[[:space:]]*/, "", k); sub(/[^A-Za-z0-9._-].*/, "", k)
+                    if (!(k in seen)) { seen[k] = 1; kexts = kexts (kexts == "" ? "" : ", ") k }
+                } else if (l !~ /dependency:/) {
+                    in_bt = 0
+                }
+            }
+        }
+    }
+    END {
+        if (panic_line == "") exit 1
+        keys = ""
+        for (k in kw) keys = keys (keys == "" ? "" : ", ") k
+        print "panic: " panic_line
+        print "names: " (keys == "" ? "-" : keys)
+        print "kexts in backtrace: " (kexts == "" ? "-" : kexts)
+    }' "$1"
+}
+
+collect_t2_research() {
+    log_msg "Collecting T2 / SEP / bridgeOS research summary..."
+    /bin/mkdir -p "$STAGE_DIR/t2"
+
+    /usr/sbin/system_profiler -timeout 20 SPiBridgeDataType 2>&1 | sanitize_text > "$STAGE_DIR/t2/ibridge.txt" || true
+    local fw
+    fw="$(/usr/bin/awk -F': *' '/Firmware Version:/ {print $2; exit}' "$STAGE_DIR/t2/ibridge.txt" 2>/dev/null)"
+    [[ -n "$fw" ]] && T2_BRIDGE_FIRMWARE="$fw"
+
+    # Counters are updated here, so the loop must not run in a pipeline subshell
+    local f summary newest_mtime=0 mtime
+    local raw_out="$WORK_DIR/panic_signatures.raw"
+    {
+        print -r -- "T2 bridge firmware: $T2_BRIDGE_FIRMWARE"
+        print -r -- ""
+        for f in "$STAGE_DIR"/logs/diagnostic_reports/*(N.) "$STAGE_DIR"/offline_target/diagnostic_reports/*(N.); do
+            summary="$(summarize_panic_report "$f")" || continue
+            ((T2_PANIC_TOTAL++))
+            if print -r -- "$summary" | /usr/bin/grep -qE '^names: .*(SEP|AppleKeyStore)'; then
+                ((T2_PANIC_SEP++))
+            fi
+            mtime="$(/usr/bin/stat -f%m "$f" 2>/dev/null || echo 0)"
+            if [[ "$mtime" == <-> && $mtime -ge $newest_mtime ]]; then
+                newest_mtime=$mtime
+                T2_LATEST_PANIC="$(print -r -- "$summary" | /usr/bin/sed -n 's/^panic: //p')"
+            fi
+            print -r -- "== ${f#$STAGE_DIR/}"
+            print -r -- "$summary"
+            print -r -- ""
+        done
+        print -r -- "Panic reports: $T2_PANIC_TOTAL (naming SEP or AppleKeyStore: $T2_PANIC_SEP)"
+    } > "$raw_out"
+    sanitize_text < "$raw_out" > "$STAGE_DIR/t2/panic_signatures.txt"
+    /bin/rm -f "$raw_out"
+
+    record_section "t2" "ok" "bridge_fw=$T2_BRIDGE_FIRMWARE panics=$T2_PANIC_TOTAL sep_or_keystore=$T2_PANIC_SEP"
 }
 
 collect_optional_sysdiagnose() {
@@ -1724,22 +1924,23 @@ collect_optional_sysdiagnose() {
 }
 
 generate_summary_and_manifest() {
-    local real_model reported_model build_model os_ver os_build xnu_rel oclp_nvram oc_nvram
+    local real_model reported_model build_model os_ver os_build xnu_rel patcher_nvram oc_nvram
     reported_model="$(/usr/sbin/sysctl -n hw.model 2>/dev/null || echo "Unknown")"
     real_model="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:oem-product" || echo "")"
     [[ -z "$real_model" ]] && real_model="$reported_model"
-    build_model="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Model" || echo "Not set")"
+    build_model="$(patcher_nvram_get Model || echo "Not set")"
     os_ver="$(/usr/bin/sw_vers -productVersion 2>/dev/null || echo "Unknown")"
     os_build="$(/usr/bin/sw_vers -buildVersion 2>/dev/null || echo "Unknown")"
     xnu_rel="$(/usr/bin/uname -r 2>/dev/null || echo "Unknown")"
-    oclp_nvram="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Version" || echo "Not set")"
+    patcher_nvram="$(patcher_nvram_get Version || echo "Not set")"
     oc_nvram="$(nvram_get_clean "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:opencore-version" || echo "Not set")"
 
     local root_patch_ver="Not patched / unknown"
-    if [[ -f "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" ]]; then
+    local manifest_info
+    if manifest_info="$(root_patch_manifest_of "")"; then
         local rpv rpd
-        rpv="$(plist_read_key "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" "OpenCore Legacy Patcher" || echo "unknown")"
-        rpd="$(plist_read_key "/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" "Time Patched" || echo "")"
+        rpv="$(plist_read_key "${manifest_info%%$'\t'*}" "${manifest_info#*$'\t'}" || echo "unknown")"
+        rpd="$(plist_read_key "${manifest_info%%$'\t'*}" "Time Patched" || echo "")"
         root_patch_ver="${rpv}${rpd:+ ($rpd)}"
     fi
 
@@ -1756,7 +1957,7 @@ generate_summary_and_manifest() {
     ts_utc="$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
 
     {
-        print -r -- "# OCLP Diagnostic Bundle Summary"
+        print -r -- "# BridgePatcher Diagnostic Bundle Summary"
         print -r -- ""
         print -r -- "- Captured (UTC): $ts_utc"
         print -r -- "- Collector Version: $SCRIPT_VERSION"
@@ -1766,29 +1967,36 @@ generate_summary_and_manifest() {
         print -r -- ""
         print -r -- "## System Snapshot"
         print -r -- ""
-        print -r -- "- Real Mac Model: \`$real_model\` (Reported SMBIOS: \`$reported_model\`, OCLP Build Model: \`$build_model\`)"
+        print -r -- "- Real Mac Model: \`$real_model\` (Reported SMBIOS: \`$reported_model\`, Build Model: \`$build_model\`)"
         print -r -- "- macOS: \`$os_ver ($os_build)\` / XNU \`$xnu_rel\`"
-        print -r -- "- Booted OpenCore: \`$oc_nvram\` | Booted OCLP: \`$oclp_nvram\`"
+        print -r -- "- Booted OpenCore: \`$oc_nvram\` | Booted BridgePatcher: \`$patcher_nvram\`"
         print -r -- "- Root Patch Status: \`$root_patch_ver\`"
         print -r -- "- SIP: $sip_line"
         print -r -- "- Authenticated Root: $auth_root_line"
         [[ $OFFLINE_CAPTURED -eq 1 ]] && print -r -- "- Offline Target Volume: \`$safe_target\`"
         print -r -- ""
+        print -r -- "## T2 / SEP Snapshot"
+        print -r -- ""
+        print -r -- "- T2 bridge firmware: \`$T2_BRIDGE_FIRMWARE\`"
+        print -r -- "- Panic reports: $T2_PANIC_TOTAL (naming SEP or AppleKeyStore: $T2_PANIC_SEP)"
+        [[ -n "$T2_LATEST_PANIC" ]] && print -r -- "- Newest panic: \`$T2_LATEST_PANIC\`"
+        print -r -- ""
         print -r -- "## Collected Contents"
         print -r -- ""
         print -r -- "- Hardware specs & sanitized IORegistry XML: \`hardware/\`"
         print -r -- "- OS, security, NVRAM, disks, kexts, dmesg: \`system/\`"
-        print -r -- "- OCLP state, root patch manifest, settings, logs ($APP_LOG_COUNT): \`oclp/\`"
+        print -r -- "- BridgePatcher state, root patch manifest, settings, logs ($APP_LOG_COUNT): \`patcher/\`"
         print -r -- "- Sanitized EFI configs ($EFI_COUNT) & OpenCore/Lilu logs ($OC_LOG_COUNT): \`efi/\`"
         print -r -- "- Kernel panics & crash reports ($PANIC_COUNT), /var/log ($VAR_LOG_COUNT): \`logs/\`"
         print -r -- "- Unified logs (filtered + full plain text): \`logs/unified_filtered/\`, \`logs/unified_full/\`"
+        print -r -- "- T2 bridge info & panic signatures: \`t2/\`, T2/SEP unified log slice: \`logs/unified_filtered/t2_sep_bridge.log\`"
         print -r -- "- Screenshots ($SCREENSHOT_COUNT captured, $ATTACHED_COUNT attached): \`screenshots/\`"
         print -r -- ""
         print -r -- "## Automatic Privacy Redaction"
         print -r -- ""
         print -r -- "Before packaging, the collector automatically scrubbed:"
-        print -r -- "- SystemSerialNumber, MLB, SystemUUID, ROM, Hardware UUID, Provisioning UDID, IOPlatformSerialNumber, IOPlatformUUID"
-        print -r -- "- MAC addresses, USB serial numbers, FindMy/iCloud/Bluetooth NVRAM tokens, OCLP-Spoofed-SN/MLB"
+        print -r -- "- Serial numbers (system, board, USB), MLB, ROM, SystemUUID, Hardware UUID, Provisioning UDID, IOPlatformUUID"
+        print -r -- "- MAC addresses, USB serial numbers, FindMy/iCloud/Bluetooth NVRAM tokens, spoofed SN/MLB NVRAM variables, OpenCore ApECID"
         print -r -- "- Wi-Fi SSIDs/BSSIDs/passphrases, email addresses, and local \`/Users/<username>\` paths (preserving \`/Users/Shared\`)"
         print -r -- ""
         if [[ ${#WARNINGS[@]} -gt 0 ]]; then
@@ -1803,9 +2011,9 @@ generate_summary_and_manifest() {
         print -r -- "## Paste-Ready GitHub Issue Snippet"
         print -r -- ""
         print -r -- "\`\`\`"
-        print -r -- "Model: $real_model (SMBIOS: $reported_model, OCLP Build: $build_model)"
+        print -r -- "Model: $real_model (SMBIOS: $reported_model, Build: $build_model)"
         print -r -- "macOS: $os_ver ($os_build) | XNU $xnu_rel"
-        print -r -- "Booted OC / OCLP: $oc_nvram / $oclp_nvram"
+        print -r -- "Booted OC / BridgePatcher: $oc_nvram / $patcher_nvram"
         print -r -- "Root Patches: $root_patch_ver"
         print -r -- "SIP: $sip_line | AuthRoot: $auth_root_line"
         [[ -n "$safe_stage" ]] && print -r -- "Stage: $safe_stage"
@@ -1832,13 +2040,19 @@ generate_summary_and_manifest() {
         print -r -- "    \"macos_version\": \"$(json_escape "$os_ver")\","
         print -r -- "    \"macos_build\": \"$(json_escape "$os_build")\","
         print -r -- "    \"xnu_release\": \"$(json_escape "$xnu_rel")\","
-        print -r -- "    \"oclp_nvram_version\": \"$(json_escape "$oclp_nvram")\","
+        print -r -- "    \"patcher_nvram_version\": \"$(json_escape "$patcher_nvram")\","
         print -r -- "    \"opencore_nvram_version\": \"$(json_escape "$oc_nvram")\","
         print -r -- "    \"root_patch_status\": \"$(json_escape "$root_patch_ver")\""
         print -r -- "  },"
         print -r -- "  \"issue\": {"
         print -r -- "    \"stage\": \"$(json_escape "$safe_stage")\","
         print -r -- "    \"note\": \"$(json_escape "$safe_note")\""
+        print -r -- "  },"
+        print -r -- "  \"t2\": {"
+        print -r -- "    \"bridge_firmware\": \"$(json_escape "$T2_BRIDGE_FIRMWARE")\","
+        print -r -- "    \"panic_reports\": $T2_PANIC_TOTAL,"
+        print -r -- "    \"panic_reports_sep_or_keystore\": $T2_PANIC_SEP,"
+        print -r -- "    \"newest_panic\": \"$(json_escape "$(sanitize_string "$T2_LATEST_PANIC")")\""
         print -r -- "  },"
         print -r -- "  \"counts\": {"
         print -r -- "    \"efi_trees\": $EFI_COUNT,"
@@ -1852,7 +2066,7 @@ generate_summary_and_manifest() {
         print -r -- "  \"redaction\": {"
         print -r -- "    \"enabled\": true,"
         print -r -- "    \"scope\": [\"text_logs\", \"config_plist\", \"ioreg_xml\"],"
-        print -r -- "    \"scrubbed_categories\": [\"serial_numbers\", \"mlb_rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
+        print -r -- "    \"scrubbed_categories\": [\"serial_numbers\", \"mlb_rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"apecid\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
         print -r -- "  },"
         print -r -- "  \"sections\": ["
         local idx=0 total=${#SECTION_STATUSES[@]} entry s_name s_stat s_det comma
@@ -2066,7 +2280,7 @@ main() {
     model_safe="$(print -r -- "$model_id" | /usr/bin/tr -cd 'A-Za-z0-9._,-')"
     [[ -z "$model_safe" ]] && model_safe="unknown-model"
     stamp="$(/bin/date +%Y%m%d-%H%M%S)"
-    BUNDLE_NAME="oclp-diag-${model_safe}-${stamp}"
+    BUNDLE_NAME="bridgepatcher-diag-${model_safe}-${stamp}"
 
     if [[ -z "$OUT_DIR" ]]; then
         if [[ $IS_RECOVERY -eq 0 && -d "$REAL_HOME/Desktop" && -w "$REAL_HOME/Desktop" ]]; then
@@ -2081,7 +2295,7 @@ main() {
     fi
     /bin/mkdir -p "$OUT_DIR"
 
-    WORK_DIR="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/oclp-diag-work.XXXXXX")"
+    WORK_DIR="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/bridgepatcher-diag-work.XXXXXX")"
     STAGE_DIR="$WORK_DIR/$BUNDLE_NAME"
     /bin/mkdir -p "$STAGE_DIR"
     LOG_FILE="$STAGE_DIR/collection.log"
@@ -2092,7 +2306,7 @@ main() {
     }
     trap cleanup_main EXIT
 
-    log_msg "OpenCore Legacy Patcher Diagnostic Collector v${SCRIPT_VERSION}"
+    log_msg "BridgePatcher Diagnostic Collector v${SCRIPT_VERSION}"
     log_msg "Host model: $model_id | Output directory: $OUT_DIR"
 
     prompt_issue_context
@@ -2101,11 +2315,12 @@ main() {
     collect_screenshots
     collect_hardware
     collect_system_state
-    collect_oclp_state
+    collect_patcher_state
     collect_efi
     collect_crash_and_var_logs
     collect_unified_logs
     collect_offline_target
+    collect_t2_research
     collect_optional_sysdiagnose
 
     if [[ -f "$LOG_FILE" ]]; then
@@ -2126,7 +2341,7 @@ main() {
     print -r -- "Captured:"
     print -r -- "  - Hardware specs + sanitized IORegistry XML"
     print -r -- "  - OS, SIP/AMFI, NVRAM, disks/APFS, kexts, launch items"
-    print -r -- "  - OCLP logs: $APP_LOG_COUNT | EFI trees: $EFI_COUNT | OpenCore/Lilu logs: $OC_LOG_COUNT"
+    print -r -- "  - Patcher logs: $APP_LOG_COUNT | EFI trees: $EFI_COUNT | OpenCore/Lilu logs: $OC_LOG_COUNT"
     print -r -- "  - Diagnostic/panic reports: $PANIC_COUNT | /var/log files: $VAR_LOG_COUNT"
     print -r -- "  - Screenshots: $SCREENSHOT_COUNT captured, $ATTACHED_COUNT attached"
     if [[ $SPLIT_MODE -eq 1 ]]; then
@@ -2159,7 +2374,7 @@ Personal identifiers (serial numbers, UUIDs, MAC addresses, Wi-Fi SSIDs, emails,
             /usr/bin/osascript - "$done_msg" <<'APPLESCRIPT' >/dev/null 2>&1 || true
 on run argv
     activate
-    display dialog (item 1 of argv) with title "OCLP Diagnostics Complete" buttons {"OK"} default button "OK"
+    display dialog (item 1 of argv) with title "BridgePatcher Diagnostics Complete" buttons {"OK"} default button "OK"
 end run
 APPLESCRIPT
         fi
