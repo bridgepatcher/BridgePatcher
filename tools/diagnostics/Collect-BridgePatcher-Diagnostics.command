@@ -1850,7 +1850,7 @@ collect_offline_drive_report() {
     if [[ -f "$sv" ]]; then
         OFFLINE_MACOS="macOS $(plist_read_key "$sv" "ProductVersion" || echo "unknown") ($(plist_read_key "$sv" "ProductBuildVersion" || echo "unknown build"))"
     else
-        OFFLINE_MACOS="no macOS found on the volume"
+        OFFLINE_MACOS="no macOS found"
     fi
 
     {
@@ -2121,7 +2121,7 @@ generate_summary_and_manifest() {
         print -r -- "Root Patches: $root_patch_ver"
         print -r -- "SIP: $sip_line | AuthRoot: $auth_root_line"
         print -r -- "Find My Mac: $FIND_MY_STATUS | Activation Lock: $ACTIVATION_LOCK_STATUS"
-        [[ $OFFLINE_CAPTURED -eq 1 ]] && print -r -- "Panic install: $OFFLINE_MACOS on ${OFFLINE_DRIVE:-unknown drive} | check: $OFFLINE_VERIFY"
+        [[ $OFFLINE_CAPTURED -eq 1 ]] && print -r -- "Panic install: ${safe_target:t} ($OFFLINE_MACOS) on ${OFFLINE_DRIVE:-unknown drive} | check: $OFFLINE_VERIFY"
         [[ -n "$safe_stage" ]] && print -r -- "Stage: $safe_stage"
         [[ -n "$safe_note" ]] && print -r -- "Note: $safe_note"
         print -r -- "\`\`\`"
