@@ -1856,16 +1856,17 @@ summarize_panic_report() {
     }' "$1"
 }
 
-# Find My Mac and Activation Lock status, without the Find My tokens themselves: Find My Mac
+# Find My Mac and Activation Lock status, without the Find My tokens themselves (the status text
+# must not name the token variable, or sanitize_text would cut it off): Find My Mac
 # keeps its token in the fmm-mobileme-token-FMM NVRAM variable, and system_profiler reports
 # "Activation Lock Status" on Macs that support it (T2 and newer).
 detect_find_my_and_activation_lock() {
     local nvram_out al
     if nvram_out="$(/usr/sbin/nvram -p 2>/dev/null)" && [[ -n "$nvram_out" ]]; then
         if print -r -- "$nvram_out" | /usr/bin/awk -F'\t' '$1 == "fmm-mobileme-token-FMM" {found=1} END {exit !found}'; then
-            FIND_MY_STATUS="enabled (fmm-mobileme-token-FMM is set in NVRAM)"
+            FIND_MY_STATUS="enabled (Find My Mac token is set in NVRAM)"
         else
-            FIND_MY_STATUS="disabled (no fmm-mobileme-token-FMM in NVRAM)"
+            FIND_MY_STATUS="disabled (no Find My Mac token in NVRAM)"
         fi
     fi
     al="$(/usr/bin/awk -F': *' '/Activation Lock Status:/ {print $2; exit}' "$STAGE_DIR/hardware/system_profiler.txt" 2>/dev/null)"
