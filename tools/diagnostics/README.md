@@ -42,19 +42,24 @@ Run `zsh ./Collect-BridgePatcher-Diagnostics.command --help` for all options.
   boot-args, csr-active-config)
 - Logs: kernel panics and crash reports, `/var/log`, macOS unified logs (with a slice for
   SEP / AppleKeyStore / bridgeOS messages)
-- `t2/`: the T2 bridge firmware version and a panic summary listing, for every panic report, the
-  panic line, whether it names the SEP, AppleKeyStore or bridgeOS, and the kexts in its backtrace
+- `t2/`: the T2 bridge firmware version, Find My Mac and Activation Lock status, and a panic
+  summary listing, for every panic report, the panic line, whether it names the SEP, AppleKeyStore
+  or bridgeOS, and the kexts in its backtrace
 
 `SUMMARY.md` at the top of the bundle shows the most important values at a glance, and
 `manifest.json` holds them in machine-readable form.
 
 ## Privacy
 
-Before packaging, the collector removes the Mac's own serial numbers, MLB, ROM and UUIDs, MAC
-addresses, Wi-Fi network names and passwords, email addresses, the computer name and `/Users/<name>`
-paths. It keeps the spoofed serial NVRAM variables (`BridgePatcher-Spoofed-SN/MLB`) and OpenCore's
-`ApECID` on purpose, because the T2 research depends on them. If you entered a custom serial number
-in BridgePatcher, it will be in the bundle. Please unzip the bundle and look through it before you share
+Before packaging, the collector removes ROM and UUIDs, serial numbers of USB devices and disks,
+Find My tokens, MAC addresses, Wi-Fi network names and passwords, email addresses, the computer name
+and `/Users/<name>` paths.
+
+It keeps some identifiers on purpose, because the T2 research depends on them: the Mac's own serial
+number and MLB, the spoofed serial NVRAM variables (`BridgePatcher-Spoofed-SN/MLB`, including a
+custom serial number entered in BridgePatcher) and OpenCore's `ApECID`. Instead of the Find My tokens,
+the bundle says whether Find My Mac is on and whether the Mac is Activation Locked. Because the
+bundle contains the Mac's serial number, share it privately rather than posting it publicly. Please unzip the bundle and look through it before you share
 it anyway: no automatic filter catches everything. The optional `--sysdiagnose` archive is **not**
 redacted.
 

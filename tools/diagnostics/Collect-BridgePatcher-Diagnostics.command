@@ -65,6 +65,8 @@ T2_PANIC_TOTAL=0
 T2_PANIC_SEP=0
 T2_BRIDGE_FIRMWARE="unknown"
 T2_LATEST_PANIC=""
+FIND_MY_STATUS="unknown"
+ACTIVATION_LOCK_STATUS="unknown"
 SPLIT_MODE=0
 typeset -a OUTPUT_ARCHIVES
 typeset -a SECTION_STATUSES
@@ -247,11 +249,10 @@ sanitize_text() {
 
         # Hardware, host, and platform identifiers (guarded with index() so huge ioreg hex lines stay O(N))
         if (index(line, "Serial") > 0 || index(line, "serial") > 0) {
-            gsub(/Serial Number \(system\):.*/, "Serial Number (system): [REDACTED]", line)
-            gsub(/Serial Number \(processor tray\):.*/, "Serial Number (processor tray): [REDACTED]", line)
+            # The serial numbers of the Mac itself ("Serial Number (system)", IOPlatformSerialNumber,
+            # serial-number, MLB) are kept on purpose: T2 research depends on them. Serial
+            # numbers of USB devices, disks and other peripherals are still redacted.
             gsub(/Serial Number:[[:space:]]*.*/, "Serial Number: [REDACTED]", line)
-            gsub(/"IOPlatformSerialNumber"[[:space:]]*=[[:space:]]*[^,;)}]+/, "\"IOPlatformSerialNumber\" = \"[REDACTED]\"", line)
-            gsub(/"serial-number"[[:space:]]*=[[:space:]]*<[^>]+>/, "\"serial-number\" = <[REDACTED]>", line)
             gsub(/"kUSBSerialNumberString"[[:space:]]*=[[:space:]]*"[^"]*"/, "\"kUSBSerialNumberString\" = \"[REDACTED]\"", line)
             gsub(/"USB Serial Number"[[:space:]]*=[[:space:]]*"[^"]*"/, "\"USB Serial Number\" = \"[REDACTED]\"", line)
         }
@@ -278,13 +279,13 @@ sanitize_text() {
         # Find My / iCloud / Bluetooth NVRAM tokens. The spoofed serial NVRAM variables
         # (BridgePatcher-Spoofed-SN/MLB) are kept on purpose: T2 research depends on them.
         if (index(line, "fmm-") > 0 || index(line, "bluetooth") > 0 || index(line, "SerialNumber") > 0) {
-            if (match(line, /(fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SystemSerialNumber|BoardSerialNumber)/)) {
+            if (match(line, /(fmm-mobileme-token-[^[:space:]:=]+|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo)/)) {
                 line = substr(line, 1, RSTART + RLENGTH - 1) " [REDACTED]"
             }
         }
-        if (index(line, "MLB") > 0 || index(line, "ROM") > 0 || index(line, "SystemUUID") > 0) {
-            if (line ~ /(^|[[:space:]])(MLB|ROM|SystemUUID)[[:space:]]*[:=]/) {
-                if (match(line, /(MLB|ROM|SystemUUID)[[:space:]]*[:=]/)) {
+        if (index(line, "ROM") > 0 || index(line, "SystemUUID") > 0) {
+            if (line ~ /(^|[[:space:]])(ROM|SystemUUID)[[:space:]]*[:=]/) {
+                if (match(line, /(ROM|SystemUUID)[[:space:]]*[:=]/)) {
                     line = substr(line, 1, RSTART + RLENGTH - 1) " [REDACTED]"
                 }
             }
@@ -356,7 +357,7 @@ sanitize_plist_xml() {
         in_data = 0
         hex2 = "[0-9A-Fa-f][0-9A-Fa-f]"
         mac_re = hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2 ":" hex2
-        sensitive_re = "<key>(IOPlatformSerialNumber|IOPlatformUUID|serial-number|system-id|SystemSerialNumber|BoardSerialNumber|MLB|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
+        sensitive_re = "<key>(IOPlatformUUID|system-id|ROM|SystemUUID|IOMACAddress|IOEthernetAddress|mac-address|local-mac-address|bluetoothAddress|kUSBSerialNumberString|USB Serial Number|SerialNumber|fmm-mobileme-token-[^<]*|fmm-computer-name|bluetoothActiveControllerInfo|bluetoothInternalControllerInfo|SSID_STR|BSSID|wifi-ssid)</key>"
     }
     in_data {
         if ($0 ~ /<\/data>/) {
@@ -402,14 +403,9 @@ sanitize_config_plist() {
 
     local pb="/usr/libexec/PlistBuddy"
     local -a keys_to_delete=(
-        ":PlatformInfo:Generic:SystemSerialNumber"
-        ":PlatformInfo:Generic:MLB"
         ":PlatformInfo:Generic:SystemUUID"
         ":PlatformInfo:Generic:ROM"
-        ":PlatformInfo:SMBIOS:SystemSerialNumber"
-        ":PlatformInfo:SMBIOS:BoardSerialNumber"
         ":PlatformInfo:SMBIOS:SystemUUID"
-        ":PlatformInfo:DataHub:SystemSerialNumber"
         ":PlatformInfo:DataHub:SystemUUID"
     )
     local k
@@ -1850,6 +1846,26 @@ summarize_panic_report() {
     }' "$1"
 }
 
+# Find My Mac and Activation Lock status, without the Find My tokens themselves: Find My Mac
+# keeps its token in the fmm-mobileme-token-FMM NVRAM variable, and system_profiler reports
+# "Activation Lock Status" on Macs that support it (T2 and newer).
+detect_find_my_and_activation_lock() {
+    local nvram_out al
+    if nvram_out="$(/usr/sbin/nvram -p 2>/dev/null)" && [[ -n "$nvram_out" ]]; then
+        if print -r -- "$nvram_out" | /usr/bin/awk -F'\t' '$1 == "fmm-mobileme-token-FMM" {found=1} END {exit !found}'; then
+            FIND_MY_STATUS="enabled (fmm-mobileme-token-FMM is set in NVRAM)"
+        else
+            FIND_MY_STATUS="disabled (no fmm-mobileme-token-FMM in NVRAM)"
+        fi
+    fi
+    al="$(/usr/bin/awk -F': *' '/Activation Lock Status:/ {print $2; exit}' "$STAGE_DIR/hardware/system_profiler.txt" 2>/dev/null)"
+    if [[ -n "$al" ]]; then
+        ACTIVATION_LOCK_STATUS="$al"
+    else
+        ACTIVATION_LOCK_STATUS="not reported by system_profiler"
+    fi
+}
+
 collect_t2_research() {
     log_msg "Collecting T2 / SEP / bridgeOS research summary..."
     /bin/mkdir -p "$STAGE_DIR/t2"
@@ -1858,6 +1874,7 @@ collect_t2_research() {
     local fw
     fw="$(/usr/bin/awk -F': *' '/Firmware Version:/ {print $2; exit}' "$STAGE_DIR/t2/ibridge.txt" 2>/dev/null)"
     [[ -n "$fw" ]] && T2_BRIDGE_FIRMWARE="$fw"
+    detect_find_my_and_activation_lock
 
     # Counters are updated here, so the loop must not run in a pipeline subshell
     local f summary newest_mtime=0 mtime
@@ -1884,6 +1901,11 @@ collect_t2_research() {
     } > "$raw_out"
     sanitize_text < "$raw_out" > "$STAGE_DIR/t2/panic_signatures.txt"
     /bin/rm -f "$raw_out"
+
+    {
+        print -r -- "Find My Mac:       $FIND_MY_STATUS"
+        print -r -- "Activation Lock:   $ACTIVATION_LOCK_STATUS"
+    } > "$STAGE_DIR/t2/find_my_activation_lock.txt"
 
     record_section "t2" "ok" "bridge_fw=$T2_BRIDGE_FIRMWARE panics=$T2_PANIC_TOTAL sep_or_keystore=$T2_PANIC_SEP"
 }
@@ -1960,6 +1982,8 @@ generate_summary_and_manifest() {
         print -r -- "## T2 / SEP Snapshot"
         print -r -- ""
         print -r -- "- T2 bridge firmware: \`$T2_BRIDGE_FIRMWARE\`"
+        print -r -- "- Find My Mac: $FIND_MY_STATUS"
+        print -r -- "- Activation Lock: $ACTIVATION_LOCK_STATUS"
         print -r -- "- Panic reports: $T2_PANIC_TOTAL (naming SEP or AppleKeyStore: $T2_PANIC_SEP)"
         [[ -n "$T2_LATEST_PANIC" ]] && print -r -- "- Newest panic: \`$T2_LATEST_PANIC\`"
         print -r -- ""
@@ -1977,7 +2001,8 @@ generate_summary_and_manifest() {
         print -r -- "## Automatic Privacy Redaction"
         print -r -- ""
         print -r -- "Before packaging, the collector automatically scrubbed:"
-        print -r -- "- Serial numbers (system, board, USB), MLB, ROM, SystemUUID, Hardware UUID, Provisioning UDID, IOPlatformUUID"
+        print -r -- "- ROM, SystemUUID, Hardware UUID, Provisioning UDID, IOPlatformUUID, serial numbers of USB devices and disks"
+        print -r -- "- Kept on purpose for T2 research: the Mac's serial number and MLB, spoofed serial NVRAM variables, OpenCore ApECID"
         print -r -- "- MAC addresses, USB serial numbers, FindMy/iCloud/Bluetooth NVRAM tokens"
         print -r -- "- Wi-Fi SSIDs/BSSIDs/passphrases, email addresses, and local \`/Users/<username>\` paths (preserving \`/Users/Shared\`)"
         print -r -- ""
@@ -1998,6 +2023,7 @@ generate_summary_and_manifest() {
         print -r -- "Booted OC / BridgePatcher: $oc_nvram / $patcher_nvram"
         print -r -- "Root Patches: $root_patch_ver"
         print -r -- "SIP: $sip_line | AuthRoot: $auth_root_line"
+        print -r -- "Find My Mac: $FIND_MY_STATUS | Activation Lock: $ACTIVATION_LOCK_STATUS"
         [[ -n "$safe_stage" ]] && print -r -- "Stage: $safe_stage"
         [[ -n "$safe_note" ]] && print -r -- "Note: $safe_note"
         print -r -- "\`\`\`"
@@ -2034,6 +2060,8 @@ generate_summary_and_manifest() {
         print -r -- "    \"bridge_firmware\": \"$(json_escape "$T2_BRIDGE_FIRMWARE")\","
         print -r -- "    \"panic_reports\": $T2_PANIC_TOTAL,"
         print -r -- "    \"panic_reports_sep_or_keystore\": $T2_PANIC_SEP,"
+        print -r -- "    \"find_my_mac\": \"$(json_escape "$FIND_MY_STATUS")\","
+        print -r -- "    \"activation_lock\": \"$(json_escape "$ACTIVATION_LOCK_STATUS")\","
         print -r -- "    \"newest_panic\": \"$(json_escape "$(sanitize_string "$T2_LATEST_PANIC")")\""
         print -r -- "  },"
         print -r -- "  \"counts\": {"
@@ -2048,7 +2076,7 @@ generate_summary_and_manifest() {
         print -r -- "  \"redaction\": {"
         print -r -- "    \"enabled\": true,"
         print -r -- "    \"scope\": [\"text_logs\", \"config_plist\", \"ioreg_xml\"],"
-        print -r -- "    \"scrubbed_categories\": [\"serial_numbers\", \"mlb_rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
+        print -r -- "    \"scrubbed_categories\": [\"peripheral_serial_numbers\", \"rom_uuid\", \"mac_addresses\", \"findmy_icloud_tokens\", \"wifi_ssid_bssid\", \"emails\", \"local_usernames\"]"
         print -r -- "  },"
         print -r -- "  \"sections\": ["
         local idx=0 total=${#SECTION_STATUSES[@]} entry s_name s_stat s_det comma
@@ -2340,8 +2368,8 @@ main() {
         fi
     fi
     print -r -- ""
-    print -r -- "Privacy: Serial numbers, MLB/ROM/UUIDs, MAC addresses, Wi-Fi SSIDs, emails,"
-    print -r -- "and /Users/<username> paths were automatically redacted."
+    print -r -- "Privacy: ROM/UUIDs, MAC addresses, Wi-Fi SSIDs, emails and /Users/<username>"
+    print -r -- "paths were automatically redacted. The Mac's serial number and MLB are included."
     print -r -- "You can unzip and inspect the bundle before uploading."
 
     if [[ $REVEAL_OUTPUT -eq 1 && $HAS_GUI -eq 1 && ${#OUTPUT_ARCHIVES[@]} -gt 0 ]]; then
@@ -2352,7 +2380,7 @@ main() {
 Saved to:
 ${OUTPUT_ARCHIVES[1]}
 
-Personal identifiers (serial numbers, UUIDs, MAC addresses, Wi-Fi SSIDs, emails, usernames) were automatically redacted. Attach the generated .zip file(s) to your GitHub issue."
+Personal identifiers (UUIDs, MAC addresses, Wi-Fi SSIDs, emails, usernames) were automatically redacted. The Mac's serial number and MLB are included. Attach the generated .zip file(s) to your GitHub issue."
             /usr/bin/osascript - "$done_msg" <<'APPLESCRIPT' >/dev/null 2>&1 || true
 on run argv
     activate
