@@ -23,9 +23,13 @@ The collector asks a few optional questions (where the problem happens, a short 
 one-time admin access. With admin access it also mounts EFI partitions read-only to copy the
 OpenCore config and boot logs, and reads `dmesg` and protected logs. Everything else works without it.
 
-The finished zip lands on your Desktop. For a Mac that doesn't boot macOS any more, run the collector
-from RecoveryOS and pick the installed macOS volume when asked (or pass `--target`): it then copies
-the panic reports and logs from that volume.
+The collector also asks which macOS install had the kernel panic, both in a running macOS and in
+RecoveryOS. If the panic happened on another install than the one running now (for example a
+patched macOS that no longer boots), pick its volume and the collector copies that volume's panic
+reports and logs too. The volume has to be mounted: if it isn't listed, mount it in Disk Utility
+first. You can also pass `--target /Volumes/<name>` instead of answering.
+
+The finished zip lands on your Desktop.
 
 Run `zsh ./Collect-BridgePatcher-Diagnostics.command --help` for all options.
 

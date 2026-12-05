@@ -94,7 +94,8 @@ into a privacy-redacted zip archive.
 
 Options:
   --out DIR                 Output directory (default: ~/Desktop or current dir)
-  --target PATH             Offline/unbootable macOS volume mount point
+  --target PATH             Mount point of the macOS install that had the panic,
+                            if it isn't the one running (skips the question)
   --efi PATH                Additional mounted EFI volume to capture (repeatable)
   --attach PATH             Attach an existing screenshot or photo (repeatable)
   --stage TEXT              Issue stage label (skips interactive stage prompt)
@@ -795,28 +796,68 @@ prompt_issue_context() {
     fi
 }
 
-prompt_offline_target_if_recovery() {
+# Asks which macOS install the kernel panic happened on, in RecoveryOS and in a booted macOS
+# alike: the panic is often on another install (ie. a patched macOS that doesn't boot any more)
+# than the one the collector runs on. Picking another volume collects its panic reports and logs
+# as the offline target (see collect_offline_target). Only mounted volumes can be listed.
+prompt_panic_volume() {
     [[ -n "$TARGET_VOL" ]] && return 0
-    [[ $IS_RECOVERY -eq 0 ]] && return 0
     [[ $NON_INTERACTIVE -eq 1 ]] && return 0
 
-    local -a candidates=()
-    local vol
+    local current_label=""
+    if [[ $IS_RECOVERY -eq 0 ]]; then
+        local cur_ver
+        cur_ver="$(/usr/bin/sw_vers -productVersion 2>/dev/null || echo "unknown version")"
+        current_label="The macOS running now (macOS ${cur_ver})"
+    fi
+
+    local -a labels=() paths=()
+    local vol ver label
     for vol in /Volumes/*; do
         [[ -d "$vol" ]] || continue
         [[ "$vol" == "/Volumes/macOS Base System" ]] && continue
-        if [[ -f "$vol/System/Library/CoreServices/SystemVersion.plist" || -d "$vol/Library/Logs/DiagnosticReports" || -d "$vol/Users" ]]; then
-            candidates+=("$vol")
+        # The running system shows up in /Volumes as a link to /
+        [[ "${vol:A}" == "/" ]] && continue
+        # A data volume is collected together with its system volume, see collect_offline_target
+        [[ "$vol" == *" - Data" && -d "${vol% - Data}" && -f "${vol% - Data}/System/Library/CoreServices/SystemVersion.plist" ]] && continue
+        if [[ -f "$vol/System/Library/CoreServices/SystemVersion.plist" ]]; then
+            ver="$(plist_read_key "$vol/System/Library/CoreServices/SystemVersion.plist" "ProductVersion" || echo "unknown version")"
+            label="${vol:t} (macOS ${ver})"
+        elif [[ -d "$vol/Library/Logs/DiagnosticReports" || -d "$vol/Users" ]]; then
+            label="${vol:t} (data volume)"
+        else
+            continue
         fi
+        labels+=("$label")
+        paths+=("$vol")
     done
 
-    if [[ ${#candidates[@]} -gt 0 ]]; then
-        candidates+=("Skip offline target volume")
-        local picked
-        picked="$(ui_choose_from_list "BridgePatcher Diagnostics (Recovery)" "Select an installed macOS volume to pull offline logs from:" "${candidates[@]}")"
-        if [[ -n "$picked" && "$picked" != "Skip offline target volume" ]]; then
-            TARGET_VOL="$picked"
+    if [[ -z "$current_label" && ${#labels[@]} -eq 0 ]]; then
+        log_warn "No installed macOS volume is mounted; mount it in Disk Utility to collect its panic reports."
+        return 0
+    fi
+
+    local -a choices=()
+    [[ -n "$current_label" ]] && choices+=("$current_label")
+    choices+=("${labels[@]}")
+    local skip_label="Don't know / skip"
+    choices+=("$skip_label")
+
+    local title="BridgePatcher Diagnostics"
+    [[ $IS_RECOVERY -eq 1 ]] && title="BridgePatcher Diagnostics (Recovery)"
+    local picked
+    picked="$(ui_choose_from_list "$title" "Which macOS install had the kernel panic? (Not listed? Mount it in Disk Utility first.)" "${choices[@]}")"
+
+    local i
+    for (( i = 1; i <= ${#labels[@]}; i++ )); do
+        if [[ "$picked" == "${labels[$i]}" ]]; then
+            TARGET_VOL="${paths[$i]}"
+            log_msg "Kernel panic install: ${labels[$i]}"
+            return 0
         fi
+    done
+    if [[ -n "$current_label" && "$picked" == "$current_label" ]]; then
+        log_msg "Kernel panic install: the macOS running now"
     fi
 }
 
@@ -2289,7 +2330,7 @@ main() {
     log_msg "Host model: $model_id | Output directory: $OUT_DIR"
 
     prompt_issue_context
-    prompt_offline_target_if_recovery
+    prompt_panic_volume
     run_optional_elevation
     collect_screenshots
     collect_hardware
