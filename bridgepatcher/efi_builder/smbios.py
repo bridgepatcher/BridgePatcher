@@ -174,7 +174,8 @@ class BuildSMBIOS:
                 self.config["PlatformInfo"]["UpdateDataHub"] = True
                 self.config["PlatformInfo"]["UpdateNVRAM"] = True
                 self.config["PlatformInfo"]["UpdateSMBIOS"] = True
-                self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
+                if self.model not in model_array.T2Macs:
+                    self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
                 self.config["PlatformInfo"]["Generic"]["SystemSerialNumber"] = self.constants.custom_serial_number
                 self.config["PlatformInfo"]["Generic"]["MLB"] = self.constants.custom_board_serial_number
                 self.config["PlatformInfo"]["Generic"]["MaxBIOSVersion"] = False
@@ -182,9 +183,13 @@ class BuildSMBIOS:
                 self.config["NVRAM"]["Add"][constants.NVRAM_GUID][f"{constants.NVRAM_PREFIX}Spoofed-SN"] = self.constants.custom_serial_number
                 self.config["NVRAM"]["Add"][constants.NVRAM_GUID][f"{constants.NVRAM_PREFIX}Spoofed-MLB"] = self.constants.custom_board_serial_number
 
-        # On T2 Macs, preserve authentic PlatformInfo without overriding
+        # On T2 Macs, preserve authentic PlatformInfo and Apple's native DataHub protocol.
+        # Replacing DataHub via ProtocolOverrides drops firmware properties such as
+        # apple-coprocessor-version (0x20000), leaving _sep_enabled = 0 and breaking
+        # T2 SEP / internal APFS unlocking.
         if self.model in model_array.T2Macs:
             self.config.setdefault("PlatformInfo", {}).setdefault("Generic", {})["SpoofVendor"] = True
+            self.config.setdefault("UEFI", {}).setdefault("ProtocolOverrides", {})["DataHub"] = False
 
         # USB Map and CPUFriend Patching
         if self.constants.opencore_build_for_t2 is True:
@@ -326,7 +331,8 @@ class BuildSMBIOS:
         self.config["PlatformInfo"]["UpdateDataHub"] = True
         self.config["PlatformInfo"]["UpdateNVRAM"] = True
         self.config["PlatformInfo"]["UpdateSMBIOS"] = True
-        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
+        if self.model not in model_array.T2Macs:
+            self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
         self.config["PlatformInfo"]["Generic"]["SystemProductName"] = self.spoofed_model
 
 
@@ -353,7 +359,8 @@ class BuildSMBIOS:
         self.config["PlatformInfo"]["UpdateDataHub"] = True
         self.config["PlatformInfo"]["UpdateNVRAM"] = True
         self.config["PlatformInfo"]["UpdateSMBIOS"] = True
-        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
+        if self.model not in model_array.T2Macs:
+            self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
         if self.constants.opencore_build_for_t2 is True:
             self.config["PlatformInfo"]["Generic"]["ROM"] = binascii.unhexlify("112233000000")
         else:
