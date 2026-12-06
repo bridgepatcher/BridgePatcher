@@ -114,6 +114,14 @@
             "source": "https://github.com/arter97/SimpleMSR"
         },
         {
+            "name": "T2TahoeFixup",
+            "kext": "T2TahoeFixup.kext",
+            "archives": ["payloads/Kexts/T2/T2TahoeFixup-*.zip"],
+            "license": "BSD-3-Clause",
+            "license_file": "licenses/T2TahoeFixup.txt",
+            "source": "https://github.com/cook0001/T2TahoeFixup"
+        },
+        {
             "name": "WhateverGreen",
             "kext": "WhateverGreen.kext",
             "archives": ["payloads/Kexts/Acidanthera/WhateverGreen-v*.zip"],
@@ -169,7 +177,6 @@
                 "payloads/Kexts/Acidanthera/AutoPkgInstaller-v*.zip",
                 "payloads/Kexts/Misc/KDKlessWorkaround-v*.zip",
                 "payloads/Kexts/T2/AppleANS2Disabler-*.zip",
-                "payloads/Kexts/T2/T2TahoeFixup-*.zip",
                 "payloads/Kexts/T2/libT2Stage2Bypass-*.zip"
             ]
         },
