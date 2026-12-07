@@ -215,24 +215,31 @@ class BuildSMBIOS:
                         amc_config["IOKitPersonalities"]["AppleMuxControl"]["ConfigMap"].pop(entry)
                 plistlib.dump(amc_config, Path(new_amc_ls).open("wb"), sort_keys=True)
             if self.model not in model_array.NoAGPMSupport:
+                agpm_kext = support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AGPM-Override.kext")
                 new_agpm_ls = Path(self.constants.agpm_contents_folder) / Path("Info.plist")
-                agpm_config = plistlib.load(Path(new_agpm_ls).open("rb"))
-                # T2 builder: skip the rename if this model has no AGPM entry instead of failing
-                if self.constants.opencore_build_for_t2 is False or self.model in agpm_config["IOKitPersonalities"]["AGPM"]["Machines"]:
-                    agpm_config["IOKitPersonalities"]["AGPM"]["Machines"][self.spoofed_board] = agpm_config["IOKitPersonalities"]["AGPM"]["Machines"].pop(self.model)
-                if self.model == "MacBookPro6,2":
-                    # Force G State to not exceed moderate state
-                    # Ref: https://github.com/fabioiop/MBP-2010-GPU-Panic-fix
-                    logging.info("- Patching G State for MacBookPro6,2")
-                    for gpu in ["Vendor10deDevice0a34", "Vendor10deDevice0a29"]:
-                        agpm_config["IOKitPersonalities"]["AGPM"]["Machines"][self.spoofed_board][gpu]["BoostPState"] = [2, 2, 2, 2]
-                        agpm_config["IOKitPersonalities"]["AGPM"]["Machines"][self.spoofed_board][gpu]["BoostTime"] = [2, 2, 2, 2]
+                if agpm_kext.get("Enabled") is True and new_agpm_ls.exists():
+                    with new_agpm_ls.open("rb") as agpm_file:
+                        agpm_config = plistlib.load(agpm_file)
+                    agpm_machines = agpm_config["IOKitPersonalities"]["AGPM"]["Machines"]
+                    if self.model in agpm_machines:
+                        agpm_machines[self.spoofed_board] = agpm_machines.pop(self.model)
+                        if self.model == "MacBookPro6,2":
+                            # Force G State to not exceed moderate state
+                            # Ref: https://github.com/fabioiop/MBP-2010-GPU-Panic-fix
+                            logging.info("- Patching G State for MacBookPro6,2")
+                            for gpu in ["Vendor10deDevice0a34", "Vendor10deDevice0a29"]:
+                                agpm_machines[self.spoofed_board][gpu]["BoostPState"] = [2, 2, 2, 2]
+                                agpm_machines[self.spoofed_board][gpu]["BoostTime"] = [2, 2, 2, 2]
 
-                for entry in list(agpm_config["IOKitPersonalities"]["AGPM"]["Machines"]):
-                    if not entry.startswith(self.spoofed_board):
-                        agpm_config["IOKitPersonalities"]["AGPM"]["Machines"].pop(entry)
+                        for entry in list(agpm_machines):
+                            if not entry.startswith(self.spoofed_board):
+                                agpm_machines.pop(entry)
 
-                plistlib.dump(agpm_config, Path(new_agpm_ls).open("wb"), sort_keys=True)
+                        with new_agpm_ls.open("wb") as agpm_file:
+                            plistlib.dump(agpm_config, agpm_file, sort_keys=True)
+                    else:
+                        logging.info(f"- Disabling AGPM-Override.kext (no entry for {self.model})")
+                        agpm_kext["Enabled"] = False
             if self.model in model_array.AGDPSupport:
                 new_agdp_ls = Path(self.constants.agdp_contents_folder) / Path("Info.plist")
                 agdp_config = plistlib.load(Path(new_agdp_ls).open("rb"))
