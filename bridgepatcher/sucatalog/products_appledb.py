@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 APPLEDB_API_URL = "https://api.appledb.dev/ios/macOS/main.json"
 
+# AppleDB gets Safari's user agent, every other request network_handler.USER_AGENT (Edge)
+APPLEDB_USER_AGENT = network_handler.SAFARI_USER_AGENT
+
 
 class AppleDBProducts:
     """
@@ -40,7 +43,7 @@ class AppleDBProducts:
         try:
             response = network_handler.NetworkUtilities().get(
                 api_url,
-                headers={"User-Agent": f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15/BridgePatcher/{self.constants.patcher_version}"}
+                headers={"User-Agent": APPLEDB_USER_AGENT}
             )
             if response and hasattr(response, "json"):
                 self.data = response.json()
