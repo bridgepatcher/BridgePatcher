@@ -1,7 +1,7 @@
 <div align="center">
   <h1>BridgePatcher</h1>
   <p><b>Developed & Maintained by <a href="https://github.com/albert-steinhof">albert-steinhof (Albert Steinhof)</a> in the <a href="https://github.com/bridgepatcher">bridgepatcher</a> organization, with community contributions</b></p>
-  <p><i>Restoring full graphics acceleration, Broadcom Wi-Fi, audio routing, and T1/T2 security chip on macOS 26 Tahoe & macOS 15 Sequoia</i></p>
+  <p><i>Restoring full graphics acceleration, Broadcom Wi-Fi, audio routing, and also T1/T2 security chip on macOS 26 Tahoe & macOS 15 Sequoia</i></p>
 </div>
 
 ---
@@ -14,8 +14,10 @@
 > Websites that present BridgePatcher as an official Dortania product, or offer it for
 > download anywhere else, are not ours — don't download from them. BridgePatcher was
 > formerly called OpenCore Legacy Patcher T2 (OCLP-T2): repositories and websites that
-> still use that name are not ours either.
-> **WARNUNG!**
+> still use that name are not ours either and may contain malware.
+
+> [!CAUTION]
+> **Warnung!**
 > **BridgePatcher ist ein unabhängiges Community-Projekt auf Basis von Dortanias OpenCore Legacy
 > Patcher und steht in keiner
 > Verbindung zu Dortania, wird nicht von Dortania betreut oder unterstützt. Echte
@@ -23,7 +25,7 @@
 > Dortania-Produkt ausgeben oder woanders zum Herunterladen anbieten, gehören nicht zu
 > diesem Projekt - bitte von solchen Seiten nichts herunterladen. BridgePatcher hieß
 > früher OpenCore Legacy Patcher T2 (OCLP-T2): Repositorys und Seiten, die noch diesen
-> Namen verwenden, gehören ebenfalls nicht zu uns.
+> Namen verwenden, gehören ebenfalls nicht zu uns und können Malware enthalten.
 
 > **Not an official Dortania project.** Please don't report BridgePatcher issues to Dortania.
 >
@@ -32,13 +34,6 @@
 
 ### 👑 Authorship & Contributions
 BridgePatcher is led by **albert-steinhof (Albert Steinhof)**. It is built on [Dortania's OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher) and on [Acidanthera's](https://github.com/acidanthera) OpenCorePkg, Lilu and kexts. On top of that, BridgePatcher and its contributors engineered the solutions that make macOS 26 Tahoe usable on legacy and T1/T2 hardware. Who did what is listed under [Credits](#credits):
-
-1. **T1 Security & Native Login**: Engineered the Native Software Keystore login flow on macOS Tahoe for `MacBookPro14,1`, `MacBookPro14,2`, and `MacBookPro14,3` (retaining Apple ID/iCloud, resolving Keychain panics).
-2. **Broadcom Wi-Fi Restoration**: Unblocked the `IOSkywalkFamily` kernel stack in the EFI builder and root patcher on macOS 15 & 26 Tahoe, restoring full Wi-Fi functionality on Broadcom chipsets (`14E4:43BA`).
-3. **GPU Hardware Acceleration & GuC**: Injected Intel GuC firmware loading (`igfxfw=2`) and display port keepalive (`igfxonln=1`) for Kaby Lake, eliminating Tahoe UI micro-stutters.
-4. **AMD Polaris Power-Gating**: Developed the `radpg=15` and `agdpmod=pikera` patch combination for Radeon Pro 555/560 dGPUs, eliminating GPU switching lags.
-5. **AMD Legacy GCN Fix**: Resolved the missing `AMDOpenCL` import bug in root patch payloads.
-6. **Tahoe Metal Libraries**: Ported [Dortania's MetallibSupportPkg](https://github.com/dortania/MetallibSupportPkg) to macOS Tahoe (26.x) with multi-endpoint fallback ([Medelcartelinc/MetallibSupportPkg](https://github.com/Medelcartelinc/MetallibSupportPkg)).
 
 ---
 
