@@ -23,7 +23,8 @@ the builder's own model lists is still caught):
                         firmware, which genuine Macs leave disabled
   native-framebuffer    no AAPL,ig-platform-id / device-id / framebuffer-* on the
                         iGPU of Macs whose firmware values the Tahoe driver
-                        handles (Macmini8,1 and the Macs Tahoe supports natively)
+                        handles (Macmini8,1, MacBookPro15,1/15,3 and the Macs
+                        Tahoe supports natively)
   workaround-leftover   without the workaround: no -igfxvesa / -wegoff /
                         -t2tahoeforce (they turn acceleration off or force hooks on)
   workaround-missing    with the workaround: -igfxvesa or -wegoff must be there
@@ -62,10 +63,11 @@ WORKER_TIMEOUT = 30 * 60
 APPLE_BOOT_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 
 # Macs whose own firmware gives the iGPU AAPL,ig-platform-id/device-id values macOS
-# Tahoe's Intel framebuffer handles (Macmini8,1: 0x3E9B0007 / 0x3E9B, as a real one
-# reports), and the T2 Macs Tahoe supports natively.
+# Tahoe's Intel framebuffer handles (Macmini8,1: 0x3E9B0007 / 0x3E9B,
+# MacBookPro15,1/15,3: 0x3E9B0009 / 0x3E9B), and the T2 Macs Tahoe supports natively.
 NATIVE_FRAMEBUFFER_MODELS = {
     "Macmini8,1",
+    "MacBookPro15,1", "MacBookPro15,3",
     "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4",
     "iMac20,1", "iMac20,2",
 }

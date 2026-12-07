@@ -16,17 +16,6 @@ from ..datasets import (
     os_data
 )
 
-# T2 Mac models that use Intel UHD 630 and require connector-less
-# ig-platform-id injection to avoid APFS volume group race condition
-# on macOS Tahoe and later. (Coffee Lake GT2)
-_T2_UHD630_MODELS = {
-    "MacBookPro15,1",  # 15-inch 2018 Intel UHD Graphics 630 + AMD Radeon Pro 555X
-    "MacBookPro15,3",  # 15-inch 2019 Intel UHD Graphics 630 + AMD Radeon Pro Vega 16/20
-    "MacBookPro16,1",  # 16-inch 2019, Intel UHD Graphics 630 + AMD Radeon Pro 5300M
-    "MacBookPro16,4",  # 16-inch 2019 CTO, Intel UHD Graphics 630 + AMD Radeon Pro 5600M
-    "Macmini8,1",      # Mac mini 2018 (Intel UHD Graphics 630)
-}
-
 # T2 Mac models with Intel Iris Plus Graphics (U-Series)
 # Required for logic isolation (iGPU-only).
 _T2_IRIS_PLUS_MODELS = {
@@ -54,9 +43,12 @@ _TAHOE_NATIVE_T2_MODELS = ("MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4",
 # macOS Tahoe's Coffee Lake framebuffer handles, so they get no framebuffer DeviceProperties:
 # - Macmini8,1: a real one reports device-id 0x3E9B / AAPL,ig-platform-id 0x3E9B0007 (and
 #   AAPL,GfxYTile 1). BridgePatcher injected the same two values plus a framebuffer-con0 patch.
+# - MacBookPro15,1 / 15,3: Tahoe's AppleIntelCFLGraphicsFramebuffer handles their native
+#   0x3E9B0009 eDP layout; injecting connector-less 0x3E9B0006 + con0-type=0 turns off
+#   display outputs and stalls WindowServer at the Apple logo.
 # - Models Tahoe supports natively boot with their firmware's values. The "connector-less"
 #   platform-id injected for MacBookPro16,1/16,4 turned off the iGPU's display outputs.
-_T2_NATIVE_FRAMEBUFFER_MODELS = {"Macmini8,1"} | set(_TAHOE_NATIVE_T2_MODELS)
+_T2_NATIVE_FRAMEBUFFER_MODELS = {"Macmini8,1", "MacBookPro15,1", "MacBookPro15,3"} | set(_TAHOE_NATIVE_T2_MODELS)
 
 
 def is_unsupported_t2_mac(model: str) -> bool:
@@ -158,7 +150,7 @@ class BuildSecurity:
 
     def _requires_t2_graphics_injection(self) -> bool:
         """Return True if this T2 model needs Intel graphics injection."""
-        return (self.model in _T2_UHD630_MODELS or self.model in _T2_LOW_POWER_MODELS or self.model in _T2_IRIS_PLUS_MODELS)
+        return self.model in _T2_LOW_POWER_MODELS or self.model in _T2_IRIS_PLUS_MODELS
 
     def _should_skip_t2_graphics_injection(self) -> bool:
         """Return True if this T2 model should explicitly skip Intel graphics injection."""
@@ -222,11 +214,6 @@ class BuildSecurity:
                 if not self.constants.t2_installer_workaround:
                     self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", "igfxgl=1 igfxmetal=1")
                     logging.info("  > Appended LP display sync flags safely.")
-
-            elif self.model in _T2_UHD630_MODELS:
-                logging.info(f"- {self.model}: Injecting connector-less UHD630 DeviceProperties (Tahoe fix)")
-                gfx["AAPL,ig-platform-id"] = binascii.unhexlify("06009B3E")  # 0x3E9B0006 LE
-                gfx["device-id"]           = binascii.unhexlify("9B3E0000")  # 0x3E9B0000 LE
             else:
                 logging.error(f"FATAL: Model {self.model} lacks specific GPU patch data.")
                 sys.exit(3)
@@ -235,14 +222,7 @@ class BuildSecurity:
             try:
                 gfx["framebuffer-patch-enable"] = binascii.unhexlify("01000000")
 
-                if self.model in _T2_UHD630_MODELS:
-                    # Connector-less ig-platform-id (0x3E9B0006) has no connectors defined,
-                    # so con0 must stay in headless isolation for ALL UHD630 T2 models —
-                    # this includes the MBP15/16 models (dGPU present).
-                    gfx["framebuffer-con0-enable"]  = binascii.unhexlify("01000000")
-                    gfx["framebuffer-con0-type"]    = binascii.unhexlify("00000000")
-                    logging.info(f"  > {self.model}: Enforced strict headless isolation structure on con0 (connector-less platform-id)")
-                elif self.is_ice_lake:
+                if self.is_ice_lake:
                     gfx["framebuffer-con0-enable"]  = binascii.unhexlify("01000000")
                     gfx["framebuffer-con0-type"]    = binascii.unhexlify("00040000")
                     logging.info(f"  > {self.model}: Enforced active physical mapping layout on con0 (iGPU-only fix)")
