@@ -136,7 +136,7 @@ class Constants:
 
         ## T2TahoeFixup (open-source clean-room implementation)
         ## https://github.com/cook0001/T2TahoeFixup
-        self.t2tahoefixup_version:       str = "1.1.2"  #      T2TahoeFixup
+        self.t2tahoefixup_version:       str = "1.1.3"  #      T2TahoeFixup
 
         ## laobamac
         ## https://github.com/laobamac/SimpleHDA
