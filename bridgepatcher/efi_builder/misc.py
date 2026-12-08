@@ -2,6 +2,7 @@
 misc.py: Class for handling Misc Patches, invocation from build.py
 """
 
+import re
 import shutil
 import logging
 import binascii
@@ -28,6 +29,22 @@ class BuildMiscellaneous:
     Build Library for Miscellaneous Hardware and Software Support
     Invoke from build.py
     """
+
+    _ANGLE_MIN_MODELS = {
+        "MacBookAir": (8, 1),
+        "MacBookPro": (13, 1),
+        "MacBook":    (9, 1),
+        "Macmini":    (8, 1),
+        "iMac":       (17, 1),
+        "iMacPro":    (1, 1),
+    }
+
+    _ANGLE_MAC1_GPU_ARCHS = (
+        device_probe.Intel.Archs.Ivy_Bridge,
+        device_probe.Intel.Archs.Haswell,
+        device_probe.Intel.Archs.Broadwell,
+        device_probe.NVIDIA.Archs.Kepler,
+    )
 
     def __init__(self, model: str, global_constants: constants.Constants, config: dict) -> None:
         self.model: str = model
@@ -181,7 +198,66 @@ class BuildMiscellaneous:
                 logging.info("- Fixing AVX hardcoding in JavaScriptCore")
                 re_patch_args.append("jsc")
 
+        if not self._is_t2_mac():
+            effective_model = self._effective_smbios_model()
+            if self._is_angle_blacklisted_smbios(effective_model):
+                logging.info(f"- Bypassing ANGLE Metal SMBIOS blacklist for {effective_model}")
+                re_patch_args.append("angle")
+
+            if self._requires_angle_mac1_patch():
+                logging.info("- Enabling ANGLE Metal compatibility for MTLGPUFamilyMac1 GPUs")
+                re_patch_args.append("mtl2")
+
         return re_patch_args
+
+    def _effective_smbios_model(self) -> str:
+        """Determine the SMBIOS model identifier presented to macOS at boot."""
+        if self.constants.allow_oc_everywhere is True and self.constants.allow_native_spoofs is False:
+            if not (self.constants.custom_serial_number != "" and self.constants.custom_board_serial_number != ""):
+                return self.model
+
+        if self.constants.serial_settings == "Minimal":
+            return self.model
+
+        if self.constants.serial_settings == "None":
+            if self.constants.custom_serial_number != "" and self.constants.custom_board_serial_number != "":
+                if self.constants.override_smbios != "Default":
+                    return self.constants.override_smbios
+            return self.model
+
+        if self.constants.override_smbios != "Default":
+            return self.constants.override_smbios
+
+        if self.constants.allow_native_spoofs is True:
+            return self.model
+
+        return generate_smbios.set_smbios_model_spoof(self.model)
+
+    @classmethod
+    def _is_angle_blacklisted_smbios(cls, model: str) -> bool:
+        """Check whether a model falls below ANGLE's minimum Metal SMBIOS table."""
+        match = re.match(r"^([A-Za-z]+)(\d+),(\d+)", model or "")
+        if not match:
+            return False
+        prefix = match.group(1)
+        if prefix not in cls._ANGLE_MIN_MODELS:
+            return False
+        return (int(match.group(2)), int(match.group(3))) < cls._ANGLE_MIN_MODELS[prefix]
+
+    def _requires_angle_mac1_patch(self) -> bool:
+        """Check whether the target hardware includes an MTLGPUFamilyMac1 GPU."""
+        if not self.constants.custom_model and self.computer and getattr(self.computer, "gpus", None):
+            return any(gpu.arch in self._ANGLE_MAC1_GPU_ARCHS for gpu in self.computer.gpus)
+
+        if self.constants.imac_vendor == "Nvidia":
+            return True
+
+        if self.model in ["MacPro3,1", "MacPro4,1", "MacPro5,1"]:
+            return True
+
+        model_info = smbios_data.smbios_dictionary.get(self.model, {})
+        stock_gpus = model_info.get("Stock GPUs", [])
+        return any(arch in self._ANGLE_MAC1_GPU_ARCHS for arch in stock_gpus)
 
     def _cpu_friend_handling(self) -> None:
         """CPUFriend Handler."""
