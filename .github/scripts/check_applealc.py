@@ -20,9 +20,9 @@ RELEASE and DEBUG:
                      is whole 4-byte verbs and configures only pins the codec
                      has. A pin config sent to a node the codec doesn't have
                      is ignored and the pin keeps the firmware's config (e.g.
-                     CS4206 layout 32 configures 0x19-0x1f instead of
-                     0x09-0x0f: no speaker on the iMac12,1). Covers the
-                     CS4206/CS4207 Macs so far (pins from hda-emu codec dumps)
+                     CS4206 layout 32 in AppleALC 1.9.6-1.9.8 configures
+                     0x19-0x1f instead of 0x09-0x0f). Covers the CS4206/CS4207
+                     Macs so far (pins from hda-emu codec dumps)
 
 Part 2 - an EFI build for every model in model_array.SupportedSMBIOS, made from
 another Mac (as when building a USB installer), for a Monterey, Ventura, Sonoma,
@@ -50,6 +50,11 @@ Rules for each build where AppleALC is enabled:
   unknown-layout     every layout ID set explicitly (alcid= boot-arg,
                      alc-layout-id property) exists in AppleALC's codec table -
                      an unknown layout means no audio
+  apple-layout-override  apple-layout-id (with use-apple-layout-id) does not
+                     collide with Apple's AppleHDAHardwareConfigDriver overrides
+                     when using AppleALC 1.6.4+, which no longer replaces
+                     AppleHDAHardwareConfigDriver globally (e.g. layout 90
+                     overwrites CS4206 pin 0x09 to S/PDIF out, #539)
 And for every build:
   disabled-ignored   with "Allow AppleALC Audio" off, AppleALC is not enabled
   simplehda-order    SimpleHDA.kext is only enabled together with AppleALC,
@@ -140,6 +145,30 @@ _CS420X = ("Cirrus Logic CS4206/CS4207", (*range(0x09, 0x11), 0x12, 0x15),
 MAC_CODECS = {0x10134206: _CS420X, 0x10134207: _CS420X}
 PIN_CONFIG_VERBS = range(0x71C, 0x720)  # Set Configuration Default, bytes 0-3
 
+# Layout IDs that carry HDAConfigDefault or PostConstructionInitialization entries in
+# Apple's AppleHDAHardwareConfigDriver.kext/Contents/Info.plist (verified against
+# AppleHDA 600.2 / macOS 26.0 Beta 1). On AppleALC 1.6.4+, AppleALC no longer replaces
+# AppleHDAHardwareConfigDriver globally, so injecting one of these as apple-layout-id
+# applies Apple's foreign pin overrides whenever AppleALC has no PinConfigs entry for
+# the Mac's native alc-layout-id (e.g. layout 90 breaks CS4206 pin 0x09 on iMac12,1, #539).
+APPLEHDA_OVERRIDE_LAYOUTS = {
+    0: "multiple codecs (default HDAConfigDefault/PostConstructionInitialization)",
+    **dict.fromkeys((2, 4, 8, 10), "STAC9221 (HDAConfigDefault)"),
+    **dict.fromkeys((6, 7, 90, 92, 122, 130),
+                    "Cirrus Logic CS4206 (HDAConfigDefault overwrites pins 0x09/0x0f; "
+                    "PostConstructionInitialization adds virtual pin 0x18)"),
+    **dict.fromkeys((12, 63, 64), "Realtek ALC885 (HDAConfigDefault)"),
+    36: "Realtek ALC885 (HDAConfigDefault and PostConstructionInitialization)",
+    **dict.fromkeys((38, 52, 53), "Realtek ALC885 (PostConstructionInitialization)"),
+    **dict.fromkeys((54, 55, 57), "Cirrus Logic CS8409 (PostConstructionInitialization)"),
+    **dict.fromkeys((67, 73), "Wolfson WM8800 (PostConstructionInitialization)"),
+    **dict.fromkeys((71, 83), "Cirrus Logic CS4206 (PostConstructionInitialization)"),
+    77: "Cirrus Logic CS4206 (HDAConfigDefault overwrites pin 0x0c)",
+    **dict.fromkeys((108, 114, 120, 131), "Cirrus Logic CS4208 (PostConstructionInitialization)"),
+    **dict.fromkeys((121, 127, 129), "Cirrus Logic CS4208 (HDAConfigDefault and PostConstructionInitialization)"),
+    16392: "Cirrus Logic CS4206 (HDAConfigDefault AFGLowPowerState)",
+}
+
 # Mach-O magic numbers
 FAT_MAGIC, FAT_MAGIC_64 = 0xCAFEBABE, 0xCAFEBABF
 MH_MAGIC_64 = 0xFEEDFACF
@@ -195,6 +224,22 @@ def _layouts(info: dict) -> dict:
     return out
 
 
+def _replaces_hw_config(info: dict) -> bool:
+    """True when AppleALC ships an AppleHDAHardwareConfigDriver personality (<= 1.6.3),
+    which globally replaces Apple's AppleHDAHardwareConfigDriver table."""
+    return any(
+        isinstance(pers, dict) and pers.get("IOClass") == "AppleHDAHardwareConfigDriver"
+        for pers in info.get("IOKitPersonalities", {}).values()
+    )
+
+
+def _prop_int(value):
+    """Decode an OpenCore DeviceProperties integer or little-endian bytes value."""
+    if isinstance(value, bytes):
+        return int.from_bytes(value[:4], "little") if value else 0
+    return int(value)
+
+
 def _node_list(nodes) -> str:
     """"0x09-0x10, 0x12, 0x15" for sorted node IDs."""
     runs = []
@@ -223,9 +268,8 @@ def check_layout_pins(info: dict, subject: str) -> list:
     layout-pins: every layout AppleALC has for a codec in MAC_CODECS is whole 4-byte verbs and
     configures only pins the codec has (setting only some of a pin's four config bytes is
     fine: the others keep the firmware's value). A pin config sent to a node the codec doesn't
-    have is ignored, so the real pin keeps the firmware's config: AppleALC 1.9.7/1.9.8
-    layout 32 for the CS4206/CS4207 configures 0x19-0x1f instead of 0x09-0x0f, which leaves the
-    iMac12,1's internal speaker (0x09) configured as S/PDIF out - no sound (#539).
+    have is ignored, so the real pin keeps the firmware's config: AppleALC 1.9.6-1.9.8
+    layout 32 for the CS4206/CS4207 (iMac12,2) configures 0x19-0x1f instead of 0x09-0x0f.
     """
     problems = []
     for personality in info.get("IOKitPersonalities", {}).values():
@@ -566,8 +610,25 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 if "alc-layout-id" in props:
                     value = props["alc-layout-id"]
                     if isinstance(value, bytes):
-                        value = int.from_bytes(value[:4], "little")
+                        value = _prop_int(value)
                     wanted.append((f"alc-layout-id at {path}", value))
+                if info and not _replaces_hw_config(info) and "apple-layout-id" in props and "use-apple-layout-id" in props:
+                    try:
+                        use_apple = _prop_int(props["use-apple-layout-id"])
+                    except (TypeError, ValueError):
+                        use_apple = 1
+                    if use_apple:
+                        raw_apple = props["apple-layout-id"]
+                        try:
+                            apple_layout = _prop_int(raw_apple)
+                        except (TypeError, ValueError):
+                            p("apple-layout-override", f"apple-layout-id at {path} is {raw_apple!r}, not a number")
+                            continue
+                        if apple_layout in APPLEHDA_OVERRIDE_LAYOUTS:
+                            p("apple-layout-override",
+                              f"apple-layout-id {apple_layout} at {path} collides with AppleHDAHardwareConfigDriver "
+                              f"overrides for {APPLEHDA_OVERRIDE_LAYOUTS[apple_layout]} - on AppleALC 1.6.4+, Apple's "
+                              "overrides stay active when AppleALC has no PinConfigs entry for the Mac's layout (#539)")
             alcids = sorted({str(v) for w, v in wanted if w == "alcid boot-arg"})
             if len(alcids) > 1:
                 p("layout-conflict", f"alcid is set {len(alcids)} times with different values ({', '.join(alcids)}) - "
