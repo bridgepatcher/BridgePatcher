@@ -8,7 +8,65 @@
 # the home folder failed with "bad interpreter: ./.bridgepatcher-venv/bin/python".
 script_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 venv_python="$script_dir/.bridgepatcher-venv/bin/python"
-if [ -x "$venv_python" ] && "$venv_python" -c "" >/dev/null 2>&1; then
+
+venv_runs() {
+    [ -x "$venv_python" ] && "$venv_python" -c "" >/dev/null 2>&1
+}
+
+# .bridgepatcher-venv/bin/python3.13 links to python.org's framework build in
+# /Library/Frameworks/Python.framework/Versions/3.13. On a Mac without it, the version pinned
+# in .python-version is downloaded from python.org and installed, then the build goes on.
+# The installer only runs when it is signed with the Python Software Foundation's Developer ID
+# and Gatekeeper accepts it as notarized.
+install_python_org() {
+    version=$(tr -d '[:space:]' < "$script_dir/.python-version" 2>/dev/null)
+    case "$version" in
+        3.13.[0-9]*) ;;
+        *) echo "Error: .python-version does not name a Python 3.13 release: '$version'" >&2; return 1 ;;
+    esac
+    pkg_name="python-$version-macos11.pkg"
+    pkg_url="https://www.python.org/ftp/python/$version/$pkg_name"
+    work_dir=$(mktemp -d) || return 1
+    pkg="$work_dir/$pkg_name"
+
+    echo "Python $version from python.org is not installed, the build environment needs it."
+    echo "Downloading $pkg_url"
+    if ! /usr/bin/curl --fail --location --proto =https --tlsv1.2 --progress-bar -o "$pkg" "$pkg_url"; then
+        echo "Error: the download failed." >&2
+        rm -rf "$work_dir"; return 1
+    fi
+
+    signature=$(/usr/sbin/pkgutil --check-signature "$pkg" 2>&1)
+    case "$signature" in
+        *"signed by a developer certificate issued by Apple"*"Developer ID Installer: Python Software Foundation (BMM5U3QVKW)"*) ;;
+        *)
+            echo "Error: $pkg_name is not signed by the Python Software Foundation, it was not installed:" >&2
+            echo "$signature" >&2
+            rm -rf "$work_dir"; return 1 ;;
+    esac
+    if ! /usr/sbin/spctl --assess --type install "$pkg" >/dev/null 2>&1; then
+        echo "Error: Gatekeeper rejected $pkg_name, it was not installed." >&2
+        rm -rf "$work_dir"; return 1
+    fi
+
+    echo "Installing Python $version (macOS asks for your administrator password)..."
+    if [ "$(id -u)" = "0" ]; then
+        /usr/sbin/installer -pkg "$pkg" -target /
+    else
+        /usr/bin/sudo /usr/sbin/installer -pkg "$pkg" -target /
+    fi
+    status=$?
+    rm -rf "$work_dir"
+    if [ "$status" != "0" ]; then
+        echo "Error: installing Python $version failed." >&2
+        return 1
+    fi
+}
+
+if ! venv_runs && [ "$(uname -s)" = "Darwin" ]; then
+    install_python_org || exit 1
+fi
+if venv_runs; then
     exec "$venv_python" "$script_dir/$(basename "$0")" "$@"
 fi
 echo "Error: the build environment in .bridgepatcher-venv cannot start." >&2
@@ -259,7 +317,20 @@ def configure_ca_certificates() -> None:
 # This also runs before the rich Live spinner starts, so install output and the MacPorts
 # admin password dialog are not drawn over.
 if __name__ == "__main__" and not any(arg in ("-h", "--help") for arg in sys.argv[1:]):
-    if "--use-python-openssl" in sys.argv[1:] and sys.platform == "darwin":
+    _use_python_openssl = "--use-python-openssl" in sys.argv[1:]
+    # A fresh Mac usually has neither MacPorts nor its openssl3, but the python.org Python the
+    # venv runs on (installed by the sh header above if it was missing) ships OpenSSL 3. Use
+    # that instead of stopping with "MacPorts is not installed".
+    if (
+        _use_python_openssl is False
+        and sys.platform == "darwin"
+        and _first_valid_prefix(MACPORTS_OPENSSL3_PREFIXES) is None
+        and _find_port() is None
+        and python_bundles_openssl3()
+    ):
+        rich.print("[cyan]MacPorts is not installed: using the OpenSSL 3 bundled with this Python instead.[/cyan]")
+        _use_python_openssl = True
+    if _use_python_openssl and sys.platform == "darwin":
         if python_bundles_openssl3() is False:
             rich.print(f"[red]Error: --use-python-openssl was passed, but {sys.executable} has no working OpenSSL 3.[/red]")
             rich.print("[yellow]      Use a python.org Python 3.13, or drop the flag to use MacPorts' openssl3.[/yellow]")
