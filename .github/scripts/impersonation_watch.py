@@ -266,7 +266,7 @@ def main():
 
     # Findings go into the tracker issue (bridgepatcher_tracker.py). Entries another watch lists
     # (e.g. a copy the typosquat watch tracks) and dismissed ones are left alone.
-    from bridgepatcher_tracker import Tracker  # noqa: E402
+    from bridgepatcher_tracker import RESOLVED_DAYS, Tracker  # noqa: E402
     tracker = Tracker("impersonation watch", DRY_RUN)
     if tracker.paused:
         summary("The tracker issue is closed, so the watch is paused. Reopen it to resume.")
@@ -316,10 +316,15 @@ def main():
             tracker.upsert("sites", f["key"], {"name": f["name"], "source": "impersonation",
                                                 "status": f"🟢 online (HTTP {f['status']})", "what": what, "report": report})
     # Repositories listed before that deceive nobody (forks listed for their description alone,
-    # repositories whose README disclaims affiliation) drop off the list a few days after this
+    # repositories whose README disclaims affiliation) drop off the list a few days after this. Their
+    # row says so, instead of what they were listed for and a request to report them.
     for key, why in sorted(harmless_forks.items()):
         if not DRY_RUN and (tracker.entry("repos", key) or {}).get("source") == "impersonation":
-            tracker.upsert("repos", key, {"status": f"✅ {why}"})
+            tracker.upsert("repos", key, {
+                "status": "✅ handled: not an impersonation",
+                "what": f"{why}; listed before as a possible impersonation, removed from this list "
+                        f"after {RESOLVED_DAYS} days as handled",
+                "request": "— (handled, nothing to report)"})
     tracker.save()
 
     summary(f"\n{new} new possible impersonations found.")
