@@ -46,7 +46,7 @@ LEGACY_EXECUTABLE_PATHS = [
 
 # @USER_AGENT@: the app's user agent (network_handler.USER_AGENT), so the checksum
 # download looks the same to GitHub as the app's own requests.
-_VERIFY_BODY ='    local packageHash=""\n    if [[ -f $pathToPackage ]]; then\n        packageHash=$(/usr/bin/shasum -a 256 "$pathToPackage" | /usr/bin/awk \'{print $1}\')\n        echo "Package SHA256: $packageHash"\n    else\n        echo "Package file not found ($pathToPackage), can\'t compute its checksum"\n    fi\n\n    local url list reached unrecognized\n    while true; do\n        reached=0 unrecognized=0\n        for url in $checksumUrls; do\n            list=$(/usr/bin/curl --fail --silent --location --max-time 20 --retry 1 --retry-delay 2 --user-agent "@USER_AGENT@" "$url" 2>/dev/null) || continue\n            # A captive portal or filtering proxy answers with its own page and HTTP 200.\n            # That is not a checksum file: count it as a failed download, not as a mismatch,\n            # or a genuine package gets a false tampering warning.\n            if ! print -r -- "$list" | /usr/bin/grep -qE \'^[0-9a-fA-F]{64}[[:space:]]+[*]?[^[:space:]]\'; then\n                echo "Ignoring $url: the response contains no SHA256 checksums (captive portal or filtering proxy?)"\n                unrecognized=1\n                continue\n            fi\n            reached=1\n            if [[ -n $packageHash ]] && print -r -- "$list" | /usr/bin/grep -qiE -- "^${packageHash}[[:space:]]"; then\n                echo "Verified: checksum matches $url"\n                return 0\n            fi\n        done\n\n        # Only pages instead of checksums, as from a Wi-Fi login page: let the user sign\n        # in and check again, instead of warning and making them start over.\n        if (( ! unrecognized || reached )) || [[ -z $packageHash ]]; then\n            break\n        fi\n        _signInToNetwork || break\n    done\n\n    local reason\n    if [[ -z $packageHash ]]; then\n        reason="The installer couldn\'t compute this package\'s checksum."\n    elif (( reached )); then\n        reason="Its SHA256 checksum doesn\'t match any checksum published for version @VERSION@."\n    elif (( unrecognized )); then\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded: the network answered with its own page instead (a Wi-Fi login page or a filter). Sign in to the network or use another one, then run the installer again."\n    else\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded (no internet connection, or this version was never released)."\n    fi\n    _confirmUnverifiedPackage "Unverified BridgePatcher build" \\\n        "This build of BridgePatcher @VERSION@ has not been verified and could include malware." \\\n        "$reason" \\\n        "Official builds are only published on @SOURCES@. Only continue if you built this package yourself or fully trust where you downloaded it." \\\n        "$packageHash"\n'
+_VERIFY_BODY ='    local packageHash=""\n    if [[ -f $pathToPackage ]]; then\n        packageHash=$(/usr/bin/shasum -a 256 "$pathToPackage" | /usr/bin/awk \'{print $1}\')\n        echo "Package SHA256: $packageHash"\n    else\n        echo "Package file not found ($pathToPackage), can\'t compute its checksum"\n    fi\n\n    local url list reached unrecognized connectArg=""\n    while true; do\n        reached=0 unrecognized=0\n        for url in $checksumUrls; do\n            list=$(/usr/bin/curl --fail --silent --location --max-time 20 --retry 1 --retry-delay 2 --user-agent "@USER_AGENT@" "$url" 2>/dev/null) || continue\n            # A captive portal or filtering proxy answers with its own page and HTTP 200.\n            # That is not a checksum file: count it as a failed download, not as a mismatch,\n            # or a genuine package gets a false tampering warning.\n            if ! print -r -- "$list" | /usr/bin/grep -qE \'^[0-9a-fA-F]{64}[[:space:]]+[*]?[^[:space:]]\'; then\n                echo "Ignoring $url: the response contains no SHA256 checksums (captive portal or filtering proxy?)"\n                unrecognized=1\n                continue\n            fi\n            reached=1\n            if [[ -n $packageHash ]] && print -r -- "$list" | /usr/bin/grep -qiE -- "^${packageHash}[[:space:]]"; then\n                echo "Verified: checksum matches $url"\n                return 0\n            fi\n        done\n\n        # Nothing answered at all: tell no connection, a Wi-Fi login page and a version\n        # whose checksums aren\'t published apart. Offline, help the user connect.\n        if (( ! reached && ! unrecognized )) && [[ -n $packageHash ]]; then\n            case $(_internetState) in\n                offline)\n                    _connectToInternet $connectArg\n                    case $? in\n                        0) connectArg=again; continue ;;\n                        2) return 0 ;;\n                        3) return 1 ;;\n                    esac\n                    ;;\n                captive)\n                    _signInToNetwork && continue\n                    ;;\n            esac\n            break\n        fi\n\n        # Only pages instead of checksums, as from a Wi-Fi login page: let the user sign\n        # in and check again, instead of warning and making them start over.\n        if (( ! unrecognized || reached )) || [[ -z $packageHash ]]; then\n            break\n        fi\n        _signInToNetwork || break\n    done\n\n    local reason\n    if [[ -z $packageHash ]]; then\n        reason="The installer couldn\'t compute this package\'s checksum."\n    elif (( reached )); then\n        reason="Its SHA256 checksum doesn\'t match any checksum published for version @VERSION@."\n    elif (( unrecognized )); then\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded: the network answered with its own page instead (a Wi-Fi login page or a filter). Sign in to the network or use another one, then run the installer again."\n    else\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded (no internet connection, or this version was never released)."\n    fi\n    _confirmUnverifiedPackage "Unverified BridgePatcher build" \\\n        "This build of BridgePatcher @VERSION@ has not been verified and could include malware." \\\n        "$reason" \\\n        "Official builds are only published on @SOURCES@. Only continue if you built this package yourself or fully trust where you downloaded it." \\\n        "$packageHash"\n'
 
 # Nightly builds (GitHub Actions builds of a push, Build-Project.command --nightly-build)
 # have no published checksum, so only the nightly warning is shown.
@@ -63,6 +63,23 @@ _CONSOLE_USER_FUNCTIONS = 'function _consoleUser() {\n    local consoleUser=$(/u
 # published checksums. Returns 0 to check again, 1 to give up (the warning follows).
 # @SIGN_IN_URL@: an unencrypted page the login page can take over.
 _SIGN_IN_TO_NETWORK_BODY = '    # \'installer\' on the command line (the app\'s own updater, MDM): nobody to sign in\n    if [[ -n $COMMAND_LINE_INSTALL ]]; then\n        return 1\n    fi\n\n    local consoleUser\n    if ! consoleUser=$(_consoleUser); then\n        echo "No logged-in user to sign in to the network"\n        return 1\n    fi\n\n    local answer opened=0\n    while true; do\n        answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$opened" 2>/dev/null <<\'APPLESCRIPT\'\non run argv\n    set msg to "The installer couldn\'t check this BridgePatcher package yet: the network answered with its own page instead of the published checksums. This usually means you have to sign in to the Wi-Fi first, for example in a hotel or an office." & return & return & "Click Open Login Page and sign in in the browser window that opens. Then come back here and click Check Again, and the installation continues."\n    set defaultButton to "Open Login Page"\n    if (item 1 of argv) is "1" then set defaultButton to "Check Again"\n    try\n        set r to display dialog msg with title "Sign in to the network" buttons {"Skip Check", "Open Login Page", "Check Again"} default button defaultButton cancel button "Skip Check" with icon caution giving up after 600\n        if gave up of r then return "skip"\n        return button returned of r\n    on error\n        return "skip"\n    end try\nend run\nAPPLESCRIPT\n)\n        case $answer in\n            "Open Login Page")\n                # Plain HTTP on purpose: a login page can only take over an unencrypted\n                # request. Opened in the user\'s own browser, as the user, never as root.\n                echo "Opening the network\'s login page"\n                _runAsConsoleUser $consoleUser /usr/bin/open "@SIGN_IN_URL@"\n                opened=1\n                ;;\n            "Check Again")\n                echo "Checking the published checksums again"\n                return 0\n                ;;\n            *)\n                echo "Signing in to the network skipped"\n                return 1\n                ;;\n        esac\n    done\n'
+
+# Prints "online", "captive" (a Wi-Fi login page answered) or "offline" (nothing answered),
+# so a failed checksum download can be told apart: no connection, a login page, or a
+# version that was never released.
+# @USER_AGENT@: the app's user agent. @SIGN_IN_URL@: Apple's captive network check page.
+_INTERNET_STATE_BODY = '    # Apple\'s captive network check page answers "Success" on a working connection, a\n    # Wi-Fi login page answers with its own page instead, and nothing answers offline.\n    local page\n    if ! page=$(/usr/bin/curl --silent --location --max-time 10 --user-agent "@USER_AGENT@" "@SIGN_IN_URL@" 2>/dev/null); then\n        echo "offline"\n    elif print -r -- "$page" | /usr/bin/grep -qi "<TITLE>Success</TITLE>"; then\n        echo "online"\n    else\n        echo "captive"\n    fi\n'
+
+# Prints how to connect this Mac to the internet, for the hardware it has: Wi-Fi (on or
+# off), Ethernet (built in or an adapter), both or neither.
+_NETWORK_HELP_BODY = '    # Wi-Fi port and its device (en0, en1, ...): "Wi-Fi", or "AirPort" on older macOS\n    local ports wifiDevice hasEthernet=0 help\n    ports=$(/usr/sbin/networksetup -listallhardwareports 2>/dev/null)\n    wifiDevice=$(print -r -- "$ports" | /usr/bin/awk \'/^Hardware Port: (Wi-Fi|AirPort)$/ { getline; print $2; exit }\')\n    # Built-in Ethernet, Thunderbolt or USB Ethernet adapters ("... LAN"), not the Thunderbolt Bridge\n    if print -r -- "$ports" | /usr/bin/grep \'^Hardware Port: \' | /usr/bin/grep -v \'Bridge\' | /usr/bin/grep -qE \'Ethernet|LAN\'; then\n        hasEthernet=1\n    fi\n\n    if [[ -n $wifiDevice ]]; then\n        if /usr/sbin/networksetup -getairportpower "$wifiDevice" 2>/dev/null | /usr/bin/grep -q \': Off$\'; then\n            help="Wi-Fi is turned off. Click the Wi-Fi icon in the menu bar, turn Wi-Fi on and choose your network."\n        else\n            help="Connect this Mac to Wi-Fi: click the Wi-Fi icon in the menu bar and choose your network."\n        fi\n        if (( hasEthernet )); then\n            help+=" Or connect an Ethernet cable from your router to this Mac."\n        fi\n    elif (( hasEthernet )); then\n        help="This Mac has no Wi-Fi it can use right now (on some older Macs, Wi-Fi only works after BridgePatcher\'s root patches). Connect an Ethernet cable from your router to this Mac."\n    else\n        help="This Mac has no Wi-Fi or Ethernet it can use right now. Connect a USB or Thunderbolt Ethernet adapter, or share an iPhone\'s internet connection over USB (Personal Hotspot)."\n    fi\n    print -r -- "$help"\n'
+
+# Asks the logged-in user to connect to the internet when the published checksums couldn't
+# be downloaded because the Mac is offline. Argument: "again" after a Check Again that
+# didn't help. Returns 0 to check again, 1 when nobody can be asked (the warning follows),
+# 2 to install without checking (Install Anyway), 3 to cancel the installation.
+# @VERSION@ / @SOURCES@: this version and where official builds are published.
+_CONNECT_TO_INTERNET_BODY = '    # \'installer\' on the command line (the app\'s own updater, MDM): nobody to ask\n    if [[ -n $COMMAND_LINE_INSTALL ]]; then\n        return 1\n    fi\n\n    local consoleUser\n    if ! consoleUser=$(_consoleUser); then\n        echo "No logged-in user to help connect to the internet"\n        return 1\n    fi\n\n    local help=$(_networkHelp)\n    echo "No internet connection. $help"\n\n    local answer\n    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$help" "$1" 2>/dev/null <<\'APPLESCRIPT\'\non run argv\n    set intro to "The installer needs an internet connection to check that this BridgePatcher package is genuine: it compares it with the checksums published for version @VERSION@."\n    if (item 2 of argv) is "again" then set intro to "Still no internet connection. " & intro\n    set msg to intro & return & return & (item 1 of argv) & return & return & "Then click Check Again, and the installation continues." & return & return & "Install Anyway skips the check. The package could then include malware without anyone noticing: only do that if you built it yourself or downloaded it from @SOURCES@."\n    try\n        set r to display dialog msg with title "No internet connection" buttons {"Cancel Installation", "Install Anyway", "Check Again"} default button "Check Again" cancel button "Cancel Installation" with icon caution giving up after 600\n        if gave up of r then return "cancel"\n        return button returned of r\n    on error\n        return "cancel"\n    end try\nend run\nAPPLESCRIPT\n)\n    case $answer in\n        "Check Again")\n            echo "Checking the published checksums again"\n            return 0\n            ;;\n        "Install Anyway")\n            echo "User chose to install without checking the package (no internet connection)"\n            return 2\n            ;;\n        *)\n            echo "Installation cancelled (no internet connection)"\n            return 3\n            ;;\n    esac\n'
 
 
 class ZSHFunctions:
@@ -537,6 +554,16 @@ class ZSHFunctions:
         return _script
 
 
+    def _version_and_sources(self) -> tuple:
+        """
+        This version, the update channels' repositories and where official builds are published
+        """
+        version = constants.Constants().patcher_version
+        repos = [channel["repo"].rstrip("/") for channel in constants.Constants().update_channels.values()]
+        sources = " or ".join(repo.replace("https://", "") for repo in repos)
+        return version, repos, sources
+
+
     def generate_verify_package(self, nightly: bool = False) -> str:
         """
         ZSH function that checks the installer's SHA256 against the checksums published on
@@ -547,9 +574,7 @@ class ZSHFunctions:
         A nightly build is never published on a release, so it has no checksum to match:
         it warns that it's an untested, unverified nightly build instead.
         """
-        version = constants.Constants().patcher_version
-        repos = [channel["repo"].rstrip("/") for channel in constants.Constants().update_channels.values()]
-        sources = " or ".join(repo.replace("https://", "") for repo in repos)
+        version, repos, sources = self._version_and_sources()
 
         _script = ""
         _script += "function _verifyPackage() {\n"
@@ -583,6 +608,29 @@ class ZSHFunctions:
         _script = ""
         _script += "function _signInToNetwork() {\n"
         _script += _SIGN_IN_TO_NETWORK_BODY.replace("@SIGN_IN_URL@", SIGN_IN_URL)
+        _script += "}\n"
+
+        return _script
+
+
+    def generate_connect_to_internet(self) -> str:
+        """
+        ZSH functions for a Mac without internet: _internetState tells offline, a Wi-Fi
+        login page and online apart, _networkHelp says how to connect for the Mac's Wi-Fi
+        and Ethernet hardware, and _connectToInternet asks the user to connect and check
+        again, install anyway or cancel.
+        """
+        version, _, sources = self._version_and_sources()
+
+        _script = ""
+        _script += "function _internetState() {\n"
+        _script += _INTERNET_STATE_BODY.replace("@USER_AGENT@", network_handler.USER_AGENT).replace("@SIGN_IN_URL@", SIGN_IN_URL)
+        _script += "}\n\n"
+        _script += "function _networkHelp() {\n"
+        _script += _NETWORK_HELP_BODY
+        _script += "}\n\n"
+        _script += "function _connectToInternet() {\n"
+        _script += _CONNECT_TO_INTERNET_BODY.replace("@VERSION@", version).replace("@SOURCES@", sources)
         _script += "}\n"
 
         return _script
@@ -845,6 +893,8 @@ class GenerateScripts:
             _script += self.zsh_functions.generate_console_user_functions()
             _script += "\n"
             _script += self.zsh_functions.generate_sign_in_to_network()
+            _script += "\n"
+            _script += self.zsh_functions.generate_connect_to_internet()
             _script += "\n"
             _script += self.zsh_functions.generate_confirm_unverified_package()
             _script += "\n"
