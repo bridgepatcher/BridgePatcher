@@ -50,6 +50,7 @@ on:
     paths:
       - "payloads/Kexts/**"
       - "payloads/Config/config.plist"
+      - "licenses/kexts.json"
       - ".github/scripts/check_kexts.py"
       - ".github/workflows/kext-check.yml"
   release:
@@ -90,7 +91,7 @@ jobs:
           mkdir pr "$RUNNER_TEMP/kext-check"
           # git archive writes plain files and directories; nothing from the PR is executed
           paths=""
-          for p in payloads/Kexts payloads/Config/config.plist; do
+          for p in payloads/Kexts payloads/Config/config.plist licenses/kexts.json; do
             if git cat-file -e "origin/pr-head:$p" 2>/dev/null; then paths="$paths $p"; fi
           done
           if [ -n "$paths" ]; then

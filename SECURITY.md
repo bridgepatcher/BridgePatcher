@@ -55,6 +55,11 @@ Forks should not typosquat their names (e.g. BridgеPatcher with a Cyrillic е).
 Also, forks shouldn't spoof their version as if it were newer than it is without disclosing that their project is not affiliated with Albert Steinhof or its contributors. This is an example of version spoofing:
 <img width="1712" height="910" alt="image" src="https://github.com/user-attachments/assets/f114a2e9-a41a-40b6-a8dc-aad2a20bb1d4" />
 
+### Third-party downloaders and "fix" instructions
+BridgePatcher is only distributed as `BridgePatcher.pkg` (and its uninstaller and `AutoPkg-Assets.pkg`) on this repository's [Official Releases Page](../../releases). Third-party downloaders, wrappers and installer apps that fetch BridgePatcher for you are not affiliated with this project, even if they download the genuine package: they can change, rename or repackage it, and we can't vouch for what they run on your Mac.
+
+Installing or repairing BridgePatcher never needs a Terminal command, a "fix" script or a helper from somewhere else: you download the `.pkg` and open it. BridgePatcher asks for your administrator password only through macOS's own authorization prompt. If an app, website, issue comment, forum post or chat message tells you to paste a command into Terminal, run a script or enter your password somewhere to fix BridgePatcher, don't do it. Report it to the maintainer via Issues.
+
 ### Verifying Official Builds
 To protect yourself against homoglyph attacks (e.g., lookalike repository names using Cyrillic/Unicode characters) and fake version tagging, always verify binary integrity:
 
