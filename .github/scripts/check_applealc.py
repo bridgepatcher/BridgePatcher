@@ -17,12 +17,13 @@ RELEASE and DEBUG:
                      non-empty codec/layout table (HDAConfigDefault)
   kext-version       its version matches constants.applealc_version
   layout-pins        every layout for a codec of a supported Mac (MAC_CODECS)
-                     is whole 4-byte verbs and configures only pins the codec
-                     has. A pin config sent to a node the codec doesn't have
-                     is ignored and the pin keeps the firmware's config (e.g.
-                     CS4206 layout 32 in AppleALC 1.9.6-1.9.8 configures
-                     0x19-0x1f instead of 0x09-0x0f). Covers the CS4206/CS4207
-                     Macs so far (pins from hda-emu codec dumps)
+                     in every bundled AppleALC version is whole 4-byte verbs
+                     and configures only pins the codec has. A pin config sent
+                     to a node the codec doesn't have is ignored and the pin
+                     keeps the firmware's config (for example, CS4206 layout 32
+                     in 1.9.6-1.9.8 configured 0x19-0x1f instead of 0x09-0x0f).
+                     Covers the CS4206/CS4207 Macs so far (pins from hda-emu
+                     codec dumps)
 
 Part 2 - an EFI build for every model in model_array.SupportedSMBIOS, made from
 another Mac (as when building a USB installer), for a Monterey, Ventura, Sonoma,
@@ -52,9 +53,9 @@ Rules for each build where AppleALC is enabled:
                      an unknown layout means no audio
   apple-layout-override  apple-layout-id (with use-apple-layout-id) does not
                      collide with Apple's AppleHDAHardwareConfigDriver overrides
-                     when using AppleALC 1.6.4+, which no longer replaces
-                     AppleHDAHardwareConfigDriver globally (e.g. layout 90
-                     overwrites CS4206 pin 0x09 to S/PDIF out, #539)
+                     unless the bundled AppleALC replaces that driver table or
+                     clears PostConstructionInitialization at runtime (e.g.
+                     layout 90 overwrites CS4206 pin 0x09 to S/PDIF out, #539)
 And for every build:
   disabled-ignored   with "Allow AppleALC Audio" off, AppleALC is not enabled
   simplehda-order    SimpleHDA.kext is only enabled together with AppleALC,
@@ -147,10 +148,11 @@ PIN_CONFIG_VERBS = range(0x71C, 0x720)  # Set Configuration Default, bytes 0-3
 
 # Layout IDs that carry HDAConfigDefault or PostConstructionInitialization entries in
 # Apple's AppleHDAHardwareConfigDriver.kext/Contents/Info.plist (verified against
-# AppleHDA 600.2 / macOS 26.0 Beta 1). On AppleALC 1.6.4+, AppleALC no longer replaces
-# AppleHDAHardwareConfigDriver globally, so injecting one of these as apple-layout-id
-# applies Apple's foreign pin overrides whenever AppleALC has no PinConfigs entry for
-# the Mac's native alc-layout-id (e.g. layout 90 breaks CS4206 pin 0x09 on iMac12,1, #539).
+# AppleHDA 600.2 / macOS 26.0 Beta 1). Unless the bundled AppleALC replaces Apple's
+# AppleHDAHardwareConfigDriver table or strips PostConstructionInitialization at runtime,
+# injecting one of these as apple-layout-id applies Apple's foreign pin overrides whenever
+# AppleALC has no PinConfigs entry for the Mac's native alc-layout-id (e.g. layout 90
+# breaks CS4206 pin 0x09 on iMac12,1, #539).
 APPLEHDA_OVERRIDE_LAYOUTS = {
     0: "multiple codecs (default HDAConfigDefault/PostConstructionInitialization)",
     **dict.fromkeys((2, 4, 8, 10), "STAC9221 (HDAConfigDefault)"),
@@ -224,13 +226,38 @@ def _layouts(info: dict) -> dict:
     return out
 
 
-def _replaces_hw_config(info: dict) -> bool:
-    """True when AppleALC ships an AppleHDAHardwareConfigDriver personality (<= 1.6.3),
-    which globally replaces Apple's AppleHDAHardwareConfigDriver table."""
-    return any(
-        isinstance(pers, dict) and pers.get("IOClass") == "AppleHDAHardwareConfigDriver"
-        for pers in info.get("IOKitPersonalities", {}).values()
+def _replaces_hw_config_plist(info: dict) -> bool:
+    """True when an Info.plist ships the 'HDA Hardware Config Resource' personality that
+    globally replaces Apple's AppleHDAHardwareConfigDriver table without adding its own
+    PostConstructionInitialization overrides."""
+    pers = info.get("IOKitPersonalities", {}).get("HDA Hardware Config Resource")
+    return (
+        isinstance(pers, dict)
+        and pers.get("IOClass") == "AppleHDAHardwareConfigDriver"
+        and pers.get("CFBundleIdentifier") == "com.apple.driver.AppleHDAHardwareConfigDriver"
+        and pers.get("IOProviderClass") == "AppleHDAHardwareConfigDriverLoader"
+        and bool(pers.get("HDAConfigDefault"))
+        and not pers.get("PostConstructionInitialization")
     )
+
+
+def _clears_hw_config(info: dict, exe_bytes: bytes = b"", bundle=None) -> bool:
+    """True when the bundled AppleALC neutralizes Apple's AppleHDAHardwareConfigDriver overrides:
+    either by replacing 'HDA Hardware Config Resource' (in Info.plist or legacy
+    Contents/PlugIns/PinConfigs.kext/Contents/Info.plist) or by stripping
+    PostConstructionInitialization in its executable at runtime."""
+    if _replaces_hw_config_plist(info):
+        return True
+    if bundle is not None:
+        plugin_plist = bundle / "Contents" / "PlugIns" / "PinConfigs.kext" / "Contents" / "Info.plist"
+        if plugin_plist.is_file():
+            try:
+                with plugin_plist.open("rb") as f:
+                    if _replaces_hw_config_plist(plistlib.load(f)):
+                        return True
+            except (OSError, plistlib.InvalidFileException):
+                pass
+    return b"PostConstructionInitialization\x00" in exe_bytes
 
 
 def _prop_int(value):
@@ -265,11 +292,12 @@ def _pin_configs(data: bytes) -> dict:
 
 def check_layout_pins(info: dict, subject: str) -> list:
     """
-    layout-pins: every layout AppleALC has for a codec in MAC_CODECS is whole 4-byte verbs and
-    configures only pins the codec has (setting only some of a pin's four config bytes is
-    fine: the others keep the firmware's value). A pin config sent to a node the codec doesn't
-    have is ignored, so the real pin keeps the firmware's config: AppleALC 1.9.6-1.9.8
-    layout 32 for the CS4206/CS4207 (iMac12,2) configures 0x19-0x1f instead of 0x09-0x0f.
+    layout-pins: checks every bundled AppleALC version unconditionally so every layout for a
+    codec in MAC_CODECS is whole 4-byte verbs and configures only pins the codec has (setting
+    only some of a pin's four config bytes is fine: the others keep the firmware's value). A
+    pin config sent to a node the codec doesn't have is ignored, so the real pin keeps the
+    firmware's config (for example, CS4206/CS4207 layout 32 in 1.9.6-1.9.8 configured
+    0x19-0x1f instead of 0x09-0x0f).
     """
     problems = []
     for personality in info.get("IOKitPersonalities", {}).values():
@@ -562,6 +590,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
             exe_rel = entry.get("ExecutablePath", "")
             plist_rel = entry.get("PlistPath", "")
             info = None
+            exe_bytes = b""
             if not bundle.is_dir():
                 p("not-copied", "AppleALC.kext is enabled in config.plist but missing from EFI/OC/Kexts")
             else:
@@ -577,9 +606,10 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 if info and str(info.get("CFBundleVersion")) != version:
                     p("wrong-version", f"the copied AppleALC is {info.get('CFBundleVersion')}, expected {version}")
                 exe_path = bundle / "Contents" / "MacOS" / (info or {}).get("CFBundleExecutable", "AppleALC")
-                if (exe_path.is_file() and variant in expected_exe
-                        and hashlib.sha256(exe_path.read_bytes()).hexdigest() != expected_exe[variant]):
-                    p("wrong-variant", f"the copied AppleALC executable is not the one from the {variant} zip")
+                if exe_path.is_file():
+                    exe_bytes = exe_path.read_bytes()
+                    if variant in expected_exe and hashlib.sha256(exe_bytes).hexdigest() != expected_exe[variant]:
+                        p("wrong-variant", f"the copied AppleALC executable is not the one from the {variant} zip")
 
             if not lilu:
                 p("lilu-missing", "AppleALC.kext is enabled but Lilu.kext isn't - AppleALC won't load")
@@ -612,7 +642,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
                     if isinstance(value, bytes):
                         value = _prop_int(value)
                     wanted.append((f"alc-layout-id at {path}", value))
-                if info and not _replaces_hw_config(info) and "apple-layout-id" in props and "use-apple-layout-id" in props:
+                if info and not _clears_hw_config(info, exe_bytes, bundle) and "apple-layout-id" in props and "use-apple-layout-id" in props:
                     try:
                         use_apple = _prop_int(props["use-apple-layout-id"])
                     except (TypeError, ValueError):
@@ -627,8 +657,10 @@ def _worker(root: str, case: str, out_path: str) -> None:
                         if apple_layout in APPLEHDA_OVERRIDE_LAYOUTS:
                             p("apple-layout-override",
                               f"apple-layout-id {apple_layout} at {path} collides with AppleHDAHardwareConfigDriver "
-                              f"overrides for {APPLEHDA_OVERRIDE_LAYOUTS[apple_layout]} - on AppleALC 1.6.4+, Apple's "
-                              "overrides stay active when AppleALC has no PinConfigs entry for the Mac's layout (#539)")
+                              f"overrides for {APPLEHDA_OVERRIDE_LAYOUTS[apple_layout]} - this AppleALC build "
+                              "neither replaces AppleHDAHardwareConfigDriver nor clears "
+                              "PostConstructionInitialization, so Apple's overrides stay active when AppleALC "
+                              "has no PinConfigs entry for the Mac's layout (#539)")
             alcids = sorted({str(v) for w, v in wanted if w == "alcid boot-arg"})
             if len(alcids) > 1:
                 p("layout-conflict", f"alcid is set {len(alcids)} times with different values ({', '.join(alcids)}) - "
