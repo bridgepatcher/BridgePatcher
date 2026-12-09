@@ -392,8 +392,9 @@ class BuildGraphicsAudio:
 
         Tahoe dropped AppleHDA. On these Macs the "Modern Audio" root patch can fail
         (SIP/AMFI) or leave the Mac at the "no entry" symbol, so AppleHDA is injected from
-        the EFI instead: Lilu -> AppleALC -> SimpleHDA, plus the model's alcid. Nothing on
-        the system volume changes, so no root patching, KDK or SIP change is needed.
+        the EFI instead: Lilu -> AppleALC -> SimpleHDA (plus alcid only if an override
+        is configured). Nothing on the system volume changes, so no root patching, KDK
+        or SIP change is needed.
 
         SimpleHDA is downloaded during the build (it can't be redistributed). Without it,
         nothing here is added and the Modern Audio root patch remains available.
@@ -431,11 +432,12 @@ class BuildGraphicsAudio:
             shutil.rmtree(Path(self.constants.kexts_path) / "SimpleHDA.kext", ignore_errors=True)
             return
 
-        boot_args = self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"]
-        if "alcid=" not in boot_args:
-            layout = model_array.SimpleHDAAudio[self.model]
-            logging.info(f"- Setting audio layout alcid={layout} for SimpleHDA")
-            self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"] = f"{boot_args} alcid={layout}".strip()
+        layout = model_array.SimpleHDAAudio[self.model]
+        if layout is not None:
+            boot_args = self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"]
+            if "alcid=" not in boot_args:
+                logging.info(f"- Setting audio layout alcid={layout} for SimpleHDA")
+                self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"] = f"{boot_args} alcid={layout}".strip()
 
 
     def _firmware_handling(self) -> None:
