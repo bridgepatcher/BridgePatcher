@@ -81,7 +81,7 @@ All required dependencies, except OpenSSL, will be installed like this. OpenSSL 
 2. Follow the on-screen instructions
 
 ## 6. Build the patcher
-The build needs an internet connection and a GitHub account: it refuses to start unless GitHub accepts your login at that moment (suspended accounts and expired tokens are refused). It uses, in this order, the GITHUB_TOKEN or GH_TOKEN environment variable, the GitHub CLI login (`gh auth login`), or asks you for a token, which you can create at https://github.com/settings/personal-access-tokens/new without giving it any permissions. The token is not saved.
+The build needs an internet connection and a GitHub account: it refuses to start unless GitHub accepts your login at that moment (suspended accounts and expired tokens are refused). It uses the GITHUB_TOKEN or GH_TOKEN environment variable or the GitHub CLI login (`gh auth login`). If none of these works, it asks whether you want to sign in to GitHub or abort the build. Signing in opens GitHub in your browser: with the GitHub CLI installed, through its browser login; otherwise on the page for creating a token (https://github.com/settings/personal-access-tokens/new), which needs no permissions and which you paste back into the Terminal. The pasted token is not saved.
 
 1. Write the following command in the Terminal: cd. Just plain cd to exit the Priveleged Helper Tool directory
 2. Write the following command: python3 /Users/[yourusername]/BridgePatcher/Build-Project.command , but replace [yourusername] with your user folder's name

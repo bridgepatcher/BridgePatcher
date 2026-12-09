@@ -4,8 +4,10 @@ github_login.py: Build-Project.command only builds with a working GitHub login
 Every build has to show a GitHub token that GitHub accepts right now:
 
     GitHub Actions   the workflow's GITHUB_TOKEN (build-release.yml and update-python.yml pass it)
-    local build      GITHUB_TOKEN or GH_TOKEN, else the GitHub CLI's login ('gh auth token'),
-                     else a token typed in when asked (not stored anywhere)
+    local build      GITHUB_TOKEN or GH_TOKEN, else the GitHub CLI's login ('gh auth token').
+                     Without one, the build asks whether to sign in to GitHub (in the browser,
+                     through the GitHub CLI if installed, otherwise by pasting a token, which
+                     is not stored anywhere) or to abort. Without a terminal to ask in, it stops.
 
 The token is checked online, so a build fails when it is offline, when the token is invalid
 or expired, or when GitHub has suspended the account. There is no switch to skip the check:
@@ -80,18 +82,68 @@ class GitHubLogin:
         return token if result.returncode == 0 and token else None
 
 
-    def _prompt_token(self) -> "str | None":
-        if self.interactive is False:
+    def _ask_sign_in_or_abort(self, rejected: bool) -> bool:
+        """
+        True when the user chose to sign in, False when they chose to abort
+        """
+        if rejected:
+            rich.print("[yellow]GitHub did not accept the login that was found.[/yellow]")
+        else:
+            rich.print("[yellow]You are not signed in to GitHub.[/yellow]")
+        rich.print("Building BridgePatcher needs a GitHub login. What would you like to do?")
+        rich.print("  [bold]1[/bold]  Sign in to GitHub (opens github.com in your browser)")
+        rich.print("  [bold]2[/bold]  Abort the build")
+        while True:
+            try:
+                choice = input("Choose 1 or 2: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return False
+            if choice == "1":
+                return True
+            if choice == "2":
+                return False
+            rich.print("[yellow]Please type 1 or 2.[/yellow]")
+
+
+    def _sign_in_with_gh(self, gh: str) -> "str | None":
+        """
+        Sign in through the GitHub CLI's browser login, then read its token
+        """
+        rich.print("[cyan]Signing in with the GitHub CLI. Follow the steps it shows.[/cyan]")
+        result = subprocess.run(
+            [gh, "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"],
+            check=False,
+        )
+        if result.returncode != 0:
+            rich.print("[yellow]The GitHub CLI sign-in did not finish.[/yellow]")
             return None
-        rich.print("[yellow]Building BridgePatcher needs a GitHub login.[/yellow]")
-        rich.print(f"[yellow]Create a token at {TOKEN_SETTINGS_URL} (it needs no permissions),[/yellow]")
-        rich.print("[yellow]or sign in with the GitHub CLI ('gh auth login') and run the build again.[/yellow]")
+        return self._gh_cli_token()
+
+
+    def _sign_in_with_token(self) -> "str | None":
+        """
+        Open GitHub's token page in the browser and let the user paste the new token
+        """
+        rich.print("[cyan]Opening GitHub in your browser. Sign in there if asked, then create a token:[/cyan]")
+        rich.print("  - Give it any name. It needs no permissions and no repository access.")
+        rich.print("  - Click 'Generate token', copy it and paste it here.")
+        rich.print(f"  If the browser doesn't open, go to {TOKEN_SETTINGS_URL}")
+        if sys.platform == "darwin":
+            subprocess.run(["/usr/bin/open", TOKEN_SETTINGS_URL], check=False)
         try:
-            token = getpass.getpass("GitHub token (not shown, not saved): ").strip()
+            token = getpass.getpass("Paste the token (not shown, not saved), or press Enter to go back: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return None
         return token or None
+
+
+    def _sign_in(self) -> "str | None":
+        gh = shutil.which("gh")
+        if gh is not None:
+            return self._sign_in_with_gh(gh)
+        return self._sign_in_with_token()
 
 
     def _check_token(self, token: str) -> "str | None":
@@ -114,37 +166,55 @@ class GitHubLogin:
         return None
 
 
+    def _try(self, source: str, token: str) -> "str | None":
+        try:
+            account = self._check_token(token)
+        except urllib.error.URLError as error:
+            rich.print(f"[red]Error: GitHub could not be reached to check the login ({error.reason}).[/red]")
+            rich.print("[yellow]      Building BridgePatcher needs an internet connection and a GitHub login.[/yellow]")
+            sys.exit(EXIT_NO_LOGIN)
+        if account is not None:
+            rich.print(f"[green]Signed in to GitHub as {account} ({source})[/green]")
+        else:
+            rich.print(f"[yellow]The token from {source} was not accepted.[/yellow]")
+        return account
+
+
     def check(self) -> str:
         """
         Exit unless a token GitHub accepts is available. Returns the account name.
+
+        When none is found, the user can sign in to GitHub or abort; without a terminal to
+        ask in (for example on a CI runner), the build stops.
         """
         sources = [
             ("GITHUB_TOKEN", lambda: os.environ.get("GITHUB_TOKEN")),
             ("GH_TOKEN",     lambda: os.environ.get("GH_TOKEN")),
             ("GitHub CLI",   self._gh_cli_token),
-            ("prompt",       self._prompt_token),
         ]
-        tried = False
+        rejected = False
         for source, read in sources:
             token = (read() or "").strip()
             if not token:
                 continue
-            tried = True
-            try:
-                account = self._check_token(token)
-            except urllib.error.URLError as error:
-                rich.print(f"[red]Error: GitHub could not be reached to check the login ({error.reason}).[/red]")
-                rich.print("[yellow]      Building BridgePatcher needs an internet connection and a GitHub login.[/yellow]")
-                sys.exit(EXIT_NO_LOGIN)
+            account = self._try(source, token)
             if account is not None:
-                rich.print(f"[green]Signed in to GitHub as {account} ({source})[/green]")
                 return account
-            rich.print(f"[yellow]The token from {source} was not accepted.[/yellow]")
+            rejected = True
 
-        if tried is False:
-            rich.print("[red]Error: building BridgePatcher needs a GitHub login, and none was found.[/red]")
+        while self.interactive and self._ask_sign_in_or_abort(rejected):
+            token = self._sign_in()
+            if not token:
+                continue
+            account = self._try("sign-in", token)
+            if account is not None:
+                return account
+            rejected = True
+
+        if self.interactive:
+            rich.print("[red]Build aborted: no GitHub login.[/red]")
         else:
-            rich.print("[red]Error: none of the GitHub logins found was accepted.[/red]")
-        rich.print("[yellow]      Sign in with 'gh auth login', or set GITHUB_TOKEN to a token from[/yellow]")
-        rich.print(f"[yellow]      {TOKEN_SETTINGS_URL} (no permissions needed), then build again.[/yellow]")
+            rich.print("[red]Error: building BridgePatcher needs a GitHub login, and none was accepted.[/red]")
+            rich.print("[yellow]      Sign in with 'gh auth login', or set GITHUB_TOKEN to a token from[/yellow]")
+            rich.print(f"[yellow]      {TOKEN_SETTINGS_URL} (no permissions needed), then build again.[/yellow]")
         sys.exit(EXIT_NO_LOGIN)
