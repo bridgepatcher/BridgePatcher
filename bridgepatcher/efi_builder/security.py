@@ -9,54 +9,14 @@ import sys
 from . import support
 from .. import constants
 from ..support import utilities
-from ..detections import device_probe
 from ..datasets import (
     model_array,
     smbios_data,
     os_data
 )
 
-# T2 Mac models that use Intel UHD 630 and require connector-less
-# ig-platform-id injection to avoid APFS volume group race condition
-# on macOS Tahoe and later. (Coffee Lake GT2)
-_T2_UHD630_MODELS = {
-    "MacBookPro15,1",  # 15-inch 2018 Intel UHD Graphics 630 + AMD Radeon Pro 555X
-    "MacBookPro15,3",  # 15-inch 2019 Intel UHD Graphics 630 + AMD Radeon Pro Vega 16/20
-    "MacBookPro16,1",  # 16-inch 2019, Intel UHD Graphics 630 + AMD Radeon Pro 5300M
-    "MacBookPro16,4",  # 16-inch 2019 CTO, Intel UHD Graphics 630 + AMD Radeon Pro 5600M
-    "Macmini8,1",      # Mac mini 2018 (Intel UHD Graphics 630)
-}
-
-# T2 Mac models with Intel Iris Plus Graphics (U-Series)
-# Required for logic isolation (iGPU-only).
-_T2_IRIS_PLUS_MODELS = {
-    "MacBookPro15,2",  # 13-inch 2018 (4 TB3) - Intel Iris Plus Graphics 655
-    "MacBookPro15,4",  # 13-inch 2019 (2 TB3) - Intel Iris Plus Graphics 645
-}
-
-# T2 Mac models that use Intel UHD 617 / Ice Lake LP and require graphics injection for stability
-_T2_LOW_POWER_MODELS = {
-    "MacBookAir8,1",   # Air 2018, Intel UHD Graphics 617
-    "MacBookAir8,2",   # Air 2019, Intel UHD Graphics 617
-    "MacBookAir9,1",   # Air 2020 Intel, Intel Iris Plus
-    "MacBookPro16,3",  # 13-inch 2020 (2 TB3), Intel Iris Plus Graphics 645
-}
-
-# T2 Mac models that do not have an Intel iGPU, or where iGPU injection is not required/recommended.
-_T2_NO_IGPU_MODELS = {
-    "iMacPro1,1",      # iMac Pro 2017
-}
-
 # T2 Macs macOS Tahoe supports natively.
 _TAHOE_NATIVE_T2_MODELS = ("MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4", "iMac20,1", "iMac20,2", "MacPro7,1")
-
-# T2 Macs whose own firmware already gives the Intel iGPU AAPL,ig-platform-id/device-id values
-# macOS Tahoe's Coffee Lake framebuffer handles, so they get no framebuffer DeviceProperties:
-# - Macmini8,1: a real one reports device-id 0x3E9B / AAPL,ig-platform-id 0x3E9B0007 (and
-#   AAPL,GfxYTile 1). BridgePatcher injected the same two values plus a framebuffer-con0 patch.
-# - Models Tahoe supports natively boot with their firmware's values. The "connector-less"
-#   platform-id injected for MacBookPro16,1/16,4 turned off the iGPU's display outputs.
-_T2_NATIVE_FRAMEBUFFER_MODELS = {"Macmini8,1"} | set(_TAHOE_NATIVE_T2_MODELS)
 
 
 def is_unsupported_t2_mac(model: str) -> bool:
@@ -85,7 +45,6 @@ class BuildSecurity:
         self.model: str = model
         self.config: dict = config
         self.constants: constants.Constants = global_constants
-        self.computer: device_probe.Computer = self.constants.computer
 
         # ── Global Hardware & OS Targets Scopes ───────────────────────
         # Tahoe target detection.
@@ -95,7 +54,6 @@ class BuildSecurity:
             self.constants.detected_os >= os_data.os_data.tahoe
             or is_unsupported_t2_mac(self.model)
         )
-        self.is_ice_lake: bool = (self.model == "MacBookAir9,1")
 
         self._build()
 
@@ -145,119 +103,13 @@ class BuildSecurity:
     # Model detection helpers
     # ------------------------------------------------------------------
 
-    def _ensure_path(self, *keys, default=dict):
-        """Utility helper to ensure a nested dict path exists."""
-        node = self.config
-        for key in keys:
-            node = node.setdefault(key, default() if isinstance(default, type) else default)
-        return node
-
     def _is_t2_mac(self) -> bool:
         """Return True if the current model has a T2 security chip."""
         return utilities.is_t2_mac(self.model, self.constants)
 
-    def _requires_t2_graphics_injection(self) -> bool:
-        """Return True if this T2 model needs Intel graphics injection."""
-        return (self.model in _T2_UHD630_MODELS or self.model in _T2_LOW_POWER_MODELS or self.model in _T2_IRIS_PLUS_MODELS)
-
-    def _should_skip_t2_graphics_injection(self) -> bool:
-        """Return True if this T2 model should explicitly skip Intel graphics injection."""
-        return self.model in _T2_NO_IGPU_MODELS or self.model in _T2_NATIVE_FRAMEBUFFER_MODELS
-
-    # ------------------------------------------------------------------
-    # Graphics injection helpers
-    # ------------------------------------------------------------------
-
-    def _get_graphics_device_properties_path(self):
-        """Return the probed PCI path for the integrated graphics device."""
-        if self.constants.custom_model:
-            logging.info("- Skipping T2 Intel graphics injection for custom model (no probed iGPU path)")
-            return None
-
-        igpu = getattr(self.computer, "igpu", None)
-        if igpu and getattr(igpu, "pci_path", None):
-            return igpu.pci_path
-
-        for gpu in getattr(self.computer, "gpus", []) or []:
-            if isinstance(gpu, device_probe.Intel) and getattr(gpu, "pci_path", None):
-                return gpu.pci_path
-
-        logging.info("- Skipping T2 Intel graphics injection (unable to confirm iGPU PCI path)")
-        return None
-
-    # ------------------------------------------------------------------
-    # Config helpers
-    # ------------------------------------------------------------------
-
     # ------------------------------------------------------------------
     # T2 security helpers
     # ------------------------------------------------------------------
-
-    def _apply_t2_graphics_injection(self) -> None:
-        """Inject integrated Intel iGPU DeviceProperties for T2 Macs."""
-        if self._should_skip_t2_graphics_injection() or not self._requires_t2_graphics_injection():
-            logging.info(f"- Skipping Intel graphics injection for {self.model} (no iGPU or not required)")
-            return
-        else:
-            graphics_path = self._get_graphics_device_properties_path()
-            if not graphics_path:
-                return
-
-            self._ensure_path("DeviceProperties", "Add", graphics_path)
-            gfx = self.config["DeviceProperties"]["Add"][graphics_path]
-
-            APPLE_NVRAM_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
-
-            # ── 1. Platform & Device ID Allocation ────────────────────────────
-            if self.is_ice_lake:
-                logging.info(f"- {self.model}: Injecting connector-less Ice Lake Iris Plus DeviceProperties (Tahoe fix)")
-                gfx["AAPL,ig-platform-id"] = binascii.unhexlify("02005C8A")  # 0x8A5C0002 LE
-                gfx["device-id"]           = binascii.unhexlify("5C8A0000")  # 0x8A5C0000 LE
-
-            elif self.model in _T2_LOW_POWER_MODELS or self.model in _T2_IRIS_PLUS_MODELS:
-                logging.info(f"- {self.model}: Injecting connector-less Iris Plus / Amber Lake DeviceProperties (Tahoe fix)")
-                gfx["AAPL,ig-platform-id"] = binascii.unhexlify("0900A53E")  # 0x3EA50009 LE
-                gfx["device-id"]           = binascii.unhexlify("A53E0000")  # 0x3EA50000 LE
-
-                if not self.constants.t2_installer_workaround:
-                    self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", "igfxgl=1 igfxmetal=1")
-                    logging.info("  > Appended LP display sync flags safely.")
-
-            elif self.model in _T2_UHD630_MODELS:
-                logging.info(f"- {self.model}: Injecting connector-less UHD630 DeviceProperties (Tahoe fix)")
-                gfx["AAPL,ig-platform-id"] = binascii.unhexlify("06009B3E")  # 0x3E9B0006 LE
-                gfx["device-id"]           = binascii.unhexlify("9B3E0000")  # 0x3E9B0000 LE
-            else:
-                logging.error(f"FATAL: Model {self.model} lacks specific GPU patch data.")
-                sys.exit(3)
-
-            # ── 2. Structural Framebuffer Overrides ───────────────────────────
-            try:
-                gfx["framebuffer-patch-enable"] = binascii.unhexlify("01000000")
-
-                if self.model in _T2_UHD630_MODELS:
-                    # Connector-less ig-platform-id (0x3E9B0006) has no connectors defined,
-                    # so con0 must stay in headless isolation for ALL UHD630 T2 models —
-                    # this includes the MBP15/16 models (dGPU present).
-                    gfx["framebuffer-con0-enable"]  = binascii.unhexlify("01000000")
-                    gfx["framebuffer-con0-type"]    = binascii.unhexlify("00000000")
-                    logging.info(f"  > {self.model}: Enforced strict headless isolation structure on con0 (connector-less platform-id)")
-                elif self.is_ice_lake:
-                    gfx["framebuffer-con0-enable"]  = binascii.unhexlify("01000000")
-                    gfx["framebuffer-con0-type"]    = binascii.unhexlify("00040000")
-                    logging.info(f"  > {self.model}: Enforced active physical mapping layout on con0 (iGPU-only fix)")
-                else:
-                    gfx["framebuffer-con0-enable"]  = binascii.unhexlify("01000000")
-                    gfx["framebuffer-con0-type"]    = binascii.unhexlify("00040000")
-                    logging.info(f"  > {self.model}: Standard physical connector mapping applied")
-
-                logging.info("  > T2 iGPU configuration parameters applied successfully.")
-
-            except Exception as e:
-                logging.error(f"Whoops, injecting common framebuffer patches for {self.model} failed because of the following error:")
-                logging.exception("Stack Trace:")
-                logging.info("Please try again later.")
-                sys.exit(3)
 
     def _apply_t2_memory_descriptor_overrides(self, apple_nvram_uuid: str) -> None:
         if not self.model in model_array.T2Macs:
@@ -318,8 +170,15 @@ class BuildSecurity:
                 # 1. Base initialization & OS Target Checks (Zwingend als Erstes!)
                 self._apply_t2_memory_descriptor_overrides(APPLE_NVRAM_UUID)
 
-                # 2. Grafik- & Kernel-Injektionen (Unabhängig von Variablen-Fluktuatuationen absichern)
-                self._apply_t2_graphics_injection()
+                # 2. Preserve Apple firmware Intel iGPU DeviceProperties on all T2 Macs:
+                # macOS 26 Tahoe's AppleIntel{CFL,KBL,ICLLP}GraphicsFramebuffer and
+                # AppleIntel{KBL,ICL}Graphics kexts still match every T2 Intel PCI device ID
+                # (0x3E9B, 0x3EA5, 0x3EA6, 0x87C0, 0x8A52/0x8A53/0x8A5C) and include all of
+                # their native AAPL,ig-platform-id tables without board-id checks. Overriding
+                # them on-device corrupted con0 (0x0 on MBP15,1/15,3; 0x400 DP instead of LVDS
+                # 0x2 on single-iGPU T2 MacBooks), spoofed Amber Lake 0x87C0 to Coffee Lake
+                # 0x3EA5 on MacBookAir8,1/8,2, and added igfxgl=1 igfxmetal=1 (which strips
+                # MetalPluginClassName and MetalStatisticsName in WhateverGreen).
 
                 # 3./4. Removed boot-args (no effect on T2 Macs):
                 #  - -disable_sidecar_mac: FeatureUnlock arg, but FeatureUnlock is only injected
