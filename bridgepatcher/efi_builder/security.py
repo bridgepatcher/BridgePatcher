@@ -9,7 +9,6 @@ import sys
 from . import support
 from .. import constants
 from ..support import utilities
-from ..detections import device_probe
 from ..datasets import (
     model_array,
     smbios_data,
@@ -46,7 +45,6 @@ class BuildSecurity:
         self.model: str = model
         self.config: dict = config
         self.constants: constants.Constants = global_constants
-        self.computer: device_probe.Computer = self.constants.computer
 
         # ── Global Hardware & OS Targets Scopes ───────────────────────
         # Tahoe target detection.

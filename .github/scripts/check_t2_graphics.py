@@ -163,7 +163,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
                     "boot-args set igfxgl=1, which makes WhateverGreen strip MetalPluginClassName "
                     "and MetalStatisticsName from IntelAccelerator", rule="disable-metal"))
 
-            if on_device and model in NATIVE_FRAMEBUFFER_MODELS:
+            if model in NATIVE_FRAMEBUFFER_MODELS:
                 for path, props in config.get("DeviceProperties", {}).get("Add", {}).items():
                     overridden = [k for k in props if k in FRAMEBUFFER_KEYS or k.startswith("framebuffer-")]
                     if overridden:
@@ -247,7 +247,7 @@ def write_summary(path: str, result: dict) -> None:
     elif result["new"]:
         lines.append(f"❌ {len(result['new'])} problem(s)")
     else:
-        lines.append("✅ No T2 build forces GuC firmware, overrides a working framebuffer or mixes up the installer workaround.")
+        lines.append("✅ No T2 build forces GuC firmware, disables Metal, overrides a working framebuffer or mixes up the installer workaround.")
     lines += ["", "| Build | Checked | Problems | Couldn't check |", "|---|---|---|---|"]
     for case, c in result["cases"].items():
         lines.append(f"| `{case}` | {c['checked']} | {c['problems']} | {c['errors']} |")
