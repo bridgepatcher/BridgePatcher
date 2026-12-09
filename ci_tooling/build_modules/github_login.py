@@ -15,18 +15,18 @@ an Actions run is recognised by its token being a valid GitHub Actions token, no
 environment variable that anyone could set.
 
 After signing in, the account is checked against the typosquatting tracker issue that the
-typosquat watch keeps (label lookalike-tracker): an account that owns a repository listed there
-as an active typosquat of BridgePatcher can't build, the same rule the typosquat PR gate uses for
-pull requests (.github/scripts/typosquat_pr_gate.py, active_squats()). It can build again once
-the next typosquat watch run has marked the repository as renamed or taken down, or a maintainer
-has dismissed the entry with "/dismiss owner/repo <reason>" on the tracker issue (counted from
-that watch run on).
+watches keep (label lookalike-tracker): an account that owns a repository listed there as an
+active typosquat (typosquat watch) or impersonation (impersonation watch) of BridgePatcher can't
+build. For typosquats this is the rule the typosquat PR gate uses for pull requests
+(.github/scripts/typosquat_pr_gate.py, active_squats()). It can build again once the next watch
+run has marked the repository as renamed, handled or taken down, or a maintainer has dismissed
+the entry with "/dismiss owner/repo <reason>" on the tracker issue (counted from that watch run on).
 
 This raises the effort for someone who wants to build and spread a modified BridgePatcher
 without GitHub seeing it. It cannot stop someone who deletes this check from their own copy,
 which is why the in-app updater relies on the build attestation instead.
 
-Exit code 4 means the login check failed, exit code 5 that the account owns a listed typosquat.
+Exit code 4 means the login check failed, exit code 5 that the account owns a listed typosquat or impersonation.
 """
 
 import base64
@@ -52,6 +52,8 @@ EXIT_TYPOSQUATTER = 5
 TRACKER_LABEL = "lookalike-tracker"
 TRACKER_MARKER = "<!-- bridgepatcher-tracker -->"
 TRACKER_STATE_RE = re.compile(r"<!-- tracker-state:([A-Za-z0-9+/=]*) -->")
+# Watches whose active findings block their owner from building: source -> what it is called
+BLOCKING_SOURCES = {"typosquat": "typosquat", "impersonation": "impersonation"}
 TOKEN_SETTINGS_URL = "https://github.com/settings/personal-access-tokens/new"
 
 
@@ -191,9 +193,10 @@ class GitHubLogin:
 
     def _active_squats(self, token: str) -> "dict | None":
         """
-        Owner login (lowercase) -> their repositories the typosquat watch lists as active typosquats,
-        or None when the tracker is closed (paused by a maintainer, or closed because it lists nothing).
-        Same rule as active_squats() in .github/scripts/typosquat_pr_gate.py.
+        Owner login (lowercase) -> "repository (typosquat|impersonation)" for each of their repositories
+        listed as active by a watch in BLOCKING_SOURCES, or None when the tracker is closed (paused by a
+        maintainer, or closed because it lists nothing). For typosquats the same rule as active_squats()
+        in .github/scripts/typosquat_pr_gate.py.
         """
         status, issues = self._get(f"/repos/{DEFAULT_REPO}/issues?labels={TRACKER_LABEL}&state=all&per_page=100", token)
         if status != 200 or not isinstance(issues, list):
@@ -207,15 +210,16 @@ class GitHubLogin:
         state = json.loads(base64.b64decode(match.group(1))) if match else {}
         squats = {}
         for key, entry in (state.get("repos") or {}).items():
-            if entry.get("source") != "typosquat" or str(entry.get("status", "")).startswith(("🔴", "✅")):
-                continue  # other watches' findings, or renamed / taken down
-            squats.setdefault(key.split("/")[0].lower(), []).append(entry.get("name") or key)
+            kind = BLOCKING_SOURCES.get(entry.get("source"))
+            if kind is None or str(entry.get("status", "")).startswith(("🔴", "✅")):
+                continue  # other watches' findings, or renamed / handled / taken down
+            squats.setdefault(key.split("/")[0].lower(), []).append(f"{entry.get('name') or key} ({kind})")
         return {owner: sorted(repos) for owner, repos in squats.items()}
 
 
     def _check_not_typosquatter(self, login: str, token: str) -> None:
         """
-        Exit when the signed-in account owns a repository listed as an active typosquat
+        Exit when the signed-in account owns a repository listed as an active typosquat or impersonation
         """
         try:
             squats = self._active_squats(token)
@@ -228,12 +232,13 @@ class GitHubLogin:
         if not repos:
             return
         tracker = f"https://github.com/{DEFAULT_REPO}/issues?q=label%3A{TRACKER_LABEL}"
-        rich.print(f"[red]Error: the GitHub account {login} owns a repository the typosquat watch lists as a lookalike of BridgePatcher:[/red]")
+        rich.print(f"[red]Error: the GitHub account {login} owns a repository listed as a typosquat or impersonation of BridgePatcher:[/red]")
         for repo in repos:
             rich.print(f"[red]        {repo}[/red]")
-        rich.print("[yellow]      Accounts that own a listed typosquat can't build BridgePatcher. Rename the repository so its name[/yellow]")
-        rich.print("[yellow]      no longer looks like BridgePatcher (or delete it), then build again after the next typosquat watch[/yellow]")
-        rich.print("[yellow]      run (once a day) has marked it as renamed. If this is a mistake, reply on the tracker issue:[/yellow]")
+        rich.print("[yellow]      Accounts that own a listed typosquat or impersonation can't build BridgePatcher. Rename the[/yellow]")
+        rich.print("[yellow]      repository and change its description so it no longer presents itself as BridgePatcher (or delete[/yellow]")
+        rich.print("[yellow]      it), then build again after the next watch run (once a day) has marked it as renamed or handled.[/yellow]")
+        rich.print("[yellow]      If this is a mistake, reply on the tracker issue:[/yellow]")
         rich.print(f"[yellow]      {tracker}[/yellow]")
         sys.exit(EXIT_TYPOSQUATTER)
 
