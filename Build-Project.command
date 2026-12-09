@@ -662,6 +662,12 @@ def _run_build() -> None:
 if __name__ == '__main__':
     _start = time.time()
 
+    # Every build needs a GitHub login that GitHub accepts right now (see github_login.py).
+    # Checked here, before the rich Live spinner starts, so the token prompt is not drawn over.
+    if not any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        from ci_tooling.build_modules import github_login
+        github_login.GitHubLogin().check()
+
     thread = threading.Thread(target=_run_build)
     thread.start()
 
