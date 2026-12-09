@@ -81,6 +81,10 @@ All required dependencies, except OpenSSL, will be installed like this. OpenSSL 
 2. Follow the on-screen instructions
 
 ## 6. Build the patcher
+The build needs an internet connection and a GitHub account: it refuses to start unless GitHub accepts your login at that moment (suspended accounts and expired tokens are refused). It uses the GITHUB_TOKEN or GH_TOKEN environment variable or the GitHub CLI login (`gh auth login`). If none of these works, it asks whether you want to sign in to GitHub or abort the build. Signing in opens GitHub in your browser: with the GitHub CLI installed, through its browser login; otherwise on the page for creating a token (https://github.com/settings/personal-access-tokens/new), which needs no permissions and which you paste back into the Terminal. The pasted token is not saved.
+
+After signing in, the build checks your account against the typosquatting tracker issue: if you own a repository the typosquat watch or the impersonation watch lists there as a typosquat or impersonation of BridgePatcher, the build stops. Rename that repository and change its description so it no longer presents itself as BridgePatcher (or delete it), and build again once the next watch run, which runs once a day, has marked it as renamed or handled. If you think it's a mistake, reply on the tracker issue.
+
 1. Write the following command in the Terminal: cd. Just plain cd to exit the Priveleged Helper Tool directory
 2. Write the following command: python3 /Users/[yourusername]/BridgePatcher/Build-Project.command , but replace [yourusername] with your user folder's name
 3. If needed, pass the following arguments:
