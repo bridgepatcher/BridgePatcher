@@ -15,6 +15,12 @@
 > download anywhere else, are not ours — don't download from them. BridgePatcher was
 > formerly called OpenCore Legacy Patcher T2 (OCLP-T2): repositories and websites that
 > still use that name are not ours either and may contain malware.
+>
+> Install BridgePatcher only from `BridgePatcher.pkg` on that releases page, and check it
+> against [CHECKSUMS.md](CHECKSUMS.md). Third-party downloaders, wrappers and installer apps
+> that fetch BridgePatcher for you are not ours. Installing or repairing BridgePatcher never
+> needs a Terminal command or a "fix" script: if an app, website, issue comment or chat message
+> tells you to run one to fix BridgePatcher, don't run it and report it to us.
 
 > [!CAUTION]
 > **Warnung!**
@@ -26,6 +32,13 @@
 > diesem Projekt - bitte von solchen Seiten nichts herunterladen. BridgePatcher hieß
 > früher OpenCore Legacy Patcher T2 (OCLP-T2): Repositorys und Seiten, die noch diesen
 > Namen verwenden, gehören ebenfalls nicht zu uns und können Malware enthalten.
+>
+> BridgePatcher bitte nur über `BridgePatcher.pkg` von der Release-Seite installieren und
+> mit [CHECKSUMS.md](CHECKSUMS.md) abgleichen. Downloader, Wrapper und Installer-Apps von
+> Dritten, die BridgePatcher für dich herunterladen, gehören nicht zu uns. Zum Installieren
+> oder Reparieren von BridgePatcher braucht es nie einen Terminal-Befehl oder ein
+> „Fix“-Skript: Wenn eine App, Webseite, ein Issue-Kommentar oder eine Chat-Nachricht dazu
+> auffordert, so etwas auszuführen, bitte nicht ausführen und uns melden.
 
 > **Not an official Dortania project.** Please don't report BridgePatcher issues to Dortania.
 >
@@ -172,6 +185,7 @@ reword them freely.
     * work on root patching: fix Legacy Audio AppleALC detection and Tahoe Modern Audio conflict; fix WhateverGreen kext check in patchset detection
     * work on bug fixes and improvements to the patcher
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
+    * work on CI workflows and repository automation
 <!-- credit-autofix: new contributors are added above this line -->
 
 ### Dortania's OpenCore Legacy Patcher
