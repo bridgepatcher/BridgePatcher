@@ -1,4 +1,22 @@
-#!./.bridgepatcher-venv/bin/python
+#!/bin/sh
+''':'
+# sh part: runs when this file is started directly (./Build-Project.command, double-click,
+# or its full path from any folder). Python reads these lines as one string and skips them.
+#
+# The old "#!./.bridgepatcher-venv/bin/python" shebang was resolved against the folder the
+# command was started FROM, not this script's folder, so starting it by its full path from
+# the home folder failed with "bad interpreter: ./.bridgepatcher-venv/bin/python".
+script_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+venv_python="$script_dir/.bridgepatcher-venv/bin/python"
+if [ -x "$venv_python" ] && "$venv_python" -c "" >/dev/null 2>&1; then
+    exec "$venv_python" "$script_dir/$(basename "$0")" "$@"
+fi
+echo "Error: the build environment in .bridgepatcher-venv cannot start." >&2
+echo "       Its python3.13 links to /Library/Frameworks/Python.framework/Versions/3.13," >&2
+echo "       which only exists after installing Python 3.13 from https://www.python.org/downloads/macos/" >&2
+echo "       (the universal2 installer). Install it, then run this command again." >&2
+exit 1
+'''
 """
 Build-Project.command: Generates BridgePatcher.app and BridgePatcher.pkg
 """
