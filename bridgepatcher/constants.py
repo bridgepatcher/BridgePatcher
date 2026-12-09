@@ -119,7 +119,7 @@ class Constants:
         self.airportbcrmfixup_version:   str = "2.2.1"  #      AirPortBrcmFixup
         self.nvmefix_version:            str = "1.1.3"  #      NVMeFix
         self.applealc_version:           str = "1.9.8"  #      AppleALC
-        self.restrictevents_version:     str = "1.1.7-AngleFix"  # RestrictEvents (acidanthera/RestrictEvents@b70aaa4 + ANGLE SMBIOS and MTLGPUFamilyMac1 bypass)
+        self.restrictevents_version:     str = "1.1.7-AngleFix"  # RestrictEvents (cook0001/RestrictEvents@e0e163d, based on acidanthera/RestrictEvents@b70aaa4)
         self.featureunlock_version:      str = "1.1.8"  #      FeatureUnlock
         self.debugenhancer_version:      str = "1.1.1"  #      DebugEnhancer
         self.cpufriend_version:          str = "1.3.0"  #      CPUFriend

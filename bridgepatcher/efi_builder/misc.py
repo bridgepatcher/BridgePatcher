@@ -46,6 +46,21 @@ class BuildMiscellaneous:
         device_probe.NVIDIA.Archs.Kepler,
     )
 
+    _ANGLE_METAL_GPU_ARCHS = _ANGLE_MAC1_GPU_ARCHS + (
+        device_probe.Intel.Archs.Skylake,
+        device_probe.Intel.Archs.Kaby_Lake,
+        device_probe.Intel.Archs.Coffee_Lake,
+        device_probe.Intel.Archs.Comet_Lake,
+        device_probe.Intel.Archs.Ice_Lake,
+        device_probe.AMD.Archs.Legacy_GCN_7000,
+        device_probe.AMD.Archs.Legacy_GCN_8000,
+        device_probe.AMD.Archs.Legacy_GCN_9000,
+        device_probe.AMD.Archs.Polaris,
+        device_probe.AMD.Archs.Polaris_Spoof,
+        device_probe.AMD.Archs.Vega,
+        device_probe.AMD.Archs.Navi,
+    )
+
     def __init__(self, model: str, global_constants: constants.Constants, config: dict) -> None:
         self.model: str = model
         self.config: dict = config
@@ -200,7 +215,7 @@ class BuildMiscellaneous:
 
         if not self._is_t2_mac():
             effective_model = self._effective_smbios_model()
-            if self._is_angle_blacklisted_smbios(effective_model):
+            if self._has_metal_gpu() and self._is_angle_blacklisted_smbios(effective_model):
                 logging.info(f"- Bypassing ANGLE Metal SMBIOS blacklist for {effective_model}")
                 re_patch_args.append("angle")
 
@@ -244,13 +259,25 @@ class BuildMiscellaneous:
             return False
         return (int(match.group(2)), int(match.group(3))) < cls._ANGLE_MIN_MODELS[prefix]
 
+    def _has_metal_gpu(self) -> bool:
+        """Check whether the target hardware has a Metal-capable GPU."""
+        if self.constants.metal_build is True:
+            return True
+
+        if not self.constants.custom_model and self.computer and getattr(self.computer, "gpus", None):
+            return any(gpu.arch in self._ANGLE_METAL_GPU_ARCHS for gpu in self.computer.gpus)
+
+        model_info = smbios_data.smbios_dictionary.get(self.model, {})
+        stock_gpus = model_info.get("Stock GPUs", [])
+        return any(arch in self._ANGLE_METAL_GPU_ARCHS for arch in stock_gpus)
+
     def _requires_angle_mac1_patch(self) -> bool:
         """Check whether the target hardware includes an MTLGPUFamilyMac1 GPU."""
+        if self.constants.metal_build is True and self.constants.imac_vendor == "Nvidia":
+            return True
+
         if not self.constants.custom_model and self.computer and getattr(self.computer, "gpus", None):
             return any(gpu.arch in self._ANGLE_MAC1_GPU_ARCHS for gpu in self.computer.gpus)
-
-        if self.constants.imac_vendor == "Nvidia":
-            return True
 
         if self.model in ["MacPro3,1", "MacPro4,1", "MacPro5,1"]:
             return True
