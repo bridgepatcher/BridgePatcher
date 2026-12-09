@@ -46,6 +46,9 @@ REPO_QUERIES = _list("REPO_QUERIES", "|")
 WEB_QUERIES = _list("WEB_QUERIES", "|")
 ALLOW_REPOS = {r.lower() for r in _list("ALLOWLIST_REPOS", " ")}
 ALLOW_HOSTS = {h.lower() for h in _list("ALLOWLIST_HOSTS", " ")}
+# Repositories the maintainers list by hand ("owner/name why", | separated): they pass themselves off
+# as the project where the searches can't see it (e.g. only inside their releases)
+KNOWN_REPOS = _list("KNOWN_REPOS", "|")
 
 
 # --------------------------------------------------------------- helpers --
@@ -176,6 +179,30 @@ def scan_repos(owner, root, shas, tracked):
     return found, harmless
 
 
+def scan_known(tracked, found_keys):
+    """Findings for KNOWN_REPOS: listed on every run, whatever their name, description or README says,
+    until a maintainer dismisses them. One that's gone (404) is reported as deleted or made private."""
+    found = []
+    for item in KNOWN_REPOS:
+        full, _, why = item.partition(" ")
+        key = full.lower()
+        if key in tracked or key in ALLOW_REPOS or key in found_keys:
+            continue
+        status, cand, _ = request("GET", f"/repos/{full}")
+        if status >= 300 and status != 404:
+            print(f"  skipped {full}: GitHub answered HTTP {status}, checked again next run")
+            continue
+        cand = cand if status < 300 else {}
+        found.append({
+            "kind": "repo", "key": key, "name": full, "url": cand.get("html_url") or f"https://github.com/{full}",
+            "known": why.strip(), "gone": status == 404,
+            "downloads": [],
+            "owner_age": account_age_days(full.split("/")[0]) if cand else None,
+            "pushed": (cand.get("pushed_at") or "")[:10],
+        })
+    return found
+
+
 # -------------------------------------------------------------- websites --
 
 def brave_search(query):
@@ -239,7 +266,7 @@ def main():
 
     # Findings go into the tracker issue (bridgepatcher_tracker.py). Entries another watch lists
     # (e.g. a copy the typosquat watch tracks) and dismissed ones are left alone.
-    from bridgepatcher_tracker import Tracker  # noqa: E402
+    from bridgepatcher_tracker import RESOLVED_DAYS, Tracker  # noqa: E402
     tracker = Tracker("impersonation watch", DRY_RUN)
     if tracker.paused:
         summary("The tracker issue is closed, so the watch is paused. Reopen it to resume.")
@@ -250,17 +277,27 @@ def main():
 
     summary(f"## Impersonation scan for `{ORIGINAL}`" + (" (dry run)" if DRY_RUN else ""))
     repo_findings, harmless_forks = scan_repos(owner, root, shas, tracked)
+    repo_findings += scan_known(tracked, {f["key"] for f in repo_findings})
     findings = repo_findings + scan_web(site_host, tracked)
     new = 0
     for f in findings:
         section = "repos" if f["kind"] == "repo" else "sites"
         if not tracker.entry(section, f["key"]):
             new += 1
-            summary(f"- **{f['name']}** ({f['kind']}) — mentions the project in {f['where']}"
+            summary(f"- **{f['name']}** ({f['kind']}) — "
+                    + (f"listed by the maintainers: {f['known']}" if "known" in f else f"mentions the project in {f['where']}")
                     + (f"; downloads from {', '.join(f['downloads'])}" if f["downloads"] else ""))
         if DRY_RUN:
             continue
-        if f["kind"] == "repo":
+        if f["kind"] == "repo" and "known" in f:
+            age = f"{f['owner_age']} days" if f["owner_age"] is not None else "unknown"
+            tracker.upsert("repos", f["key"], {
+                "name": f["name"], "source": "impersonation",
+                "status": "🔴 deleted or made private" if f["gone"] else "⚠️ possible impersonation",
+                "what": f"listed by the maintainers: {f['known'] or '—'}; owner account {age} old, "
+                        f"last push {f['pushed'] or '—'}",
+                "request": "— (report it: **Report repository** in its sidebar)"})
+        elif f["kind"] == "repo":
             age = f"{f['owner_age']} days" if f["owner_age"] is not None else "unknown"
             what = (f"presents itself as the project in its {f['where']}; {f['copy']}; "
                     + (f"fork of {f['fork_of']}; " if f["fork_of"] else "not a GitHub fork; ")
@@ -279,10 +316,15 @@ def main():
             tracker.upsert("sites", f["key"], {"name": f["name"], "source": "impersonation",
                                                 "status": f"🟢 online (HTTP {f['status']})", "what": what, "report": report})
     # Repositories listed before that deceive nobody (forks listed for their description alone,
-    # repositories whose README disclaims affiliation) drop off the list a few days after this
+    # repositories whose README disclaims affiliation) drop off the list a few days after this. Their
+    # row says so, instead of what they were listed for and a request to report them.
     for key, why in sorted(harmless_forks.items()):
         if not DRY_RUN and (tracker.entry("repos", key) or {}).get("source") == "impersonation":
-            tracker.upsert("repos", key, {"status": f"✅ {why}"})
+            tracker.upsert("repos", key, {
+                "status": "✅ handled: not an impersonation",
+                "what": f"{why}; listed before as a possible impersonation, removed from this list "
+                        f"after {RESOLVED_DAYS} days as handled",
+                "request": "— (handled, nothing to report)"})
     tracker.save()
 
     summary(f"\n{new} new possible impersonations found.")

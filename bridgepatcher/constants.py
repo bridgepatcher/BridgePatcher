@@ -69,7 +69,7 @@ def patcher_version_display_name(patcher_version: str) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2000006"
+        self.patcher_version:                 str = "4.0.0.2000006.1"
         self.patcher_version_label:           str = patcher_version_display_name(self.patcher_version)
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
@@ -118,7 +118,7 @@ class Constants:
         self.whatevergreen_navi_version: str = "1.7.1-Navi"  # WhateverGreen (Navi Patch)
         self.airportbcrmfixup_version:   str = "2.2.1"  #      AirPortBrcmFixup
         self.nvmefix_version:            str = "1.1.3"  #      NVMeFix
-        self.applealc_version:           str = "1.9.8"  #      AppleALC
+        self.applealc_version:           str = "1.9.5"  #      AppleALC (1.9.6-1.9.8 carry broken CS4206 layout 32 PinConfigs)
         self.restrictevents_version:     str = "1.1.7"  #      RestrictEvents (rolling - acidanthera/RestrictEvents@b70aaa4, javascriptcore branch)
         self.featureunlock_version:      str = "1.1.8"  #      FeatureUnlock
         self.debugenhancer_version:      str = "1.1.1"  #      DebugEnhancer

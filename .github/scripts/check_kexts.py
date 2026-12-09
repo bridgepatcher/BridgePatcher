@@ -757,15 +757,39 @@ def rebuildable_archives(root: Path):
     """Archive patterns of the kexts licenses/kexts.json lists as open source or as the
     project's own ("own": true), or None if the manifest can't be read (then nothing is
     left out)."""
+    path = root / LICENSE_MANIFEST
+    if path.is_symlink():
+        return None
     try:
-        manifest = json.loads((root / LICENSE_MANIFEST).read_text(encoding="utf-8"))
+        manifest = json.loads(path.read_text(encoding="utf-8"))
         groups = manifest["open_source"] + [item for item in manifest["not_checked"] if item.get("own") is True]
         return [pattern for item in groups for pattern in item["archives"] if isinstance(pattern, str)]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def run_tree(root: Path) -> dict:
+def _effective_rebuildable(root: Path, baseline_root: Path | None = None):
+    """Archive patterns whose rebuild-only findings are reported.
+
+    In PR mode (baseline_root set), combine the trusted baseline manifest with the PR's
+    manifest when present: missing licenses/kexts.json in a partial PR checkout falls back
+    to the baseline manifest, newly added open-source kexts in the PR manifest are checked,
+    and a PR can't silence warnings on existing kexts by dropping them from its manifest.
+    A corrupt or symlinked PR manifest returns None so nothing is left out.
+    """
+    base_patterns = rebuildable_archives(baseline_root) if baseline_root else None
+    manifest_path = root / LICENSE_MANIFEST
+    if baseline_root and not manifest_path.exists() and not manifest_path.is_symlink():
+        return base_patterns
+    pr_patterns = rebuildable_archives(root)
+    if pr_patterns is None:
+        return None
+    if base_patterns is None:
+        return pr_patterns
+    return list(dict.fromkeys(base_patterns + pr_patterns))
+
+
+def run_tree(root: Path, baseline_root: Path | None = None) -> dict:
     fatal = []
     kexts = read_kexts(root, fatal)
     providers = {}
@@ -778,7 +802,7 @@ def run_tree(root: Path) -> dict:
     findings += check_pairs(kexts)
     findings += check_linking(kexts, providers)
     findings += check_kernel_range(root, kexts)
-    rebuildable = rebuildable_archives(root)
+    rebuildable = _effective_rebuildable(root, baseline_root)
     if rebuildable is not None:
         findings = [f for f in findings if f["rule"] not in REBUILD_ONLY
                     or any(fnmatch.fnmatchcase(f["archive"], pattern) for pattern in rebuildable)]
@@ -878,9 +902,10 @@ def main() -> int:
 
     base = {}
     try:
-        result = run_tree(Path(args.root))
-        if args.baseline:
-            base = run_tree(Path(args.baseline))
+        baseline = Path(args.baseline) if args.baseline else None
+        result = run_tree(Path(args.root), baseline_root=baseline)
+        if baseline:
+            base = run_tree(baseline)
             base_keys = {f["key"] for f in base["findings"]}
             pr_keys = {f["key"] for f in result["findings"]}
             for f in result["findings"]:
