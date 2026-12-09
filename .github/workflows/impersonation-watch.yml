@@ -57,6 +57,14 @@ jobs:
             "OpenCore Legacy Patcher T2" download|
             "OCLP-T2" download|
             "OCLP T2" macOS
+          # Repos the searches can't find because they pass themselves off as the project only in
+          # their releases: listed on every run until dismissed ("owner/name why", | separated)
+          # LAbyOne/OCLP-Downloader-3: v3.0.11 (2026-12-08) puts a renamed copy of its OpenCore
+          # wrapper app on the Desktop as "BridgePatcher.app" (our icon, bundle ID
+          # com.albert-mueller.bridgepatcher, "© 2026 albert-mueller"). It installs nothing and
+          # contains a helper that runs any command as root after an admin prompt.
+          KNOWN_REPOS: >-
+            LAbyOne/OCLP-Downloader-3 its releases put a fake "BridgePatcher.app" on the Desktop (our icon, bundle ID com.albert-mueller.bridgepatcher) that installs nothing and holds a run-anything-as-root helper
           # Repos (owner/name) and hosts (with subdomains) that are never flagged
           # Empty on purpose: anything presenting itself as "OpenCore Legacy Patcher T2" is
           # now a typosquat of this project (and of Dortania's), with no exceptions.

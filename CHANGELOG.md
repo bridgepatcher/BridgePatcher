@@ -1,4 +1,9 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2000006.1 - 4.0.0 alpha 20.6.1
+This release:
+- fixes the root patcher's WhateverGreen check for the NVIDIA Web Drivers patch. The root patcher should stop and tell you when WhateverGreen.kext isn't loaded, but the check never matched, so a missing WhateverGreen.kext was never noticed. It now uses the same check as the audio root patches. Fix by [cook0001](https://github.com/cook0001)
+- makes OpenCore skip SimpleMSR.kext on macOS older than 10.12.6 Sierra and AMDGPUWakeHandler.kext on OS X older than 10.9 Mavericks. These kexts need a newer kernel and can't load there, so OpenCore only logged an error when it tried to inject them
+
 ## 4.0.0.2000006 - 4.0.0 alpha 20.6
 This release fixes a bug where Ask ChatGPT could not open external links - this is fixed by opening external links in the default web browser instead
 
