@@ -11,6 +11,8 @@ This release:
 - sends Safari's user agent everywhere in the app, including downloads, instead of Edge's. AppleDB and Ask ChatGPT already used it
 - removes the unused patch_t2_manifest.py, which was never run by BridgePatcher and listed several T2 Macs wrongly. Fix by [cook0001](https://github.com/cook0001). Addresses [#1001](https://github.com/bridgepatcher/BridgePatcher/issues/1001)
 - updates the Python packages BridgePatcher is built with
+- fixes a vulnerability where an attacker without a GitHub account may be able to bypass GitHub Actions to build a malicious release locally on their own Mac with no internet connectivity
+Impact: an attacker may be able to build a malicious release locally on their own Mac with no internet connectivity and a banned or flagged GitHub account, and then spin up a malicious site that hosts malware. This vulnerability is fixed by requiring a GitHub account if building locally instead of using Actions, then it compares against the flagged accounts for typosquatting/impersonation before letting to build the patcher.
 
 If you build BridgePatcher from source, Build-Project.command now:
 - needs a working GitHub login for every build: GITHUB_TOKEN or GH_TOKEN, the GitHub CLI login, or a token you type in when asked (it isn't saved). If none is found or GitHub rejects it, it offers to sign in to GitHub. Builds without internet are refused
