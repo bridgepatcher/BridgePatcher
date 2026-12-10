@@ -81,6 +81,106 @@ _NETWORK_HELP_BODY = '    # Wi-Fi port and its device (en0, en1, ...): "Wi-Fi", 
 # @VERSION@ / @SOURCES@: this version and where official builds are published.
 _CONNECT_TO_INTERNET_BODY = '    # \'installer\' on the command line (the app\'s own updater, MDM): nobody to ask\n    if [[ -n $COMMAND_LINE_INSTALL ]]; then\n        return 1\n    fi\n\n    local consoleUser\n    if ! consoleUser=$(_consoleUser); then\n        echo "No logged-in user to help connect to the internet"\n        return 1\n    fi\n\n    local help=$(_networkHelp)\n    echo "No internet connection. $help"\n\n    local answer\n    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$help" "$1" 2>/dev/null <<\'APPLESCRIPT\'\non run argv\n    set intro to "The installer needs an internet connection to check that this BridgePatcher package is genuine: it compares it with the checksums published for version @VERSION@."\n    if (item 2 of argv) is "again" then set intro to "Still no internet connection. " & intro\n    set msg to intro & return & return & (item 1 of argv) & return & return & "Then click Check Again, and the installation continues." & return & return & "Install Anyway skips the check. The package could then include malware without anyone noticing: only do that if you built it yourself or downloaded it from @SOURCES@."\n    try\n        set r to display dialog msg with title "No internet connection" buttons {"Cancel Installation", "Install Anyway", "Check Again"} default button "Check Again" cancel button "Cancel Installation" with icon caution giving up after 600\n        if gave up of r then return "cancel"\n        return button returned of r\n    on error\n        return "cancel"\n    end try\nend run\nAPPLESCRIPT\n)\n    case $answer in\n        "Check Again")\n            echo "Checking the published checksums again"\n            return 0\n            ;;\n        "Install Anyway")\n            echo "User chose to install without checking the package (no internet connection)"\n            return 2\n            ;;\n        *)\n            echo "Installation cancelled (no internet connection)"\n            return 3\n            ;;\n    esac\n'
 
+# Looks for a release newer than this package in every update channel's repository and,
+# if there is one, recommends installing it instead. Returns 0 to go on installing (no
+# newer release, the check failed, nobody to ask or "Install Anyway"), 1 to cancel.
+# Only stable releases that carry the installer package count, the same releases the
+# app's own updater offers by default. A failed check never blocks the installation.
+# @VERSION@: this version. @USER_AGENT@: the app's user agent. @PKG_NAME@: the installer package.
+_CHECK_NEWER_VERSION_BODY = """    # 'installer' on the command line (the app's own updater, MDM): nobody to ask, and
+    # the app's updater picks the newest release itself
+    if [[ -n $COMMAND_LINE_INSTALL ]]; then
+        return 0
+    fi
+
+    local consoleUser
+    if ! consoleUser=$(_consoleUser); then
+        echo "No logged-in user to recommend a newer version to, skipping the check"
+        return 0
+    fi
+
+    local repo releasesFile found newestVersion="" newestRepo=""
+    for repo in $releaseRepos; do
+        releasesFile=$(/usr/bin/mktemp) || return 0
+        if /usr/bin/curl --fail --silent --location --proto '=https' --max-time 20 --user-agent "@USER_AGENT@" --header "Accept: application/vnd.github+json" --output "$releasesFile" "https://api.github.com/repos/${repo#https://github.com/}/releases?per_page=100" 2>/dev/null; then
+            # Parsed with JavaScript for Automation (JSON.parse), never run: prints the
+            # highest stable release newer than the given version, or nothing.
+            found=$(/usr/bin/osascript -l JavaScript - "$releasesFile" "${newestVersion:-@VERSION@}" "@PKG_NAME@" 2>/dev/null <<'JAVASCRIPT'
+ObjC.import("Foundation");
+function compareVersions(a, b) {
+    var x = a.split("."), y = b.split(".");
+    for (var i = 0; i < Math.max(x.length, y.length); i++) {
+        var d = Number(x[i] || 0) - Number(y[i] || 0);
+        if (d !== 0) return d;
+    }
+    return 0;
+}
+function run(argv) {
+    var text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null);
+    if (text.isNil()) return "";
+    var releases;
+    try { releases = JSON.parse(text.js); } catch (e) { return ""; }
+    if (!Array.isArray(releases)) return "";
+    var numeric = /^[0-9]+([.][0-9]+)*$/, newest = argv[1], found = "";
+    releases.forEach(function (r) {
+        if (!r || r.draft || r.prerelease || typeof r.tag_name !== "string" || !numeric.test(r.tag_name)) return;
+        if (!Array.isArray(r.assets) || !r.assets.some(function (a) { return a && a.name === argv[2]; })) return;
+        if (compareVersions(r.tag_name, newest) > 0) { newest = r.tag_name; found = r.tag_name; }
+    });
+    return found;
+}
+JAVASCRIPT
+)
+            # Only a plain version number ever ends up in the URL that gets opened
+            if [[ $found =~ '^[0-9]+([.][0-9]+)*$' ]]; then
+                newestVersion=$found newestRepo=$repo
+            fi
+        else
+            echo "Couldn't look for a newer version in $repo, skipping it"
+        fi
+        /bin/rm -f "$releasesFile"
+    done
+
+    if [[ -z $newestVersion ]]; then
+        echo "No newer version than @VERSION@ found"
+        return 0
+    fi
+
+    local releasePage="${newestRepo}/releases/tag/${newestVersion}"
+    echo "Newer version available: $newestVersion ($releasePage)"
+
+    local answer
+    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$newestVersion" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+    set msg to "This package installs BridgePatcher @VERSION@, but a newer version is available: " & (item 1 of argv) & "." & return & return & "We recommend installing the newer version instead: it has the latest fixes. Click Download Newer Version to open its release page, then download and open " & "@PKG_NAME@" & " there. This installation stops." & return & return & "Install Anyway installs this older version."
+    try
+        set r to display dialog msg with title "Newer BridgePatcher version available" buttons {"Cancel Installation", "Install Anyway", "Download Newer Version"} default button "Download Newer Version" cancel button "Cancel Installation" with icon caution giving up after 600
+        if gave up of r then return "cancel"
+        return button returned of r
+    on error
+        return "cancel"
+    end try
+end run
+APPLESCRIPT
+)
+    case $answer in
+        "Install Anyway")
+            echo "User chose to install @VERSION@ instead of the newer $newestVersion"
+            return 0
+            ;;
+        "Download Newer Version")
+            # Opened in the user's own browser, as the user, never as root
+            echo "Opening $releasePage, installation cancelled"
+            _runAsConsoleUser $consoleUser /usr/bin/open "$releasePage"
+            return 1
+            ;;
+        *)
+            echo "Installation cancelled (newer version $newestVersion available)"
+            return 1
+            ;;
+    esac
+"""
+
 
 class ZSHFunctions:
 
@@ -649,6 +749,26 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_check_newer_version(self) -> str:
+        """
+        ZSH function that looks for a release newer than this package in every update
+        channel's repository. If there is one, the user is recommended to install it
+        instead and can download it, install this version anyway or cancel.
+        """
+        version, repos, _ = self._version_and_sources()
+
+        _script = ""
+        _script += "function _checkNewerVersion() {\n"
+        _script += "    local -a releaseRepos=(\n"
+        for repo in repos:
+            _script += f"        \"{repo}\"\n"
+        _script += "    )\n\n"
+        _script += _CHECK_NEWER_VERSION_BODY.replace("@VERSION@", version).replace("@USER_AGENT@", network_handler.USER_AGENT).replace("@PKG_NAME@", constants.INSTALLER_PKG_NAME)
+        _script += "}\n"
+
+        return _script
+
+
     def generate_load_update_check_agent(self) -> str:
         """
         ZSH function to load the background update check for the logged-in user
@@ -899,6 +1019,8 @@ class GenerateScripts:
             _script += self.zsh_functions.generate_confirm_unverified_package()
             _script += "\n"
             _script += self.zsh_functions.generate_verify_package(nightly=self.nightly)
+            _script += "\n"
+            _script += self.zsh_functions.generate_check_newer_version()
         _script += "\n\n"
 
         _script += "# MARK: Main\n"
@@ -908,6 +1030,8 @@ class GenerateScripts:
         _script += "echo \"Starting preinstall script...\"\n"
         if not is_autopkg:
             _script += "_verifyPackage || exit 1\n"
+            # After the checksum check: by then a Wi-Fi login page has been dealt with
+            _script += "_checkNewerVersion || exit 1\n"
         _script += "_main\n"
 
         return _script
