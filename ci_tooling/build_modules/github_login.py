@@ -62,8 +62,8 @@ class GitHubLogin:
     def __init__(self, interactive: "bool | None" = None) -> None:
         self.interactive = sys.stdin.isatty() if interactive is None else interactive
         self.user_agent = (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
-            f"Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0/BridgePatcher/{ReleaseGuard()._read_local_version()}"
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+            f"Version/27.2 Safari/605.1.15/BridgePatcher/{ReleaseGuard()._read_local_version()}"
         )
 
 
