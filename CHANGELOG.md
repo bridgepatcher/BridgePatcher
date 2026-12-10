@@ -1,6 +1,6 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
 ## 4.0.0.2000006.2 - 4.0.0 alpha 20.6.2
-This release fixes displays turning off on T2 Macs with Intel graphics, fixes the internal speakers on Macs from before 2012 with a Cirrus Logic CS4206 audio chip, and makes the installer more helpful when your Mac is offline or a newer version is available. The graphics and audio fixes are by [cook0001](https://github.com/cook0001). To get them, build and install OpenCore again after updating.
+This release fixes displays turning off on T2 Macs with Intel graphics, fixes the internal speakers on Macs from before 2012 with a Cirrus Logic CS4206 audio chip, and makes the installer more helpful when your Mac is offline or a newer version is available. The graphics and audio fixes are by [cook0001](https://github.com/cook0001).
 
 This release:
 - fixes display outputs turning off when WindowServer starts on T2 Macs with Intel graphics. BridgePatcher's OpenCore no longer overrides the Intel framebuffer settings on any of the 14 T2 Macs with Intel graphics and keeps the Mac's own ones instead. macOS 26 Tahoe's graphics drivers still support all of these Macs natively, and the overrides broke the internal display's connector, made the MacBook Air 2018 and 2019 (MacBookAir8,1 and MacBookAir8,2) pretend to have Coffee Lake graphics, and turned off Metal in WhateverGreen. Fixes [#874](https://github.com/bridgepatcher/BridgePatcher/issues/874)
