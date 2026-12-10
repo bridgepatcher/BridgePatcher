@@ -21,9 +21,12 @@ Rules (deliberately defined here, not read from the builder, so a regression in
 the builder's own model lists is still caught):
   guc-firmware          no igfxfw=2: it makes WhateverGreen force-load Apple's GuC
                         firmware, which genuine Macs leave disabled
+  disable-metal         no igfxgl=1: WhateverGreen deletes MetalPluginClassName,
+                        MetalPluginName and MetalStatisticsName when set (and
+                        igfxmetal=1 only restores MetalPluginName)
   native-framebuffer    no AAPL,ig-platform-id / device-id / framebuffer-* on the
-                        iGPU of Macs whose firmware values the Tahoe driver
-                        handles (Macmini8,1 and the Macs Tahoe supports natively)
+                        iGPU of T2 Macs, whose own firmware values macOS Tahoe's
+                        Intel framebuffer drivers handle natively
   workaround-leftover   without the workaround: no -igfxvesa / -wegoff /
                         -t2tahoeforce (they turn acceleration off or force hooks on)
   workaround-missing    with the workaround: -igfxvesa or -wegoff must be there
@@ -61,12 +64,15 @@ CASES = ("t2:on-device", "t2:on-device-workaround", "t2:external")
 WORKER_TIMEOUT = 30 * 60
 APPLE_BOOT_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 
-# Macs whose own firmware gives the iGPU AAPL,ig-platform-id/device-id values macOS
-# Tahoe's Intel framebuffer handles (Macmini8,1: 0x3E9B0007 / 0x3E9B, as a real one
-# reports), and the T2 Macs Tahoe supports natively.
+# T2 Macs with an Intel iGPU: Apple's firmware already gives every T2 Mac an
+# AAPL,ig-platform-id and PCI device-id that macOS Tahoe's Intel framebuffer and
+# graphics kexts (CFL: 0x3E9B/0x3EA5/0x3EA6, KBL: 0x87C0, ICLLP: 0x8A52/53/5C)
+# handle natively with no board-id checks.
 NATIVE_FRAMEBUFFER_MODELS = {
     "Macmini8,1",
-    "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4",
+    "MacBookAir8,1", "MacBookAir8,2", "MacBookAir9,1",
+    "MacBookPro15,1", "MacBookPro15,2", "MacBookPro15,3", "MacBookPro15,4",
+    "MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,3", "MacBookPro16,4",
     "iMac20,1", "iMac20,2",
 }
 FRAMEBUFFER_KEYS = ("AAPL,ig-platform-id", "device-id")
@@ -152,7 +158,12 @@ def _worker(root: str, case: str, out_path: str) -> None:
                     "boot-args force Apple's GuC firmware (igfxfw=2), which genuine Macs leave disabled - "
                     "T2 Macs hung at the Apple logo with it", rule="guc-firmware"))
 
-            if on_device and model in NATIVE_FRAMEBUFFER_MODELS:
+            if "igfxgl=1" in boot_args:
+                problems.append(_problem(case, subject,
+                    "boot-args set igfxgl=1, which makes WhateverGreen strip MetalPluginClassName "
+                    "and MetalStatisticsName from IntelAccelerator", rule="disable-metal"))
+
+            if model in NATIVE_FRAMEBUFFER_MODELS:
                 for path, props in config.get("DeviceProperties", {}).get("Add", {}).items():
                     overridden = [k for k in props if k in FRAMEBUFFER_KEYS or k.startswith("framebuffer-")]
                     if overridden:
@@ -236,7 +247,7 @@ def write_summary(path: str, result: dict) -> None:
     elif result["new"]:
         lines.append(f"❌ {len(result['new'])} problem(s)")
     else:
-        lines.append("✅ No T2 build forces GuC firmware, overrides a working framebuffer or mixes up the installer workaround.")
+        lines.append("✅ No T2 build forces GuC firmware, disables Metal, overrides a working framebuffer or mixes up the installer workaround.")
     lines += ["", "| Build | Checked | Problems | Couldn't check |", "|---|---|---|---|"]
     for case, c in result["cases"].items():
         lines.append(f"| `{case}` | {c['checked']} | {c['problems']} | {c['errors']} |")
