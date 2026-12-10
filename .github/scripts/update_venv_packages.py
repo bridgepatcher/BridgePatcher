@@ -579,6 +579,32 @@ def restore_script_paths(original_prefix: str) -> None:
             record.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def remove_data_files() -> None:
+    """Remove the data files wheels install outside bin and site-packages (e.g. markdown2's testing/tox.ini).
+
+    The app doesn't use them, and the propose job only accepts changes to bin and site-packages.
+    """
+    venv = os.path.normpath(VENV)
+    keep = (os.path.normpath(VENV / "bin") + os.sep, os.path.normpath(SITE_PACKAGES) + os.sep)
+    for record in SITE_PACKAGES.glob("*.dist-info/RECORD"):
+        lines, kept = record.read_text(encoding="utf-8").splitlines(), []
+        for line in lines:
+            path = os.path.normpath(SITE_PACKAGES / line.rsplit(",", 2)[0])
+            if path.startswith(keep) or not path.startswith(venv + os.sep):
+                kept.append(line)
+                continue
+            print(f"{record.parent.name}: removing data file {os.path.relpath(path, venv)}")
+            target = Path(path)
+            if target.is_symlink() or target.exists():
+                target.unlink()
+            parent = target.parent
+            while str(parent) != venv and parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+                parent = parent.parent
+        if len(kept) != len(lines):
+            record.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
 def macho_slices(data: bytes) -> list:
     magic = struct.unpack(">I", data[:4])[0]
     if magic not in FAT_MAGICS:
@@ -721,6 +747,7 @@ def main() -> int:
         if updates and not args.check:
             install_updates(updates, results, source_builds, workdir)
             restore_script_paths(original_prefix)
+            remove_data_files()
             problems = check_venv()
             try:
                 pip("check")
