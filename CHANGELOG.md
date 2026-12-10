@@ -1,4 +1,27 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2000006.2 - 4.0.0 alpha 20.6.2
+This release fixes displays turning off on T2 Macs with Intel graphics, fixes the internal speakers on Macs from before 2012 with a Cirrus Logic CS4206 audio chip, and makes the installer more helpful when your Mac is offline or a newer version is available. The graphics and audio fixes are by [cook0001](https://github.com/cook0001).
+
+This release:
+- fixes display outputs turning off when WindowServer starts on T2 Macs with Intel graphics. BridgePatcher's OpenCore no longer overrides the Intel framebuffer settings on any of the 14 T2 Macs with Intel graphics and keeps the Mac's own ones instead. macOS 26 Tahoe's graphics drivers still support all of these Macs natively, and the overrides broke the internal display's connector, made the MacBook Air 2018 and 2019 (MacBookAir8,1 and MacBookAir8,2) pretend to have Coffee Lake graphics, and turned off Metal in WhateverGreen. Fixes [#874](https://github.com/bridgepatcher/BridgePatcher/issues/874)
+- fixes the internal speakers on Macs from before 2012 with a Cirrus Logic CS4206 audio chip, such as the iMac12,1. With AppleALC 1.6.4 and newer, the audio layout BridgePatcher used (90) let Apple's own CS4206 settings turn the internal speaker into an S/PDIF output. BridgePatcher now uses layout 100 instead, which Apple doesn't override. Fixes [#539](https://github.com/bridgepatcher/BridgePatcher/issues/539)
+- goes back from AppleALC 1.9.8 to the official AppleALC 1.9.5. AppleALC 1.9.6 added a broken CS4206 entry, and 1.9.5 already supports macOS 26 Tahoe. Fixes [#964](https://github.com/bridgepatcher/BridgePatcher/issues/964)
+- makes the installer tell you when a newer stable version of BridgePatcher is available. You can download the newer version (this opens its release page and stops the installation), install this version anyway or cancel. This check never blocks an installation: without internet, behind a Wi-Fi login page or when GitHub can't be reached it's skipped, and it doesn't run for command line installs such as the in-app updater or MDM
+- makes the installer help you get online when it can't download the published checksums, instead of only warning that the check failed. If your Mac is offline, it shows how to connect for your Mac's hardware (Wi-Fi, Ethernet or both, with a hint that Wi-Fi on some older Macs only works after root patches) and offers Check Again, Install Anyway and Cancel Installation. A Wi-Fi login page that only shows up for plain HTTP now also gets the sign-in dialog. Command line installs work as before
+- sends Safari's user agent everywhere in the app, including downloads, instead of Edge's. AppleDB and Ask ChatGPT already used it
+- removes the unused patch_t2_manifest.py, which was never run by BridgePatcher and listed several T2 Macs wrongly. Fix by [cook0001](https://github.com/cook0001). Addresses [#1001](https://github.com/bridgepatcher/BridgePatcher/issues/1001)
+- updates the Python packages BridgePatcher is built with
+- fixes a vulnerability where an attacker without a GitHub account may be able to bypass GitHub Actions to build a malicious release locally on their own Mac with no internet connectivity
+Impact: an attacker may be able to build a malicious release locally on their own Mac with no internet connectivity and a banned or flagged GitHub account, and then spin up a malicious site that hosts malware. This vulnerability is fixed by requiring a GitHub account if building locally instead of using Actions, then it compares against the flagged accounts for typosquatting/impersonation before letting to build the patcher.
+
+If you build BridgePatcher from source, Build-Project.command now:
+- needs a working GitHub login for every build: GITHUB_TOKEN or GH_TOKEN, the GitHub CLI login, or a token you type in when asked (it isn't saved). If none is found or GitHub rejects it, it offers to sign in to GitHub. Builds without internet are refused
+- doesn't build for GitHub accounts that own a repository the typosquat or impersonation watch lists as active
+- installs python.org's Python 3.13 by itself when it's missing (only if signed by the Python Software Foundation and accepted by Gatekeeper), and uses that Python's OpenSSL 3 when MacPorts isn't installed
+- no longer fails with "bad interpreter" when started from outside its folder
+
+The README and SECURITY.md now also warn against third-party downloaders and "fix" commands posted by others.
+
 ## 4.0.0.2000006.1 - 4.0.0 alpha 20.6.1
 This release:
 - fixes the root patcher's WhateverGreen check for the NVIDIA Web Drivers patch. The root patcher should stop and tell you when WhateverGreen.kext isn't loaded, but the check never matched, so a missing WhateverGreen.kext was never noticed. It now uses the same check as the audio root patches. Fix by [cook0001](https://github.com/cook0001)
