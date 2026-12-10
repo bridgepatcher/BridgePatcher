@@ -419,10 +419,10 @@ class MainFrame(wx.Frame):
             self.constants.has_checked_updates = True
             self.constants.next_update_check_time = time.time() + self.constants.update_check_interval
 
-            # Both automatic options on (Settings > App, the default): the auto patcher
-            # updates OpenCore and the root patches on its own (auto_update.py), so
-            # there is nothing to ask here. Turning off either one brings back the
-            # guided flow below.
+            # Automatic OpenCore updates on (Settings > App, the default): the auto
+            # patcher updates OpenCore, and the root patches unless they were turned
+            # off, on its own (auto_update.py), so there is nothing to ask here.
+            # Turning off OpenCore updates brings back the guided flow below.
             if self._start_automatic_updates() is True:
                 return
 
@@ -483,15 +483,21 @@ class MainFrame(wx.Frame):
         # Lazy import: sys_patch pulls in the root patcher, the menu doesn't need it otherwise
         from ..sys_patch.auto_patcher import auto_update
 
-        if not (auto_update.auto_root_patch_updates_enabled() and auto_update.auto_opencore_updates_enabled()):
-            logging.info("Automatic OpenCore/root patch updates turned off, asking instead")
+        # Only the OpenCore setting decides: with automatic root patch updates turned
+        # off, OpenCore must still be updated on its own. The auto patcher leaves the
+        # root patches alone then (prepare_root_patch_update() returns TURNED_OFF),
+        # and only asks before installing OpenCore while the previous build's root
+        # patches are still installed (auto_update.py, step 3).
+        if not auto_update.auto_opencore_updates_enabled():
+            logging.info("Automatic OpenCore updates turned off, asking instead")
             return False
         if self.constants.launcher_script is not None:
             # The boot daemon runs the installed app, which is not what runs from source
             logging.info("Running from source, asking instead of updating automatically")
             return False
 
-        logging.info("Starting automatic OpenCore and root patch updates")
+        root_patches = auto_update.auto_root_patch_updates_enabled()
+        logging.info(f"Starting automatic OpenCore{' and root patch' if root_patches else ''} updates")
         try:
             import subprocess
             subprocess.Popen([sys.executable, "--auto_patch"], start_new_session=True)
@@ -504,8 +510,12 @@ class MainFrame(wx.Frame):
         # waiting for a click (same reasoning as start.py's OpenCore notification)
         auto_update.AutomaticUpdates(self.constants)._progress(
             f"{self.constants.patcher_name} was updated to {self.constants.patcher_version_label}. "
-            "OpenCore is now updated automatically, you are only asked before a restart for root patches. "
-            "You can turn this off in Settings > App."
+            + (
+                "OpenCore is now updated automatically, you are only asked before a restart for root patches. "
+                if root_patches else
+                "OpenCore is now updated automatically (automatic root patch updates are turned off). "
+            )
+            + "You can turn this off in Settings > App."
         )
         return True
 
