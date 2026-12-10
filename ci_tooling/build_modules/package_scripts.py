@@ -152,7 +152,7 @@ JAVASCRIPT
     local answer
     answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$newestVersion" 2>/dev/null <<'APPLESCRIPT'
 on run argv
-    set msg to "This package installs BridgePatcher @VERSION@, but a newer version is available: " & (item 1 of argv) & "." & return & return & "We recommend installing the newer version instead: it has the latest fixes. Click Download Newer Version to open its release page, then download and open " & "@PKG_NAME@" & " there. This installation stops." & return & return & "Install Anyway installs this older version."
+    set msg to "This package installs BridgePatcher @VERSION@, but a newer version is available: " & (item 1 of argv) & "." & return & return & "We recommend installing the newer version instead: it may have patched the latest bugs and security vulnerabilities. Click Download Newer Version to open its release page, then download and open " & "@PKG_NAME@" & " there. This installation stops." & return & return & "Install Anyway installs this older version."
     try
         set r to display dialog msg with title "Newer BridgePatcher version available" buttons {"Cancel Installation", "Install Anyway", "Download Newer Version"} default button "Download Newer Version" cancel button "Cancel Installation" with icon caution giving up after 600
         if gave up of r then return "cancel"
