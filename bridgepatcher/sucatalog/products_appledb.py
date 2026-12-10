@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 APPLEDB_API_URL = "https://api.appledb.dev/ios/macOS/main.json"
 
-# AppleDB gets Safari's user agent, every other request network_handler.USER_AGENT (Edge)
+# AppleDB gets Safari's user agent, like every other request (network_handler.USER_AGENT)
 APPLEDB_USER_AGENT = network_handler.SAFARI_USER_AGENT
 
 
