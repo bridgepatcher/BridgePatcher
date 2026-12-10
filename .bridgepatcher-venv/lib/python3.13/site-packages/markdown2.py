@@ -48,6 +48,7 @@ see <https://github.com/trentm/python-markdown2/wiki/Extras> for details):
 * break-on-newline: Alias for the on_newline option in the breaks extra.
 * code-friendly: Disable _ and __ for em and strong.
 * cuddled-lists: Allow lists to be cuddled to the preceding paragraph.
+* emojis: add emoji support using emoji codes
 * fenced-code-blocks: Allows a code block to not have to be indented
   by fencing it with '```' on a line before and after. Based on
   <http://github.github.com/github-flavored-markdown/> with support for
@@ -55,7 +56,9 @@ see <https://github.com/trentm/python-markdown2/wiki/Extras> for details):
 * footnotes: Support footnotes as in use on daringfireball.net and
   implemented in other Markdown processors (tho not in Markdown.pl v1.0.1).
 * header-ids: Adds "id" attributes to headers. The id value is a slug of
-  the header text.
+  the header text. With `{"strip-syntax": True}`, the slug is made from the
+  rendered header, so link URLs, image paths, inline HTML tags and emphasis
+  markers are left out of it.
 * highlightjs-lang: Allows specifying the language which used for syntax
   highlighting when using fenced-code-blocks and highlightjs.
 * html-classes: Takes a dict mapping html tag names (lowercase) to a
@@ -67,8 +70,9 @@ see <https://github.com/trentm/python-markdown2/wiki/Extras> for details):
 * link-shortrefs: allow shortcut reference links, not followed by `[]` or
   a link label.
 * markdown-file-links: Replace links to `.md` files with `.html` links
-* markdown-in-html: Allow the use of `markdown="1"` in a block HTML tag to
-  have markdown processing be done on its contents. Similar to
+* markdown-in-html: Allow the use of `markdown="1"` or simply a `markdown` boolean
+  attribute in a block HTML tag to have markdown processing be done on its
+  contents. Similar to
   <http://michelf.com/projects/php-markdown/extra/#markdown-attr> but with
   some limitations.
 * metadata: Extract metadata from a leading '---'-fenced block.
@@ -96,8 +100,9 @@ see <https://github.com/trentm/python-markdown2/wiki/Extras> for details):
   PHP-Markdown Extra <https://michelf.ca/projects/php-markdown/extra/#table>.
 * toc: The returned HTML string gets a new "toc_html" attribute which is
   a Table of Contents for the document. (experimental)
-* use-file-vars: Look for an Emacs-style markdown-extras file variable to turn
-  on Extras.
+* wiki-links: Wiki-style `[[Page Name]]` links. The generated URL and CSS class
+  can be configured via the "base_url", "end_url", "html_class" and "build_url"
+  options.
 * wiki-tables: Google Code Wiki-style tables. See
   <http://code.google.com/p/support/wiki/WikiSyntax#Tables>.
 * wavedrom: Support for generating Wavedrom digital timing diagrams
@@ -109,12 +114,12 @@ see <https://github.com/trentm/python-markdown2/wiki/Extras> for details):
 #   not yet sure if there implications with this. Compare 'pydoc sre'
 #   and 'perldoc perlre'.
 
-__version_info__ = (2, 5, 5)
+__version_info__ = (2, 5, 6)
 __version__ = '.'.join(map(str, __version_info__))
 __author__ = "Trent Mick"
 
 import argparse
-import codecs
+import html
 import logging
 import re
 import sys
@@ -128,6 +133,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Type, Ty
 from collections.abc import Collection
 from enum import IntEnum, auto
 from os import urandom
+from urllib.parse import quote
 
 # ---- type defs
 _safe_mode = Literal['replace', 'escape']
@@ -156,7 +162,9 @@ g_escape_table = {ch: _hash_text(ch)
 # Ampersand-encoding based entirely on Nat Irons's Amputator MT plugin:
 #   http://bumppo.net/projects/amputator/
 _AMPERSAND_BODY_RE = r'#?[xX]?(?:[0-9a-fA-F]+|\w+);'
-_AMPERSAND_RE = re.compile(r'&(?!%s)' % _AMPERSAND_BODY_RE)
+# eg: `&` or `\&`
+_AMPERSAND_RE = re.compile(r'(?:\\\\)*\\?&(?!%s)' % _AMPERSAND_BODY_RE)
+# eg: `\&amp;`
 _ESCAPED_AMPERSAND_RE = re.compile(r'(?:\\\\)*\\&(%s)' % _AMPERSAND_BODY_RE)
 
 
@@ -179,9 +187,8 @@ def markdown_path(
     footnote_return_symbol: Optional[str] = None,
     use_file_vars: bool = False
 ) -> 'UnicodeWithAttrs':
-    fp = codecs.open(path, 'r', encoding)
-    text = fp.read()
-    fp.close()
+    with open(path, 'r', encoding=encoding) as f:
+        text = f.read()
     return Markdown(html4tags=html4tags, tab_width=tab_width,
                     safe_mode=safe_mode, extras=extras,
                     link_patterns=link_patterns,
@@ -347,25 +354,17 @@ class Markdown:
             self.extras.update(extras)
         assert isinstance(self.extras, dict)
 
-        if "toc" in self.extras:
-            if "header-ids" not in self.extras:
-                self.extras["header-ids"] = None   # "toc" implies "header-ids"
-
-            if self.extras["toc"] is None:
-                self._toc_depth = 6
-            else:
-                self._toc_depth = self.extras["toc"].get("depth", 6)
-
-        if 'header-ids' in self.extras:
-            if not isinstance(self.extras['header-ids'], dict):
-                self.extras['header-ids'] = {
-                    'mixed': False,
-                    'prefix': self.extras['header-ids'],
-                    'reset-count': True
-                }
+        self._setup_toc()
+        self._normalize_header_ids()
 
         if 'break-on-newline' in self.extras:
-            self.extras.setdefault('breaks', {})
+            # `break-on-newline` is an alias for the breaks extra's `on_newline`
+            # option. When both extras are given (e.g. extras=['breaks',
+            # 'break-on-newline']) `breaks` is already a key mapped to None, so
+            # setdefault would leave it None and the assignment below would
+            # raise a TypeError. Normalise to a dict before setting the option.
+            if not isinstance(self.extras.get('breaks'), dict):
+                self.extras['breaks'] = {}
             self.extras['breaks']['on_newline'] = True
 
         if 'link-patterns' in self.extras:
@@ -386,6 +385,9 @@ class Markdown:
         self._outdent_re = re.compile(r'^(\t|[ ]{1,%d})' % tab_width, re.M)
         self.cli = cli
 
+        self._reset_tables()
+
+    def _reset_tables(self):
         self._escape_table = g_escape_table.copy()
         self._code_table = {}
         if "smarty-pants" in self.extras:
@@ -399,19 +401,44 @@ class Markdown:
         self.html_spans = {}
         self.list_level = 0
         self.extras = self._instance_extras.copy()
+        self._reset_tables()
         self._setup_extras()
         self._toc = []
 
+    def _setup_toc(self):
+        if "toc" in self.extras:
+            if "header-ids" not in self.extras:
+                self.extras["header-ids"] = None   # "toc" implies "header-ids"
+
+            if self.extras["toc"] is None:
+                self._toc_depth = 6
+            else:
+                self._toc_depth = self.extras["toc"].get("depth", 6)
+
+    def _normalize_header_ids(self):
+        if 'header-ids' in self.extras:
+            if not isinstance(self.extras['header-ids'], dict):
+                self.extras['header-ids'] = {
+                    'mixed': False,
+                    'prefix': self.extras['header-ids'],
+                    'reset-count': True
+                }
+
     def _setup_extras(self):
+        self._setup_toc()
+        self._normalize_header_ids()
         if "footnotes" in self.extras:
             # order of insertion matters for footnotes. Use ordered dict for Python < 3.7
             # https://docs.python.org/3/whatsnew/3.7.html#summary-release-highlights
             self.footnotes = OrderedDict()
             self.footnote_ids = []
+            self._footnote_numbers = {}
             self._footnote_marker = _hash_text('<<footnote>>')
         if "header-ids" in self.extras:
             if not hasattr(self, '_count_from_header_id') or self.extras['header-ids'].get('reset-count', False):
                 self._count_from_header_id = defaultdict(int)
+            if not hasattr(self, '_header_ids_seen') or self.extras['header-ids'].get('reset-count', False):
+                self._header_ids_seen = set()
         if "metadata" in self.extras:
             self.metadata: dict[str, Any] = {}
 
@@ -570,9 +597,12 @@ class Markdown:
     def _do_footnote_marker(self, text):
         def footnote_sub(match):
             normed_id = match.group(1)
-            if normed_id not in self.footnote_ids:
+            if normed_id not in self._footnote_numbers:
                 self.footnote_ids.append(normed_id)
-            return str(len(self.footnote_ids))
+                self._footnote_numbers[normed_id] = (
+                    len(self._footnote_numbers) + 1
+                )
+            return str(self._footnote_numbers[normed_id])
 
         return re.sub(r'%s-(.*?)(?=</a></sup>)' % self._footnote_marker, footnote_sub, text)
 
@@ -609,17 +639,16 @@ class Markdown:
             (?:
                 {1}:(?:\n+[ \t]+.*)+  # indented lists
             )|(?:
-                (?:{1}:\s+>(?:\n\s+.*)+?)  # multiline long descriptions
-                (?=\n{1}:\s*.*\n|\s*\Z)  # match up until the start of the next key:value definition or the end of the input text
+                {1}:\s+>(?:\n+[ \t]+.*)+  # multiline long descriptions
             )|(?:
-                {1}:(?! >).*\n?  # simple key:value pair, leading spaces allowed
+                {1}:[^\n]*\n?  # simple key:value pair, leading spaces allowed
             )
         ){0}  # optional closing fence
-        '''.format(r'(?:---[\ \t]*\n)?', r'[\S \t]*\w[\S \t]*\s*'), re.MULTILINE | re.VERBOSE
+        '''.format(r'(?:---[\ \t]*\n)?', r'[ \t]*[^\s:\r\n][^:\r\n]*'), re.MULTILINE | re.VERBOSE
     )
 
     _key_val_list_pat = re.compile(
-        r"^-(?:[ \t]*([^\n]*)(?:[ \t]*[:-][ \t]*(\S+))?)(?:\n((?:[ \t]+[^\n]+\n?)+))?",
+        r"^-[ \t]*([^\n]*)(?:\n((?:[ \t]+[^\n]+\n?)+))?",
         re.MULTILINE,
     )
     _key_val_dict_pat = re.compile(
@@ -631,12 +660,21 @@ class Markdown:
     def _extract_metadata(self, text: str) -> str:
         if text.startswith("---"):
             fence_splits = re.split(self._meta_data_fence_pattern, text, maxsplit=2)
+            if len(fence_splits) < 3:
+                # A leading '---' with no closing fence is a horizontal rule (or
+                # unterminated front matter), not metadata. re.split returns
+                # fewer than three elements in that case, so leave text as-is.
+                return text
             metadata_content = fence_splits[1]
             tail = fence_splits[2]
         else:
             metadata_split = re.split(self._meta_data_newline, text, maxsplit=1)
             metadata_content = metadata_split[0]
-            tail = metadata_split[1]
+            # There is no blank line to split on when the whole document is a
+            # single block (e.g. a tab-indented code block with no trailing
+            # blank line), so re.split returns a single element and there is
+            # no document body after the metadata.
+            tail = metadata_split[1] if len(metadata_split) > 1 else ""
 
         # _meta_data_pattern only has one capturing group, so we can assume
         # the returned type to be list[str]
@@ -651,21 +689,28 @@ class Markdown:
             # List
             if vs.startswith("-"):
                 r: list[Any] = []
-                # the regex used has multiple capturing groups, so
-                # returned type from findall will be List[List[str]]
-                match: list[str]
+                # returned type from findall will be list[tuple[str, ...]]
                 for match in re.findall(self._key_val_list_pat, vs):
-                    if match[0] and not match[1] and not match[2]:
-                        r.append(match[0].strip())
-                    elif match[0] == ">" and not match[1] and match[2]:
-                        r.append(match[2].strip())
-                    elif match[0] and match[1]:
-                        r.append({match[0].strip(): match[1].strip()})
-                    elif not match[0] and not match[1] and match[2]:
-                        r.append(parse_structured_value(match[2]))
+                    if len(match) == 2:
+                        val, block = match[0], match[1]
+                        if val and not block:
+                            r.append(val.strip())
+                        elif val == ">" and block:
+                            r.append(block.strip())
+                        elif not val and block:
+                            r.append(parse_structured_value(block))
                     else:
-                        # Broken case
-                        pass
+                        if match[0] and not match[1] and not match[2]:
+                            r.append(match[0].strip())
+                        elif match[0] == ">" and not match[1] and match[2]:
+                            r.append(match[2].strip())
+                        elif match[0] and match[1]:
+                            r.append({match[0].strip(): match[1].strip()})
+                        elif not match[0] and not match[1] and match[2]:
+                            r.append(parse_structured_value(match[2]))
+                        else:
+                            # Broken case
+                            pass
 
                 return r
 
@@ -863,6 +908,10 @@ class Markdown:
             output.append(self._detab_line(line))
         return '\n'.join(output)
 
+    # https://developer.mozilla.org/en-US/docs/Glossary/Void_element
+    # technically "self closing tags" (eg: <hr />) are not real HTML but noone cares
+    _void_tags = 'area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr'
+
     # I broke out the html5 tags here and add them to _block_tags_a and
     # _block_tags_b.  This way html5 tags are easy to keep track of.
     _html5tags = '|address|article|aside|canvas|figcaption|figure|footer|header|main|nav|section|video'
@@ -883,7 +932,7 @@ class Markdown:
         """ % _block_tags_a,
         re.X | re.M)
 
-    _block_tags_b = 'blockquote|div|dl|fieldset|form|h[1-6]|iframe|math|noscript|ol|p|pre|script|table|ul'
+    _block_tags_b = 'blockquote|div|dl|fieldset|form|h[1-6]|head|iframe|math|noscript|ol|p|pre|script|style|table|ul'
     _block_tags_b += _html5tags
 
     _span_tags = (
@@ -905,7 +954,9 @@ class Markdown:
         re.X | re.M)
 
     _html_markdown_attr_re = re.compile(
-        r'''\s+markdown=("1"|'1')''')
+        # markdown attr, with optional assignment to true, must be followed by whitespace/boundary/closing tag chars
+        r'''\s+markdown(?:="1"|='1'|=1)?(?![^\s/>\b])''')
+
     def _hash_html_block_sub(
         self,
         match: Union[re.Match[str], str],
@@ -922,27 +973,27 @@ class Markdown:
                 tag = None
 
         if not tag:
-            m = re.match(r'.*?<(\S).*?\s*>', html)
+            m = re.match(r'.*?<(\S).*?\s*>', html, re.S)
             # tag shouldn't be none but make the assertion for type checker
             assert m is not None
             tag = m.group(1)
 
         if raw and self.safe_mode:
             html = self._sanitize_html(html)
-        elif 'markdown-in-html' in self.extras and 'markdown=' in html:
+        elif 'markdown-in-html' in self.extras and 'markdown' in html:
             first_line = html.split('\n', 1)[0]
             m = self._html_markdown_attr_re.search(first_line)
             if m:
                 lines = html.split('\n')
                 # if MD is on same line as opening tag then split across two lines
-                lines = list(filter(None, (re.split(r'(.*?<%s.*markdown=.*?>)' % tag, lines[0])))) + lines[1:]
+                lines = list(filter(None, (re.split(r'(.*?<%s.*markdown.*?>)' % tag, lines[0])))) + lines[1:]
                 # if MD on same line as closing tag, split across two lines
                 lines = lines[:-1] + list(filter(None, re.split(r'(\s*?</%s>.*?$)' % tag, lines[-1])))
                 # extract key sections of the match
                 first_line = lines[0]
                 middle = '\n'.join(lines[1:-1])
                 last_line = lines[-1]
-                # remove `markdown="1"` attr from tag
+                # remove `markdown="1"` or `markdown` attr from tag
                 first_line = first_line[:m.start()] + first_line[m.end():]
                 # hash the HTML segments to protect them
                 f_key = _hash_text(first_line)
@@ -1104,16 +1155,21 @@ class Markdown:
             block += chunk
 
             if is_markup:
-                if chunk.startswith('%s</' % is_markup.group(1)):
-                    tag_count -= 1
+                if (
+                    # if close tag in the same line
+                    self._tag_is_closed(is_markup.group(3), chunk)
+                    # or if we have an orphaned close tag
+                    or (tag_count == 0 and is_markup.group(2).startswith('</'))
+                ):
+                    is_markup = None
                 else:
-                    # if close tag is in same line
-                    if self._tag_is_closed(is_markup.group(3), chunk):
-                        # we must ignore these
-                        is_markup = None
-                    else:
-                        tag_count += 1
-                        current_tag = is_markup.group(3)
+                    # add up all the open/close tags possibly in the same line and add that to the total
+                    current_tag = is_markup.group(3)
+                    tag_count += self._tag_imbalance(current_tag, chunk)
+            elif current_tag != html_tags_re and current_tag in chunk:
+                # if we're looking for a specific tag then check for any opens/closes later on in the
+                # line that may throw off our count
+                tag_count += self._tag_imbalance(current_tag, chunk)
 
             if tag_count == 0:
                 if is_markup:
@@ -1127,14 +1183,53 @@ class Markdown:
         return result
 
     def _tag_is_closed(self, tag_name: str, text: str) -> bool:
+        if re.match(self._void_tags, tag_name):
+            return True
+
         # check if number of open tags == number of close tags
-        if len(re.findall('<%s(?:.*?)>' % tag_name, text)) != text.count('</%s>' % tag_name):
+        # find all open tags on each line. Tags split over multiple lines are
+        # ignored, as with the original <tag.*?> regex. Stopping at the first
+        # unclosed <tag on a line keeps the scan linear.
+        open_tag = '<%s' % tag_name
+        open_count = 0
+        for line in text.splitlines():
+            pos = line.find(open_tag)
+            while pos != -1:
+                end = line.find('>', pos)
+                if end == -1:
+                    break
+                open_count += 1
+                pos = line.find(open_tag, end + 1)
+        if open_count != text.count('</%s>' % tag_name):
             return False
 
         # check that close tag position is AFTER open tag
         close_index = text.find(f'</{tag_name}')
         open_index = text.find(f'<{tag_name}')
         return open_index != -1 and close_index != -1 and open_index < close_index
+
+    def _tag_imbalance(self, tag_name: str, text: str) -> int:
+        '''
+        Find imbalanced HTML tags in some text
+
+        Args:
+            tag_name: the name of the tag (eg: "ul")
+            text: the text to search
+
+        Returns:
+            0 for balanced tags, positive int for more opening tags than closing, negative int for
+            more closing tags than opening
+        '''
+        if re.match(self._void_tags, tag_name):
+            return 0
+
+        count = 0
+        for tag in re.finditer(r'<(/)?%s\b>?' % tag_name, text):
+            if tag.group(1):
+                count -= 1
+            else:
+                count += 1
+        return count
 
     @mark_stage(Stage.LINK_DEFS)
     def _strip_link_definitions(self, text: str) -> str:
@@ -1283,8 +1378,7 @@ class Markdown:
                 (?:\w+)         # tag name
                 (?:             # attributes
                     \s+                           # whitespace after tag
-                    (?:[^\t<>"'=/]+:)?
-                    [^<>"'=/]+=                   # attr name
+                    [^\s<>"'=/][^<>"'=/]*=        # attr name, can't start with whitespace
                     (?:"[^"]*?"|'[^']*?'|[^<>"'=/\s]+)  # value, quoted or unquoted. If unquoted, no spaces allowed
                 )*
                 \s*/?>
@@ -1339,9 +1433,12 @@ class Markdown:
         return ''.join(escaped)
 
     def _is_auto_link(self, text):
-        if ':' in text and self._auto_link_re.match(text):
-            return True
-        elif '@' in text and self._auto_email_link_re.match(text):
+        if ':' in text:
+            autolink_match = self._auto_link_re.match(text)
+            if autolink_match:
+                return self.safe_mode is None or self._safe_href.match(autolink_match.group(1))
+
+        if '@' in text and self._auto_email_link_re.match(text):
             return True
         return False
 
@@ -1369,10 +1466,17 @@ class Markdown:
             return re.match(r'(<!--)(.*)(-->)', token)
 
         # protect raw code spans from processing, as they can often contain anything that looks like HTML and
-        # trips up the regex. These are encoded and processed later on anyway
+        # trips up the regex. These are encoded and processed later on anyway.
+        # The span gamut doesn't always agree that these are code spans
+        # (eg: a tag spanning lines changes how backticks pair up), so swap
+        # any `<` for a hash that unescapes to `&lt;`. Nothing in here can
+        # then come out as raw HTML (#726), and real code spans still only
+        # get escaped once.
         code_hashes = {}
+        lt_hash = _hash_text('&lt;')
+        self._code_table['&lt;'] = lt_hash
         text = self._code_span_re.sub(
-            lambda m: self._hash_span(m.string[m.start(): m.end()], code_hashes),
+            lambda m: self._hash_span(m.group(0).replace('<', lt_hash), code_hashes),
             text
         )
 
@@ -1393,7 +1497,10 @@ class Markdown:
                     tokens.append(self._hash_span(self._sanitize_html(is_comment.group(3))))
                 elif self._is_unescaped_re.match(token) is None:
                     # if the HTML is escaped then escape any special chars and add the token as-is
-                    tokens.append(self._escape_special_chars(token))
+                    tokens.append(
+                        # HTML can be snuck into escaped comment bodies - #721
+                        self._sanitize_html(self._escape_special_chars(token))
+                    )
                 else:
                     tokens.append(self._hash_span(self._sanitize_html(token)))
             elif is_html_markup and is_code:
@@ -1421,13 +1528,13 @@ class Markdown:
         '''
         orig = ''
         while text != orig:
+            orig = text
             if spans:
                 for key, sanitized in list(self.html_spans.items()):
                     text = text.replace(key, sanitized)
             if code:
                 for code, key in list(self._code_table.items()):
                     text = text.replace(key, code)
-            orig = text
         return text
 
     def _sanitize_html(self, s: str) -> str:
@@ -1435,10 +1542,11 @@ class Markdown:
             return self.html_removed_text
         elif self.safe_mode == "escape":
             replacements = [
-                ('&', '&amp;'),
                 ('<', '&lt;'),
                 ('>', '&gt;'),
             ]
+            # use a smart ampersand sub to avoid re-sanitizing stuff like `&lt;`
+            s = _AMPERSAND_RE.sub('&amp;', s)
             for before, after in replacements:
                 s = s.replace(before, after)
             return s
@@ -1518,6 +1626,12 @@ class Markdown:
             mime = data_url.group('mime') or ''
             if mime.startswith('image/') and data_url.group('token') == ';base64':
                 charset='base64'
+        else:
+            url = (
+                self._unhash_html_spans(url, code=True)
+                .replace('*', self._escape_table['*'])
+                .replace('_', self._escape_table['_'])
+            )
         url = _html_escape_url(url, safe_mode=self.safe_mode, charset=charset)
         key = _hash_text(url)
         self._escape_table[url] = key
@@ -1537,8 +1651,12 @@ class Markdown:
         safe = r'-\w'
         # omitted ['"<>] for XSS reasons
         less_safe = r'#/\.!#$%&\(\)\+,/:;=\?@\[\]^`\{\}\|~'
+        # html encoded colon in a URL still functions as a normal colon, so need to detect those
+        # semicolon at the end is optional in browsers - see #721
+        # numeric references can be zero-padded (&#058, &#x003a) - see #726
+        protocol_seperators = [':', r'&#x0*3a;?', r'&#0*58;?', r'&colon;?']
         # dot seperated hostname, optional port number, not followed by protocol seperator
-        domain = r'(?:[{}]+(?:\.[{}]+)*)(?:(?<!tel):\d+/?)?(?![^:/]*:/*)'.format(safe, safe)
+        domain = r'(?:[{}]+(?:\.[{}]+)*)(?:(?<!tel)(?<!javascript):\d+/?)?(?![^:/]*(?:{})/*)'.format(safe, safe, '|'.join(protocol_seperators))
         fragment = r'[%s]*' % (safe + less_safe)
 
         return re.compile(r'^(?:({})?({})({})|(#|\.{{,2}}/)({}))$'.format(self._safe_protocols, domain, fragment, fragment), re.I)
@@ -1557,6 +1675,8 @@ class Markdown:
         if link_processor.test(text):
             text = link_processor.run(text)
         return text
+
+    _html_tag_re = re.compile(r'<[^>]*>')
 
     def header_id_from_text(self,
         text: str,
@@ -1577,13 +1697,21 @@ class Markdown:
             None to not have an id attribute and to exclude this header from
             the TOC (if the "toc" extra is specified).
         """
-        header_id = _slugify(text)
+        header_id = _slugify(html.unescape(text))
         if prefix and isinstance(prefix, str):
             header_id = prefix + '-' + header_id
 
-        self._count_from_header_id[header_id] += 1
-        if 0 == len(header_id) or self._count_from_header_id[header_id] > 1:
-            header_id += '-%s' % self._count_from_header_id[header_id]
+        base_id = header_id
+        self._count_from_header_id[base_id] += 1
+        if 0 == len(base_id) or self._count_from_header_id[base_id] > 1:
+            header_id = '%s-%s' % (base_id, self._count_from_header_id[base_id])
+        # A suffixed id may still collide with a differently-named header
+        # (e.g. "# Chapter" twice yields "chapter-2", which clashes with
+        # "# Chapter 2"). Keep bumping until the id is genuinely unique.
+        while header_id in self._header_ids_seen:
+            self._count_from_header_id[base_id] += 1
+            header_id = '%s-%s' % (base_id, self._count_from_header_id[base_id])
+        self._header_ids_seen.add(header_id)
 
         return header_id
 
@@ -1634,12 +1762,26 @@ class Markdown:
         if demote_headers:
             n = min(n + demote_headers, 6)
         header_id_attr = ""
+        html = self._run_span_gamut(header_group)
         if "header-ids" in self.extras:
-            header_id = self.header_id_from_text(header_group,
+            # in safe mode, inline HTML is hashed by now. Unhash it so the
+            # sanitized HTML doesn't get swapped back into the id attribute
+            if self.extras["header-ids"].get('strip-syntax'):
+                # build the id from the rendered header so that markdown syntax
+                # (link URLs, image paths, emphasis markers) doesn't end up in it.
+                header_text = self._html_tag_re.sub('', self._unhash_html_spans(html))
+                if "footnotes" in self.extras:
+                    # footnote refs are numbered later on. Drop the placeholder
+                    # so it doesn't end up in the id
+                    marker = self._footnote_marker + '-'
+                    header_text = header_text.replace(marker, '')
+            else:
+                header_text = self._unhash_html_spans(header_group)
+            header_id = self.header_id_from_text(
+                self._unescape_special_chars(header_text),
                 self.extras["header-ids"].get('prefix'), n)
             if header_id:
                 header_id_attr = ' id="%s"' % header_id
-        html = self._run_span_gamut(header_group)
         if "toc" in self.extras and header_id:
             self._toc_add_entry(n, header_id, html)
         return "<h%d%s>%s</h%d>\n\n" % (n, header_id_attr, html, n)
@@ -1782,7 +1924,7 @@ class Markdown:
         (\n)?                   # leading line = \1
         (^[ \t]*)               # leading whitespace = \2
         (?P<marker>{}) [ \t]+   # list marker = \3
-        ((?:.+?)                # list item text = \4
+        ((?:.*?)                # list item text = \4 (may be empty)
         (\n{{1,2}}))              # eols = \5
         (?= \n* (\Z | \2 (?P<next_marker>{}) [ \t]+))
         '''.format(_marker_any, _marker_any),
@@ -1984,7 +2126,7 @@ class Markdown:
             (?<!`)
             \1          # Matching closer
             (?!`)
-        ''', re.X | re.S)
+        ''', re.X)
 
     def _code_span_sub(self, match: re.Match[str]) -> str:
         c = match.group(2).strip(" \t")
@@ -2036,16 +2178,7 @@ class Markdown:
         self._code_table[text] = hashed
         return hashed
 
-    _strong_re = re.compile(r'''
-        (?:_{1,}|\*{1,})?  # ignore any leading em chars because we want to wrap `<strong>` as tightly around the text as possible
-                           # eg: `***abc***` -> `*<strong>abc</strong>*` instead of `<strong>*abc*</strong>`
-                           # Makes subsequent <em> processing easier
-        (\*\*|__)(?=\S)    # strong syntax - must be followed by a non whitespace char
-        (.+?)              # the strong text itself
-        (?<=\S)\1          # closing syntax - must be preceeded by non whitespace char
-        ''',
-        re.S | re.X
-    )
+    _strong_re = _strong_re = re.compile(r"(\*\*|__)(?=\S)(.+?[*_]?)(?<=\S)\1", re.S)
     _em_re = re.compile(r"(\*|_)(?=\S)(.*?\S)\1", re.S)
 
     _iab_processor = None
@@ -2154,7 +2287,8 @@ class Markdown:
         return "\n\n".join(grafs)
 
     def _add_footnotes(self, text: str) -> str:
-        if self.footnotes:
+        # Only referenced footnotes are listed, so there is nothing to add without any reference
+        if self.footnote_ids:
             footer = [
                 '<div class="footnotes">',
                 '<hr' + self.empty_element_suffix,
@@ -2224,7 +2358,7 @@ class Markdown:
         text = self._naked_gt_re.sub('&gt;', text)
         return text
 
-    _incomplete_tags_re = re.compile(r"\\*<(!--|/?\w+?(?!\w)\s*?.+?(?:[\s/]+?|$))")
+    _incomplete_tags_re = re.compile(r"\\*<(!--|/?\w+?(?!\w)\s*?.*?(?:[\s/]+?|$))")
 
     def _encode_incomplete_tags(self, text: str) -> str:
         if self.safe_mode not in ("replace", "escape"):
@@ -2245,6 +2379,9 @@ class Markdown:
         return text
 
     def _encode_backslash_escapes(self, text: str) -> str:
+        # Every search string below starts with a backslash.
+        if '\\' not in text:
+            return text
         for ch, escape in list(self._escape_table.items()):
             text = text.replace("\\"+ch, escape)
         return text
@@ -2252,7 +2389,7 @@ class Markdown:
     _auto_link_re = re.compile(r'<((https?|ftp):[^\'">\s]+)>', re.I)
     def _auto_link_sub(self, match: re.Match[str]) -> str:
         g1 = match.group(1)
-        return '<a href="{}">{}</a>'.format(self._protect_url(g1), g1)
+        return '<a href="{}">{}</a>'.format(self._protect_url(g1), _html_escape_url(g1))
 
     _auto_email_link_re = re.compile(r"""
           <
@@ -2295,15 +2432,33 @@ class Markdown:
 
     def _unescape_special_chars(self, text: str) -> str:
         # Swap back in all the special characters we've hidden.
-        hashmap = tuple(self._escape_table.items()) + tuple(self._code_table.items())
+        if 'md5-' not in text:
+            return text
+        # Build the hash -> original mapping directly, without intermediate tuples.
         # html_blocks table is in format {hash: item} compared to usual {item: hash}
-        hashmap += tuple(tuple(reversed(i)) for i in self.html_blocks.items())
-        while True:
-            orig_text = text
-            for ch, hash in hashmap:
-                text = text.replace(hash, ch)
-            if text == orig_text:
-                break
+        replacements: dict[str, str] = {}
+        for ch, hash in self._escape_table.items():
+            replacements.setdefault(hash, ch)
+        for ch, hash in self._code_table.items():
+            replacements.setdefault(hash, ch)
+        for hash, item in self.html_blocks.items():
+            replacements.setdefault(hash, item)
+
+        def _sub(match: re.Match) -> str:
+            nonlocal replaced
+            val = replacements.get(match[0])
+            if val is None:
+                return match[0]
+            replaced = True
+            return val
+
+        # Scan once per nesting level instead of once for every stored hash.
+        # Stop when a pass makes no replacement, rather than comparing the
+        # whole text against the previous pass.
+        replaced = True
+        while replaced:
+            replaced = False
+            text = re.sub(r'md5-[0-9a-f]{32}', _sub, text)
         return text
 
     def _outdent(self, text: str) -> str:
@@ -3210,6 +3365,15 @@ class LinkProcessor(Extra):
                 link_text = self.md._hash_html_spans(link_text)
                 link_text = self.md._unhash_html_spans(link_text)
 
+            # check that this link is not inside an autolink
+            if any(
+                autolink.start() < start_idx < autolink.end()
+                or autolink.start() < p < autolink.end()
+                for autolink in self.md._auto_link_re.finditer(text)
+            ):
+                curr_pos = start_idx + 1
+                continue
+
             # Possibly a footnote ref?
             if "footnotes" in self.md.extras and link_text.startswith("^"):
                 normed_id = re.sub(r'\W', '-', link_text[1:])
@@ -3243,7 +3407,6 @@ class LinkProcessor(Extra):
                     continue
 
                 text, url, title, url_end_idx = parsed
-                url = self.md._unhash_html_spans(url, code=True)
             # reference anchor or reference img
             else:
                 if not self.options.get('ref', True):
@@ -3262,19 +3425,17 @@ class LinkProcessor(Extra):
                     curr_pos = p
                     continue
 
-            # -- Encode and hash the URL and title to avoid conflicts with italics/bold
-
-            url = (
-                url
-                .replace('*', self.md._escape_table['*'])
-                .replace('_', self.md._escape_table['_'])
-            )
             if title:
+                if self.md.safe_mode:
+                    # expose span contents for escaping - fix #691, #703
+                    title = self.md._unhash_html_spans(title, spans=True, code=True)
                 title = (
                     _xml_escape_attr(title)
                     .replace('*', self.md._escape_table['*'])
                     .replace('_', self.md._escape_table['_'])
                 )
+                if self.md.safe_mode:
+                    title = self.md._hash_span(title)
                 title_str = f' title="{title}"'
             else:
                 title_str = ''
@@ -3286,6 +3447,10 @@ class LinkProcessor(Extra):
                 if 'img' not in self.options.get('tags', ['img']):
                     curr_pos = start_idx + 1
                     continue
+
+                if link_text and self.md.safe_mode:
+                    # expose span contents for escaping - fix #699, #703
+                    link_text = self.md._unhash_html_spans(link_text, spans=True, code=True)
 
                 start_idx -= 1
                 result, skip = self.process_image(url, title_str, link_text)
@@ -3505,6 +3670,33 @@ class CodeFriendly(GFMItalicAndBoldProcessor):
         )
 
 
+class Emojis(Extra):
+    '''
+    Enable emoji support in markdown text using the [emoji library](https://github.com/carpedm20/emoji)
+    '''
+    name = 'emojis'
+    order = (), (Stage.PARAGRAPHS,)
+
+    def __init__(self, md: Markdown, options: Optional[dict]):
+        super().__init__(md, options)
+        self.options.setdefault('language', 'alias')
+
+    def run(self, text):
+        try:
+            import emoji
+        except ImportError:
+            raise ImportError('the "emoji" extra requires the "emoji" package to be installed')
+
+        if self.options:
+            return emoji.emojize(text, **self.options)
+        return emoji.emojize(text)
+
+    def test(self, text):
+        # emoji identifiers can have all sorts of chars (eg: `:A_button_(blood_type):`)
+        # but they all start and end with a colon and don't have spaces in as far as I can see
+        return re.search(r':[\S]+:', text)
+
+
 class FencedCodeBlocks(Extra):
     '''
     Allows a code block to not have to be indented
@@ -3518,9 +3710,9 @@ class FencedCodeBlocks(Extra):
 
     fenced_code_block_re = re.compile(r'''
         (?:\n+|\A\n?|(?<=\n))
-        (^[ \t]*`{3,})\s{0,99}?([\w+-]+)?\s{0,99}?\n  # $1 = opening fence (captured for back-referencing), $2 = optional lang
+        (^[ \t]*`{3,})\s{0,99}?([\w+\#.-]+)?\s{0,99}?\n  # $1 = opening fence (captured for back-referencing), $2 = optional lang
         (.*?)                             # $3 = code block content
-        \1[ \t]*\n                      # closing fence
+        ^[ ]{0,3}\1`*[ \t]*\n           # closing fence
         ''', re.M | re.X | re.S)
 
     def test(self, text: str):
@@ -3549,8 +3741,7 @@ class FencedCodeBlocks(Extra):
         formatter_opts = self.md.extras['fenced-code-blocks'] or {}
 
         def unhash_code(codeblock):
-            for key, sanitized in list(self.md.html_spans.items()):
-                codeblock = codeblock.replace(key, sanitized)
+            codeblock = self.md._unhash_html_spans(codeblock, code=True)
             replacements = [
                 ("&amp;", "&"),
                 ("&lt;", "<"),
@@ -3651,7 +3842,7 @@ class Latex(Extra):
         return self.converter.convert(match.group(1))
 
     def _convert_double_match(self, match):
-        return self.converter.convert(match.group(1).replace(r"\n", ''), display="block")
+        return self.converter.convert(match.group(1).replace("\n", ''), display="block")
 
     def code_placeholder(self, match):
         placeholder = f"<!--CODE_BLOCK_{len(self.code_blocks)}-->"
@@ -3689,7 +3880,8 @@ class LinkPatterns(Extra):
     order = (Stage.LINKS,), ()
     options: _link_patterns
 
-    _basic_link_re = re.compile(r'!?\[.*?\]\(.*?\)')
+    # LinkProcessor's 3000-character sentinel includes both label brackets.
+    _basic_link_re = re.compile(r'!?\[(?s:.{0,2998}?)\]\(.*?\)')
 
     def run(self, text: str):
         link_from_hash = {}
@@ -3736,7 +3928,7 @@ class LinkPatterns(Extra):
                     continue
 
                 escaped_href = (
-                    href.replace('"', '&quot;')  # b/c of attr quote
+                    quote(href, safe=":/?#[]@!$&'()*+,;=%")
                         # To avoid markdown <em> and <strong>:
                         .replace('*', self.md._escape_table['*'])
                         .replace('_', self.md._escape_table['_']))
@@ -3782,7 +3974,8 @@ class _MarkdownFileLinksExtraOpts(_LinkProcessorExtraOpts, total=False):
 
 class MarkdownFileLinks(LinkProcessor):
     '''
-    Replace links to `.md` files with `.html` links
+    Replace links to `.md` files with `.html` links, preserving query strings
+    and fragments.
     '''
 
     name = 'markdown-file-links'
@@ -3796,24 +3989,37 @@ class MarkdownFileLinks(LinkProcessor):
 
     def parse_inline_anchor_or_image(self, text: str, _link_text: str, start_idx: int):
         result = super().parse_inline_anchor_or_image(text, _link_text, start_idx)
-        if not result or not result[1] or not result[1].endswith('.md'):
-            # return None for invalid markup, or links that don't end with '.md'
-            # so that we don't touch them, and other extras can process them freely
+        if not result or not result[1]:
             return
-        url = result[1].removesuffix('.md') + '.html'
+        url = self._convert_url(result[1])
+        if url == result[1]:
+            # Leave other links available for processing by other extras.
+            return
         return result[0], url, *result[2:]
+
+    @staticmethod
+    def _convert_url(url: str) -> str:
+        # Split before the suffix, keeping its spelling and empty delimiters.
+        path = re.split(r'[?#]', url, maxsplit=1)[0]
+        if path.endswith('.md'):
+            return path.removesuffix('.md') + '.html' + url[len(path):]
+        return url
 
     def run(self, text: str):
         if Stage.LINKS > self.md.order > Stage.LINK_DEFS and self.options.get('link_defs', True):
             # running just after link defs have been stripped
             for key, url in self.md.urls.items():
-                if url.endswith('.md'):
-                    self.md.urls[key] = url.removesuffix('.md') + '.html'
+                path = re.split(r'[?#]', url, maxsplit=1)[0]
+                if path.endswith('.md'):
+                    self.md.urls[key] = self._convert_url(url)
 
         return super().run(text)
 
     def test(self, text: str):
-        return super().test(text) and '.md' in text
+        # Link definitions have already been removed from text at this stage.
+        return super().test(text) and (
+            '.md' in text or self.md.stage == Stage.LINK_DEFS
+        )
 
 
 class Mermaid(FencedCodeBlocks):
@@ -4044,6 +4250,18 @@ class SmartyPants(Extra):
         <http://code.google.com/p/python-markdown2/issues/detail?id=42> for a
         discussion of some diversion from the original SmartyPants.
         """
+        # Swap out inline HTML tags and comments so their attribute quotes
+        # and `--` are left alone (#150). The placeholders are non-space, so
+        # the quote rules see the same context around them as before.
+        tags = {}
+
+        def hash_tag(match: re.Match[str]) -> str:
+            key = _hash_text(match.group(0))
+            tags[key] = match.group(0)
+            return key
+
+        text = self.md._sorta_html_tokenize_re.sub(hash_tag, text)
+
         if "'" in text:  # guard for perf
             text = self.contractions(text)
             text = self._opening_single_quote_re.sub("&#8216;", text)
@@ -4059,11 +4277,8 @@ class SmartyPants(Extra):
         text = text.replace(" . . . ", "&#8230;")
         text = text.replace(". . .", "&#8230;")
 
-        # TODO: Temporary hack to fix https://github.com/trentm/python-markdown2/issues/150
-        if "footnotes" in self.md.extras and "footnote-ref" in text:
-            # Quotes in the footnote back ref get converted to "smart" quotes
-            # Change them back here to ensure they work.
-            text = text.replace('class="footnote-ref&#8221;', 'class="footnote-ref"')
+        for key, tag in tags.items():
+            text = text.replace(key, tag)
 
         return text
 
@@ -4131,18 +4346,37 @@ class Tables(Extra):
             ''' % (less_than_tab, less_than_tab, less_than_tab), re.M | re.X)
         return table_re.sub(self.sub, text)
 
-    def sub(self, match: re.Match[str]) -> str:
-        trim_space_re = r'^\s+|\s+$'
-        trim_bar_re = r'^\||\|$'
-        split_bar_re = r'^\||(?<![\`\\])\|'
-        escape_bar_re = r'\\\|'
+    @staticmethod
+    def _split_row(row: str) -> list[str]:
+        row = row.strip().removeprefix('|')
+        # An escaped final pipe belongs to the last cell, not the table border.
+        if not row.endswith(r'\|'):
+            row = row.removesuffix('|')
+        code_spans = list(Markdown._code_span_re.finditer(row))
+        code_starts = {m.start(2) for m in code_spans}
+        code_ends = {m.end() for m in code_spans}
+        cells, start = [], 0
+        for m in re.finditer(r'(?<!\\)\|', row):
+            pos = m.start()
+            # A pipe after an opening backtick delimiter stays in the cell.
+            # A pipe after the matching closing delimiter is a cell border.
+            if pos and row[pos - 1] == '`':
+                if pos in code_starts or (
+                    pos not in code_ends and row.count('`', 0, pos) % 2
+                ):
+                    continue
+            cells.append(row[start:m.start()])
+            start = m.end()
+        cells.append(row[start:])
+        return [re.sub(r'\\\|', '|', cell.strip()) for cell in cells]
 
+    def sub(self, match: re.Match[str]) -> str:
         head, underline, body = match.groups()
 
         # Determine aligns for columns.
-        cols = [re.sub(escape_bar_re, '|', cell.strip()) for cell in re.split(split_bar_re, re.sub(trim_bar_re, "", re.sub(trim_space_re, "", underline)))]
+        delimiter_cols = self._split_row(underline)
         align_from_col_idx = {}
-        for col_idx, col in enumerate(cols):
+        for col_idx, col in enumerate(delimiter_cols):
             if col[0] == ':' and col[-1] == ':':
                 align_from_col_idx[col_idx] = ' style="text-align:center;"'
             elif col[0] == ':':
@@ -4152,8 +4386,11 @@ class Tables(Extra):
 
         # thead
         hlines = ['<table%s>' % self.md._html_class_str_from_tag('table'), '<thead%s>' % self.md._html_class_str_from_tag('thead'), '<tr>']
-        cols = [re.sub(escape_bar_re, '|', cell.strip()) for cell in re.split(split_bar_re, re.sub(trim_bar_re, "", re.sub(trim_space_re, "", head)))]
-        for col_idx, col in enumerate(cols):
+        header_cols = self._split_row(head)
+        if len(header_cols) != len(delimiter_cols):
+            return match.group(0)
+        column_count = len(header_cols)
+        for col_idx, col in enumerate(header_cols):
             hlines.append('  <th{}>{}</th>'.format(
                 align_from_col_idx.get(col_idx, ''),
                 self.md._run_span_gamut(col)
@@ -4167,7 +4404,9 @@ class Tables(Extra):
             hlines.append('<tbody>')
             for line in body.split('\n'):
                 hlines.append('<tr>')
-                cols = [re.sub(escape_bar_re, '|', cell.strip()) for cell in re.split(split_bar_re, re.sub(trim_bar_re, "", re.sub(trim_space_re, "", line)))]
+                cols = self._split_row(line)
+                cols.extend([''] * (column_count - len(cols)))
+                cols = cols[:column_count]
                 for col_idx, col in enumerate(cols):
                     hlines.append('  <td{}>{}</td>'.format(
                         align_from_col_idx.get(col_idx, ''),
@@ -4261,6 +4500,60 @@ class Wavedrom(Extra):
         return FencedCodeBlocks.fenced_code_block_re.sub(self.sub, text)
 
 
+class WikiLinks(Extra):
+    '''
+    Wiki-style links. `[[Page Name]]` becomes a link to another page. This is
+    modelled on the wikilinks extension shipped with Python-Markdown.
+
+    The generated URL and CSS class can be tuned with the following options:
+
+    - `base_url`: prepended to the link target (default `/`)
+    - `end_url`: appended to the link target (default `/`)
+    - `html_class`: the CSS class set on the generated `<a>` (default
+      `wikilink`; pass an empty string to omit the attribute)
+    - `build_url`: an optional callable `build_url(label, base_url, end_url)`
+      returning the href, for full control over the target
+
+    For example::
+
+        markdown('[[Foo Bar]]', extras={'wiki-links': {
+            'base_url': '/', 'end_url': '.html', 'html_class': 'localLink'}})
+
+    yields ``<a href="/Foo_Bar.html" class="localLink">Foo Bar</a>``.
+    '''
+    name = 'wiki-links'
+    order = (Stage.LINKS,), ()
+
+    _wiki_link_re = re.compile(r'\[\[([\w0-9_ -]+)\]\]', re.UNICODE)
+
+    def run(self, text: str) -> str:
+        return self._wiki_link_re.sub(self.sub, text)
+
+    def build_url(self, label: str) -> str:
+        base_url = self.options.get('base_url', '/')
+        end_url = self.options.get('end_url', '/')
+        build_url = self.options.get('build_url')
+        if build_url is not None:
+            return build_url(label, base_url, end_url)
+        return '%s%s%s' % (base_url, label.replace(' ', '_'), end_url)
+
+    def sub(self, match: re.Match[str]) -> str:
+        label = match.group(1).strip()
+        if not label:
+            # Nothing but whitespace between the brackets; leave it alone.
+            return match.group(0)
+        url = self.build_url(label).replace('"', '&quot;')
+        html_class = self.options.get('html_class', 'wikilink')
+        class_str = ' class="%s"' % html_class if html_class else ''
+        link = '<a href="%s"%s>%s</a>' % (url, class_str, label)
+        # Hash the finished anchor so later stages (emphasis, escaping, ...)
+        # don't mangle labels or URLs that contain "_" and friends.
+        return self.md._hash_span(link)
+
+    def test(self, text: str) -> bool:
+        return '[[' in text
+
+
 class WikiTables(Extra):
     '''
     Google Code Wiki-style tables. See
@@ -4326,6 +4619,7 @@ Admonitions.register()
 Alerts.register()
 Breaks.register()
 CodeFriendly.register()
+Emojis.register()
 FencedCodeBlocks.register()
 Latex.register()
 LinkPatterns.register()
@@ -4341,6 +4635,7 @@ Tables.register()
 TelegramSpoiler.register()
 Underline.register()
 Wavedrom.register()
+WikiLinks.register()
 WikiTables.register()
 
 
@@ -4705,7 +5000,7 @@ def main(argv=None):
     parser.add_argument("-x", "--extras", action="append",
                       help="Turn on specific extra features (not part of "
                            "the core Markdown spec). See above.")
-    parser.add_argument("--use-file-vars",
+    parser.add_argument("--use-file-vars", action="store_true",
                       help="Look for and use Emacs-style 'markdown-extras' "
                            "file var to turn on extras. See "
                            "<https://github.com/trentm/python-markdown2/wiki/Extras>")
@@ -4772,9 +5067,8 @@ def main(argv=None):
         if path == '-':
             text = sys.stdin.read()
         else:
-            fp = codecs.open(path, 'r', opts.encoding)
-            text = fp.read()
-            fp.close()
+            with open(path, 'r', encoding=opts.encoding) as f:
+                text = f.read()
         if opts.compare:
             from subprocess import PIPE, Popen
             print("==== Markdown.pl ====")
