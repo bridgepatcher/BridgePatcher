@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """
-patch_t2_manifest.py - BridgePatcher
-Injects dropped Apple T2 build identities into macOS 26 Tahoe BuildManifest.plist
-to prevent MobileSoftwareUpdate Error -81 (kMSUErrorMissingManifest).
+patch_t2_manifest.py - BridgePatcher (DEPRECATED)
+Legacy manual helper that clones dropped Apple T2 build identities into a
+macOS 26 Tahoe BuildManifest.plist.
+
+Deprecated: BridgePatcher does not invoke this script. Stage 2 manifest
+handling and hardware identity overrides are handled by T2TahoeFixup.kext;
+cloning Info.DeviceClass alone in BuildManifest.plist is not sufficient to
+pass Stage 2 personalization (Splat global ticket / ApBoardID verification).
 """
 
 import copy
@@ -13,14 +18,16 @@ import sys
 from pathlib import Path
 
 DROPPED_T2_MODELS = [
-    ("j680ap",  "MacBookPro15,1 / MacBookPro15,3"),
-    ("j174ap",  "Macmini8,1"),
     ("j137ap",  "iMacPro1,1"),
-    ("j140kap", "MacBookAir8,1 / MacBookAir8,2"),
-    ("j152fap", "MacBookPro15,2 / MacBookPro15,4"),
-    ("j160ap",  "MacPro7,1"),
-    ("j780ap",  "MacBookPro16,1"),
-    ("j230kap", "MacBookPro16,3"),
+    ("j680ap",  "MacBookPro15,1"),
+    ("j132ap",  "MacBookPro15,2"),
+    ("j174ap",  "Macmini8,1"),
+    ("j140kap", "MacBookAir8,1"),
+    ("j780ap",  "MacBookPro15,3"),
+    ("j213ap",  "MacBookPro15,4"),
+    ("j140aap", "MacBookAir8,2"),
+    ("j230kap", "MacBookAir9,1"),
+    ("j223ap",  "MacBookPro16,3"),
 ]
 
 SOURCE_MODEL = "j214kap"  # Native MacBookPro16,2 retained in Tahoe
@@ -123,6 +130,12 @@ def find_candidate_manifests(search_root: Path) -> list[Path]:
 
 def main():
     print("=== T2 Tahoe BuildManifest Patcher ===")
+    print(
+        "[!] Warning: patch_t2_manifest.py is deprecated and unused by BridgePatcher.\n"
+        "    Stage 2 manifest and hardware identity handling is performed by T2TahoeFixup.kext;\n"
+        "    cloning Info.DeviceClass alone does not satisfy Stage 2 personalization.",
+        file=sys.stderr,
+    )
 
     target_paths = []
     if len(sys.argv) > 1:
