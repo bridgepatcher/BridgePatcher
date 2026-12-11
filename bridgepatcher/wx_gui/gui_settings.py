@@ -584,18 +584,10 @@ Hardware Information:
 
     def _read_bundled_text(self, file_name: str) -> str:
         """
-        Locate a text file shipped with the patcher (LICENSE.txt, THIRD-PARTY-NOTICES.txt).
-
-        Not based on current_path: in the built app that is first Contents/Frameworks
-        and, once payloads.dmg is mounted, a temporary directory (reroute_payloads.py),
-        so "<current_path>/Resources/LICENSE.txt" never existed. PyInstaller puts the
-        file in Contents/Resources and links it into Contents/Frameworks, next to
-        payloads.dmg; from source it sits in the repository root. Both are
-        original_path, with Contents/Resources checked as well in case the link is missing.
+        Locate a text file shipped with the patcher (LICENSE.txt, THIRD-PARTY-NOTICES.txt),
+        see Constants.bundled_file_candidates().
         """
-        candidates = [Path(self.constants.original_path) / file_name]
-        if self.constants.launcher_binary and not self.constants.launcher_script:
-            candidates.append(Path(self.constants.launcher_binary).resolve().parent.parent / "Resources" / file_name)
+        candidates = self.constants.bundled_file_candidates(file_name)
 
         for path in candidates:
             try:
