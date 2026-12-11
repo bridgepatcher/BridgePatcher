@@ -69,7 +69,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 - [X] MacBookAir8,1 and MacBookAir8,2 can boot the installer
 - [X] Internal hard drive mounts properly on T2 Macs
 - [ ] ability to reach the desktop
-- [ ] Post install - issues with second stage
+- [X] Post install
 - [ ] GPU accelaration/WiFi - most T2 Macs will have GPU accelaration out of the box, and on certain T2 Macs, also WiFi
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
