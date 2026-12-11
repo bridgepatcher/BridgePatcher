@@ -26,3 +26,9 @@ THE BRIDGEPATCHER MODIFICATIONS ARE PROVIDED BY ALBERT STEINHOF AND BRIDGEPATCHE
 Third-party components
 
 This project includes components from other people and organizations, such as kexts, patch sets and Apple binaries. These components remain under their own licenses (for example BSD 3-Clause, GPL 2.0, or all rights reserved to their respective authors) and are not covered by the terms above.
+
+--------------------------------------------------------------------------------
+
+Additional acknowledgements
+
+The OpenCore Kernel -> Patch for AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks is based on the reverse-engineering findings and fix analysis by herb2k (https://github.com/herb2k/DASDBypass).
