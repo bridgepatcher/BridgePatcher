@@ -577,14 +577,21 @@ class BuildMiscellaneous:
                 # only reads the first occurrence of a boot-arg).
                 # AMFIPass=0x1 was dropped: AMFIPass only reads -amfipassbeta/-amfipassdbg/
                 # -amfipassoff, so it was a no-op.
-                _agdpmod = "pikera" if self.computer.dgpu and getattr(self.computer.dgpu, "arch", None) == device_probe.AMD.Archs.Navi else "vit9696"
+                # External builds have no probed target GPU, so check the target model's stock GPUs
+                # instead of leaking the build host's dGPU into the generated EFI.
+                if self.constants.custom_model:
+                    _has_navi_dgpu = device_probe.AMD.Archs.Navi in smbios_data.smbios_dictionary.get(self.model, {}).get("Stock GPUs", [])
+                else:
+                    _probed_gpus = [self.computer.dgpu, *(getattr(self.computer, "gpus", None) or [])]
+                    _has_navi_dgpu = any(getattr(gpu, "arch", None) == device_probe.AMD.Archs.Navi for gpu in _probed_gpus if gpu)
+                _agdpmod = "pikera" if _has_navi_dgpu else "vit9696"
                 # No igfxfw=2: it makes WhateverGreen force-load Apple's GuC firmware, which genuine
                 # Macs leave disabled (WhateverGreen's author: not beneficial in modern WhateverGreen).
                 # T2 Macs hung at the Apple logo unless the T2 Installer Workaround, which drops it,
                 # was enabled.
                 self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args",
                     f"-v rddelay=10 igfxonln=1 -disable_ext_panics -no_compat_check "
-                    f"agdpmod={_agdpmod} forceRenderStandby=0 ipc_control_port_options=0 amfi=0x80")
+                    f"agdpmod={_agdpmod} forceRenderStandby=0 ipc_control_port_options=0")
 
                 # SEP/AppleKeyStore boot-args for macOS 26 Tahoe on T2 Macs:
                 # - T2TahoeFixup v1.0.12 handles credential manager fallback in kernel.
