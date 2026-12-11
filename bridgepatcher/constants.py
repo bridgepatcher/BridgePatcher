@@ -133,7 +133,10 @@ class Constants:
         ## Matteo (Medelcartelinc / matteoiacca)
         ## https://github.com/Medelcartelinc
         self.appleans2disabler_version:  str = "1.0.0"  #      AppleANS2Disabler (T2 internal SSD)
-        self.t2tahoefixup_version:       str = "1.0.26" #      T2TahoeFixup
+
+        ## T2TahoeFixup (open-source clean-room implementation)
+        ## https://github.com/cook0001/T2TahoeFixup
+        self.t2tahoefixup_version:       str = "1.1.7"  #      T2TahoeFixup
 
         ## laobamac
         ## https://github.com/laobamac/SimpleHDA
