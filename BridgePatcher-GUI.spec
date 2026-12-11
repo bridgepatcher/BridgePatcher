@@ -21,6 +21,30 @@ from bridgepatcher import constants
 
 block_cipher = None
 
+
+def _local_intel_build() -> bool:
+    """
+    Local build on a Mac running natively on Intel
+
+    pip installs x86_64-only wheels (or builds packages from source) on Intel Macs, and a
+    universal2 build refuses those ("is not a fat binary"). Builds on GitHub Actions stay
+    universal2, the Intel fallback runner of build-release.yml included: releases must run
+    on both architectures.
+    """
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return False
+    if os.uname().machine != "x86_64":
+        return False
+    # Under Rosetta on Apple Silicon the machine reports x86_64 as well. Native Intel Macs
+    # don't have the key: sysctl fails and prints nothing.
+    result = subprocess.run(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"],
+                            capture_output=True, text=True, check=False)
+    return result.stdout.strip() != "1"
+
+
+TARGET_ARCH = "x86_64" if _local_intel_build() else "universal2"
+print(f"Building {constants.APP_NAME} for {TARGET_ARCH}")
+
 # Fix: Use the corrected SPEC_DIR absolute variable
 datas = [
    (str(SPEC_DIR / 'payloads.dmg'), '.'),
@@ -74,7 +98,7 @@ exe = EXE(pyz,
           upx=True,
           console=False,
           disable_windowed_traceback=False,
-          target_arch="universal2",
+          target_arch=TARGET_ARCH,
           codesign_identity=None,
           entitlements_file=None)
 
