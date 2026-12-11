@@ -65,8 +65,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 
 > **Progress:**
 
-- [X] Installer boots
-- [X] MacBookAir8,1 and MacBookAir8,2 can boot the installer
+- [X] Installer boots - currently iMac Pro 2017 still hangs when trying to reach the installer
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
