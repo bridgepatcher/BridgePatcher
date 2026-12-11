@@ -1,4 +1,8 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2000102 - 4.0.0 pre-beta RC 3 for beta 1
+This release:
+- Stops injecting empty AGPM-Override.kext on models without an AGPM table entry, thx @coook0001. Empty AGPM-Override.kext without an AGPM table entry was injected on all T2 Macs that set SMBIOS spoofing while for no other T2 Mac than MacBook Air 2018/2019 there is am AGPM table 
+
 ## 4.0.0.2000101 - 4.0.0 pre-beta RC 2 for beta 1
 This release stops disabling AMFI on T2 Macs unless root patches are installed: since T2TahoeFixup got replaced, disabling AMFI causes an issue where applications besides system applications could no longer request permissions for camera, mic etc, plus it lowered security.
 
