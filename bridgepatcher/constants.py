@@ -119,7 +119,7 @@ class Constants:
         self.airportbcrmfixup_version:   str = "2.2.1"  #      AirPortBrcmFixup
         self.nvmefix_version:            str = "1.1.3"  #      NVMeFix
         self.applealc_version:           str = "1.9.5"  #      AppleALC (1.9.6-1.9.8 carry broken CS4206 layout 32 PinConfigs)
-        self.restrictevents_version:     str = "1.1.7-AngleFix"  # RestrictEvents (cook0001/RestrictEvents@e0e163d, based on acidanthera/RestrictEvents@b70aaa4)
+        self.restrictevents_version:     str = "1.1.7-AngleFix"  # RestrictEvents AngleFix fork (cook0001/RestrictEvents@2fd49cf, based on acidanthera/RestrictEvents@b70aaa4)
         self.featureunlock_version:      str = "1.1.8"  #      FeatureUnlock
         self.debugenhancer_version:      str = "1.1.1"  #      DebugEnhancer
         self.cpufriend_version:          str = "1.3.0"  #      CPUFriend
