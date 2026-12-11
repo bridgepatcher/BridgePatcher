@@ -687,7 +687,7 @@ class BuildMiscellaneous:
                 # was enabled.
                 self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args",
                     f"-v rddelay=10 igfxonln=1 -disable_ext_panics -no_compat_check "
-                    f"agdpmod={_agdpmod} forceRenderStandby=0 ipc_control_port_options=0 amfi=0x80")
+                    f"agdpmod={_agdpmod} forceRenderStandby=0 ipc_control_port_options=0")
 
                 # SEP/AppleKeyStore boot-args for macOS 26 Tahoe on T2 Macs:
                 # - T2TahoeFixup v1.0.12 handles credential manager fallback in kernel.

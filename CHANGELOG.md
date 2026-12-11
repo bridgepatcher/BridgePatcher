@@ -1,4 +1,7 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2000101 - 4.0.0 pre-beta RC 2 for beta 1
+This release stops disabling AMFI on T2 Macs unless root patches are installed: since T2TahoeFixup got replaced, disabling AMFI causes an issue where applications besides system applications could no longer request permissions for camera, mic etc, plus it lowered security.
+
 ## 4.0.0.2000100 - 4.0.0 pre-beta RC 1 for beta 1
 This release replaces the closed-source T2TahoeFixup with a new open-source version that fixes the second stage of installing macOS 26 Tahoe on T2 Macs that Tahoe no longer supports, and fixes a kernel panic after booting Windows. With this release, these T2 Macs can finish the installation and reach the desktop. The new T2TahoeFixup is by [cook0001](https://github.com/cook0001).
 
