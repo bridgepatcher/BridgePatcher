@@ -34,43 +34,60 @@ ROOT_PATCH_MANIFEST_VERSION_KEY: str = APP_NAME
 LEGACY_ROOT_PATCH_MANIFEST_NAME:        str = "OpenCore-Legacy-Patcher.plist"
 LEGACY_ROOT_PATCH_MANIFEST:             str = f"/System/Library/CoreServices/{LEGACY_ROOT_PATCH_MANIFEST_NAME}"
 LEGACY_ROOT_PATCH_MANIFEST_VERSION_KEY: str = "OpenCore Legacy Patcher"  # branding: keep - manifest key of legacy installs
+CHANGELOG_NAME:                         str = "CHANGELOG.md"
+VERSION_NAME_MAX_LENGTH:                int = 80
 
 
-def patcher_version_display_name(patcher_version: str) -> str:
+def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
     """
     Readable name of a patcher version, for display only
 
-    Release tags stay purely numeric so the updater can compare them, ie.:
-    - 4.0.0.2000003.8.1     -> 4.0.0 alpha 20.3.8.1 (4.0.0.2000003.8.1)
-    - 4.0.0.2000004.0.0.8   -> 4.0.0 pre-alpha 8 for alpha 20.4 (4.0.0.2000004.0.0.8)
-    - 4.0.0.2000004.6.0.0.1 -> 4.0.0 pre-alpha 1 for alpha 20.4.6 (4.0.0.2000004.6.0.0.1)
+    Release tags stay purely numeric so the updater can compare them. The readable
+    name comes from the version's heading in CHANGELOG.md, "## <version> - <name>", ie.:
+    - "## 4.0.0.2000006.2 - 4.0.0 alpha 20.6.2" -> 4.0.0 alpha 20.6.2 (4.0.0.2000006.2)
+    - "## 4.0.0.3000000 - 4.0.0 beta 1"         -> 4.0.0 beta 1 (4.0.0.3000000)
 
-    A trailing ".0.0.N" marks pre-alpha N of the alpha in front of it.
+    So alpha, beta and stable names are written in the changelog, not worked out here.
 
     The exact version is always kept in the name, so it can't hide which build
-    this really is. Versions in any other format are returned unchanged.
+    this really is. Without a readable changelog or a heading for this version,
+    the plain version is returned.
+
+    changelogs: candidate paths of CHANGELOG.md, the first readable one is used
     """
-    match = re.fullmatch(r"(\d+\.\d+\.\d+)\.(\d+)(\d{5})((?:\.\d+)*)", patcher_version)
-    if match is None:
+    heading = re.compile(rf"##\s+{re.escape(patcher_version)}\s+-\s+(.+?)\s*")
+
+    for changelog in changelogs:
+        try:
+            with open(changelog, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+
+        for line in lines:
+            match = heading.fullmatch(line.rstrip("\n"))
+            if match is None:
+                continue
+            name = match.group(1)
+            if len(name) > VERSION_NAME_MAX_LENGTH or not name.isprintable():
+                logging.warning(f"Ignoring unusable version name in {changelog}: {name[:VERSION_NAME_MAX_LENGTH]!r}")
+                return patcher_version
+            if name == patcher_version:
+                return patcher_version
+            return f"{name} ({patcher_version})"
+
+        logging.info(f"No heading for {patcher_version} in {changelog}, showing the plain version")
         return patcher_version
 
-    base, alpha, alpha_minor, extra = match.groups()
-    alpha_name = f"{int(alpha)}.{int(alpha_minor)}"
-    pre_alpha = re.fullmatch(r"((?:\.\d+)*?)\.0\.0\.([1-9]\d*)", extra)
-    if pre_alpha is not None:
-        alpha_extra, pre_alpha_number = pre_alpha.groups()
-        name = f"{base} pre-alpha {pre_alpha_number} for alpha {alpha_name}{alpha_extra}"
-    else:
-        name = f"{base} alpha {alpha_name}{extra}"
-
-    return f"{name} ({patcher_version})"
+    logging.info(f"{CHANGELOG_NAME} not found, showing the plain version")
+    return patcher_version
 
 
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.20001"
-        self.patcher_version_label:           str = patcher_version_display_name(self.patcher_version)
+        self.patcher_version:                 str = "4.0.0.2000101"
+        self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
 
@@ -1290,6 +1307,34 @@ class Constants:
         selected  = self.update_channel if self.update_channel in self.available_update_channels else "official"
         installed = self.installed_update_channel if self.installed_update_channel in self.update_channels else "official"
         return selected != installed
+
+    @property
+    def patcher_version_label(self) -> str:
+        """
+        Readable patcher version from CHANGELOG.md, ie. "4.0.0 alpha 20.6.2 (4.0.0.2000006.2)"
+
+        Read on first use instead of in __init__: launcher_binary, needed to find the
+        changelog in the built app, is only set after Constants is created.
+        """
+        if self._patcher_version_label is None:
+            self._patcher_version_label = patcher_version_display_name(self.patcher_version, self.bundled_file_candidates(CHANGELOG_NAME))
+        return self._patcher_version_label
+
+    def bundled_file_candidates(self, file_name: str) -> list:
+        """
+        Possible paths of a text file shipped with the patcher (LICENSE.txt, CHANGELOG.md, ...)
+
+        Not based on current_path: in the built app that is first Contents/Frameworks
+        and, once payloads.dmg is mounted, a temporary directory (reroute_payloads.py),
+        so "<current_path>/Resources/LICENSE.txt" never existed. PyInstaller puts the
+        file in Contents/Resources and links it into Contents/Frameworks, next to
+        payloads.dmg; from source it sits in the repository root. Both are
+        original_path, with Contents/Resources checked as well in case the link is missing.
+        """
+        candidates = [Path(self.original_path) / file_name]
+        if self.launcher_binary and not self.launcher_script:
+            candidates.append(Path(self.launcher_binary).resolve().parent.parent / "Resources" / file_name)
+        return candidates
 
     @property
     def patcher_full_name(self) -> str:
