@@ -2,6 +2,7 @@
 ## 4.0.0.2000102 - 4.0.0 pre-beta RC 3 for beta 1
 This release:
 - Stops injecting empty AGPM-Override.kext on models without an AGPM table entry, thx @coook0001. Empty AGPM-Override.kext without an AGPM table entry was injected on all T2 Macs that set SMBIOS spoofing while for no other T2 Mac than MacBook Air 2018/2019 there is am AGPM table 
+- Picks the right agdpmod boot-arg for the T2 Mac an EFI is built for: agdpmod=pikera for Macs with AMD Navi graphics, agdpmod=vit9696 otherwise. When building OpenCore for another Mac, BridgePatcher checked the graphics of the Mac doing the build instead. An EFI for a MacBookPro15,1 built on a MacBookPro16,1 or iMac20,1 got agdpmod=pikera, and an EFI for a MacBookPro16,1, MacBookPro16,4, iMac20,1, iMac20,2 or MacPro7,1 built on a Mac without Navi graphics got agdpmod=vit9696. When building for the Mac it runs on, BridgePatcher now also finds Navi graphics on Macs with more than one GPU, such as the MacPro7,1. Fix by [cook0001](https://github.com/cook0001)
 
 ## 4.0.0.2000101 - 4.0.0 pre-beta RC 2 for beta 1
 This release stops disabling AMFI on T2 Macs unless root patches are installed: since T2TahoeFixup got replaced, disabling AMFI causes an issue where applications besides system applications could no longer request permissions for camera, mic etc, plus it lowered security.
