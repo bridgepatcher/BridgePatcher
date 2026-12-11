@@ -680,7 +680,14 @@ class BuildMiscellaneous:
                 # only reads the first occurrence of a boot-arg).
                 # AMFIPass=0x1 was dropped: AMFIPass only reads -amfipassbeta/-amfipassdbg/
                 # -amfipassoff, so it was a no-op.
-                _agdpmod = "pikera" if self.computer.dgpu and getattr(self.computer.dgpu, "arch", None) == device_probe.AMD.Archs.Navi else "vit9696"
+                # External builds have no probed target GPU, so check the target model's stock GPUs
+                # instead of leaking the build host's dGPU into the generated EFI.
+                if self.constants.custom_model:
+                    _has_navi_dgpu = device_probe.AMD.Archs.Navi in smbios_data.smbios_dictionary.get(self.model, {}).get("Stock GPUs", [])
+                else:
+                    _probed_gpus = [self.computer.dgpu, *(getattr(self.computer, "gpus", None) or [])]
+                    _has_navi_dgpu = any(getattr(gpu, "arch", None) == device_probe.AMD.Archs.Navi for gpu in _probed_gpus if gpu)
+                _agdpmod = "pikera" if _has_navi_dgpu else "vit9696"
                 # No igfxfw=2: it makes WhateverGreen force-load Apple's GuC firmware, which genuine
                 # Macs leave disabled (WhateverGreen's author: not beneficial in modern WhateverGreen).
                 # T2 Macs hung at the Apple logo unless the T2 Installer Workaround, which drops it,

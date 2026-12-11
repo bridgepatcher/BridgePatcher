@@ -5,6 +5,7 @@ graphics_audio.py: Class for handling Graphics and Audio Patches, invocation fro
 import shutil
 import logging
 import binascii
+import plistlib
 
 from pathlib import Path
 
@@ -513,12 +514,17 @@ class BuildGraphicsAudio:
             support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AMC-Override.kext")["Enabled"] = True
 
         if self.model not in model_array.NoAGPMSupport:
-            logging.info("- Adding AppleGraphicsPowerManagement Override")
             agpm_map_path = Path(self.constants.plist_folder_path) / Path("AppleGraphicsPowerManagement/Info.plist")
-            Path(self.constants.agpm_kext_folder).mkdir()
-            Path(self.constants.agpm_contents_folder).mkdir()
-            shutil.copy(agpm_map_path, self.constants.agpm_contents_folder)
-            support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AGPM-Override.kext")["Enabled"] = True
+            with agpm_map_path.open("rb") as agpm_file:
+                agpm_machines = plistlib.load(agpm_file).get("IOKitPersonalities", {}).get("AGPM", {}).get("Machines", {})
+            if self.model in agpm_machines:
+                logging.info("- Adding AppleGraphicsPowerManagement Override")
+                Path(self.constants.agpm_kext_folder).mkdir()
+                Path(self.constants.agpm_contents_folder).mkdir()
+                shutil.copy(agpm_map_path, self.constants.agpm_contents_folder)
+                support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AGPM-Override.kext")["Enabled"] = True
+            else:
+                logging.info(f"- Skipping AppleGraphicsPowerManagement Override (no entry for {self.model})")
 
         if self.model in model_array.AGDPSupport:
             logging.info("- Adding AppleGraphicsDevicePolicy Override")
