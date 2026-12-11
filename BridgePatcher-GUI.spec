@@ -59,6 +59,8 @@ if (SPEC_DIR / "DortaniaInternalResources.dmg").exists():
 datas.append((str(SPEC_DIR / "LICENSE.txt"), "."))
 # License notices of the bundled open-source kexts (checked by .github/scripts/check_kext_licenses.py)
 datas.append((str(SPEC_DIR / "THIRD-PARTY-NOTICES.txt"), "."))
+# The readable version name ("4.0.0 alpha 20.6.2") comes from the version's heading in the changelog (constants.py)
+datas.append((str(SPEC_DIR / "CHANGELOG.md"), "."))
 
 # sigstore checks the build attestation of updates (bridgepatcher/support/attestation.py)
 # and reads its bundled Sigstore trust root from data files, which PyInstaller doesn't
