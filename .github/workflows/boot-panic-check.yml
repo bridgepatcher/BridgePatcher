@@ -194,8 +194,10 @@ jobs:
 
       - name: Fail if an EFI build can stop a Mac from booting
         if: steps.check.outputs.rc != '' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
         run: |
-          if [ "${{ steps.check.outputs.rc }}" = "2" ]; then
+          if [ "$CHECK_RC" = "2" ]; then
             echo "::error::The boot panic check could not run - see the log above"
           else
             echo "::error::An EFI build can stop a root-patched Mac from booting - see the summary"
