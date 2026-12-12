@@ -173,8 +173,10 @@ jobs:
 
       - name: Fail if AppleALC won't work on some Macs
         if: steps.check.outputs.rc != '' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
         run: |
-          if [ "${{ steps.check.outputs.rc }}" = "2" ]; then
+          if [ "$CHECK_RC" = "2" ]; then
             echo "::error::The AppleALC check could not run - see the log above"
           else
             echo "::error::AppleALC won't work on some Macs - see the summary for the models and why"

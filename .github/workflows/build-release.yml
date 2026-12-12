@@ -59,6 +59,9 @@ jobs:
     steps: &build-steps
       - name: Checkout BridgePatcher
         uses: actions/checkout@v4
+        with:
+          # Nothing here pushes; keep the write token out of .git/config
+          persist-credentials: false
 
       # The exact version is pinned in .python-version and updated by update-python.yml
       - name: Set up Python 3.13
@@ -205,14 +208,14 @@ jobs:
           source .bridgepatcher-venv/bin/activate && ./Build-Project.command
           --run-as-individual-steps --reset-dmg-cache
           --prepare-assets
-          ${{ env.IGNORE_RELEASE_ARGS }}
+          $IGNORE_RELEASE_ARGS
           --use-python-openssl
 
       - name: Prepare Application (--prepare-application) (Release)
         if: github.event_name == 'release'
         run: >
             source .bridgepatcher-venv/bin/activate && ./Build-Project.command
-            --git-branch "${{ env.branch }}" --git-commit-url "${{ env.commiturl }}" --git-commit-date "${{ env.commitdate }}"
+            --git-branch "$branch" --git-commit-url "$commiturl" --git-commit-date "$commitdate"
             --reset-pyinstaller-cache
             --run-as-individual-steps
             --use-python-openssl
@@ -222,11 +225,11 @@ jobs:
         if: github.event_name != 'release'
         run: >
           source .bridgepatcher-venv/bin/activate && ./Build-Project.command
-          --git-branch "${{ env.branch }}" --git-commit-url "${{ env.commiturl }}" --git-commit-date "${{ env.commitdate }}"
+          --git-branch "$branch" --git-commit-url "$commiturl" --git-commit-date "$commitdate"
           --reset-pyinstaller-cache
           --run-as-individual-steps
           --prepare-application
-          ${{ env.IGNORE_RELEASE_ARGS }}
+          $IGNORE_RELEASE_ARGS
           --use-python-openssl
           --application-signing-identity "$APPLICATION_SIGNING_IDENTITY" 
 
@@ -254,11 +257,11 @@ jobs:
           source .bridgepatcher-venv/bin/activate && ./Build-Project.command
           --run-as-individual-steps
           --prepare-package
-          ${{ env.IGNORE_RELEASE_ARGS }}
-          ${{ env.NIGHTLY_BUILD_ARGS }}
+          $IGNORE_RELEASE_ARGS
+          $NIGHTLY_BUILD_ARGS
           --use-python-openssl
           --installer-signing-identity "$APPLICATION_SIGNING_IDENTITY"
-          --notarization-apple-id "${{ env.NOTARIZATION_APPLE_ID }}" --notarization-team-id "${{ env.NOTARIZATION_TEAM_ID }}"
+          --notarization-apple-id "${NOTARIZATION_APPLE_ID:-}" --notarization-team-id "${NOTARIZATION_TEAM_ID:-}"
 
       # Build provenance of the packages, checked by the in-app updater before it offers
       # or installs an update (bridgepatcher/support/attestation.py). Signed through

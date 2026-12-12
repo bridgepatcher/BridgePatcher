@@ -177,8 +177,10 @@ jobs:
 
       - name: Fail if the bundled T2TahoeFixup has problems
         if: steps.check.outputs.rc != '' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
         run: |
-          if [ "${{ steps.check.outputs.rc }}" = "2" ]; then
+          if [ "$CHECK_RC" = "2" ]; then
             echo "::error::The T2TahoeFixup check could not run - see the log above"
           else
             echo "::error::The bundled T2TahoeFixup.kext has problems - see the summary"
