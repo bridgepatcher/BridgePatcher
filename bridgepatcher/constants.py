@@ -154,6 +154,8 @@ class Constants:
         ## T2TahoeFixup (open-source clean-room implementation)
         ## https://github.com/cook0001/T2TahoeFixup
         self.t2tahoefixup_version:       str = "1.1.8"  #      T2TahoeFixup
+        self.t2wlaninjector_version:     str = "1.1.8"  #      T2WLANInjector (SSV-safe T2 Wi-Fi PCI injector)
+        self.t2wlanhashstore_version:    str = "1.1.8"  #      T2WLANHashstore (SSV-safe T2 Wi-Fi SHA-256 hashstore)
 
         ## laobamac
         ## https://github.com/laobamac/SimpleHDA
@@ -563,6 +565,16 @@ class Constants:
         # Only a Release build of T2TahoeFixup is bundled (the Debug build was dropped in #561
         # because it lagged behind the Release build), so it is used for both kext_variant values.
         return self.payload_kexts_path / Path(f"T2/T2TahoeFixup-{self.t2tahoefixup_version}-Release.zip")
+
+    @property
+    def t2wlaninjector_path(self):
+        # Codeless kext restoring pci14e4,43dc / pci14e4,4488 matching on stock AppleBCMWLANBusInterfacePCIeMac.
+        return self.payload_kexts_path / Path(f"T2/T2WLANInjector-{self.t2wlaninjector_version}.zip")
+
+    @property
+    def t2wlanhashstore_path(self):
+        # Clean-room IOImageLoaderHashstore subclass verifying staged /usr/local/share/firmware/wifi/ blobs.
+        return self.payload_kexts_path / Path(f"T2/T2WLANHashstore-{self.t2wlanhashstore_version}-Release.zip")
 
     @property
     def appleans2disabler_path(self):

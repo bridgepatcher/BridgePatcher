@@ -32,6 +32,7 @@ from . import (
     validation,
     updates,
     network_handler,
+    t2_wifi_firmware,
 )
 
 
@@ -75,6 +76,10 @@ class arguments:
 
         if self.args.cache_os:
             self._cache_os_handler()
+            return
+
+        if self.args.stage_t2_wifi_firmware:
+            self._stage_t2_wifi_firmware_handler()
             return
 
         if self.args.auto_patch:
@@ -125,6 +130,22 @@ class arguments:
         """
         logging.info("Set System Volume unpatching")
         sys_patch.PatchSysVolume(self.constants.custom_model or self.constants.computer.real_model, self.constants, None).start_unpatch()
+
+
+    def _stage_t2_wifi_firmware_handler(self) -> None:
+        """
+        Stage verified donor Broadcom Wi-Fi firmware into /usr/local/share/firmware/wifi/ (SSV-safe)
+        """
+        model = self.args.model or self.constants.custom_model or self.constants.computer.real_model
+        source = Path(self.args.t2_wifi_source) if self.args.t2_wifi_source else None
+        target = Path(self.args.t2_wifi_target) if self.args.t2_wifi_target else Path("/")
+        logging.info(f"Staging SSV-safe T2 Wi-Fi firmware for {model} (target={target})")
+        ok, message = t2_wifi_firmware.stage_firmware(model, self.constants.computer, explicit_source=source, target_root=target)
+        if ok:
+            logging.info(f"- {message}")
+        else:
+            logging.error(f"- {message}")
+            sys.exit(1)
 
 
     def _sys_patch_auto_handler(self) -> None:

@@ -688,6 +688,9 @@ def check_cli_args():
     parser.add_argument("--unpatch_sys_vol", help="Unpatches root volume, EXPERIMENTAL", action="store_true", required=False)
     parser.add_argument("--prepare_for_update", help="Prepares host for macOS update, ex. clean /Library/Extensions", action="store_true", required=False)
     parser.add_argument("--cache_os", help="Caches patcher files (ex. KDKs) for incoming OS in Preflight.plist", action="store_true", required=False)
+    parser.add_argument("--stage_t2_wifi_firmware", help="Stage verified donor Broadcom Wi-Fi firmware into /usr/local/share/firmware/wifi/ (SSV-safe)", action="store_true", required=False)
+    parser.add_argument("--t2_wifi_source", action="store", help="Donor firmware folder or mounted pre-Tahoe macOS volume for --stage_t2_wifi_firmware", required=False)
+    parser.add_argument("--t2_wifi_target", action="store", help="Target macOS volume mount point for --stage_t2_wifi_firmware (default: /)", required=False)
 
     # validation args
     parser.add_argument("--validate", help="Runs Validation Tests for CI", action="store_true", required=False)
@@ -722,6 +725,7 @@ def check_cli_args():
         args.auto_root_patch_restart or
         args.prepare_for_update or
         args.cache_os or
+        args.stage_t2_wifi_firmware or
         args.check_updates
     ):
         return None

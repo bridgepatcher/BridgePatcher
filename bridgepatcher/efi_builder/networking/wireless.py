@@ -9,7 +9,7 @@ from .. import support
 from ... import constants
 
 from ...datasets import smbios_data
-from ...support import utilities
+from ...support import t2_wifi_firmware, utilities
 from ...detections import device_probe
 
 
@@ -39,7 +39,49 @@ class BuildWirelessNetworking:
             self._on_model()
         else:
             self._prebuilt_assumption()
+        self._t2_dropped_wifi_handling()
         self._wowl_handling()
+
+
+    def _t2_dropped_wifi_handling(self) -> None:
+        """
+        SSV-safe Wi-Fi support for Intel T2 Macs whose Broadcom PCI IDs and firmware
+        were dropped in macOS 26 Tahoe (issue #1020).
+
+        - BCM4355 (MacBookAir8,1 / MacBookAir8,2): hardware-verified end-to-end on Tahoe;
+          injects T2WLANInjector.kext + T2WLANHashstore.kext (MinKernel 25.0.0).
+        - BCM4377b (MacBookPro15,4 / MacBookPro16,3 / MacBookAir9,1): not yet
+          hardware-tested and pending donor SHA-256 digests in T2WLANHashstore.kext.
+        """
+        spec = t2_wifi_firmware.get_model_wifi_spec(self.model)
+        if spec is None:
+            return
+
+        chip, subdir, verified = spec
+        if not verified:
+            logging.info(
+                f"- {self.model} ({chip}): SSV-safe Tahoe Wi-Fi support is pending donor SHA-256 "
+                f"manifests and hardware testing (see issue #1020); skipping T2WLAN kexts"
+            )
+            return
+
+        if not self.constants.custom_model and not self.constants.validate:
+            hardware_ok, hardware_message = t2_wifi_firmware.check_host_hardware(self.model, self.computer)
+            if not hardware_ok:
+                logging.info(f"- Skipping SSV-safe T2 Wi-Fi kexts: {hardware_message}")
+                return
+
+        logging.info(f"- Enabling SSV-safe T2 Wi-Fi kexts for {self.model} ({chip}, Tahoe MinKernel 25.0.0)")
+        support.BuildSupport(self.model, self.constants, self.config).enable_t2_wifi_kexts()
+
+        if not self.constants.custom_model and not self.constants.validate:
+            if t2_wifi_firmware.is_firmware_staged(self.model):
+                logging.info(f"- Verified {chip} firmware is already staged in /usr/local/share/firmware/wifi/{subdir}")
+            else:
+                logging.info(
+                    f"- {chip} firmware not yet staged in /usr/local/share/firmware/wifi/{subdir}; "
+                    f"run with --stage_t2_wifi_firmware (from macOS 12-15 or with --t2_wifi_source) to stage it without breaking SSV"
+                )
 
 
     def _on_model(self) -> None:

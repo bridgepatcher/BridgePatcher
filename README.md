@@ -57,21 +57,19 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 >
 > > **⚠️ Sequoia on the MacBook Air 2018 and 2019 is currently not supported** Even on the 2018 and 2019 MacBook Airs, only Tahoe is supported.
 
-> **⚠️ EXPERIMENTAL** — Adds **macOS 15 Sequoia and macOS 26 Tahoe support for all unsupported Macs**. T2 Macs as of now are unsupported by the official OpenCore Legacy Patcher from Dortania. Use it at your own risk. It's still in alpha stage, so I highly recommend to backup all your data. This is experimental alpha software.
+> **⚠️ EXPERIMENTAL** — Adds **macOS 15 Sequoia and macOS 26 Tahoe support for all unsupported Macs**. T2 Macs as of now are unsupported by the official OpenCore Legacy Patcher from Dortania. Use it at your own risk. It's still in beta stage, so I highly recommend to backup all your data. This is experimental beta software.
 
 ## T2 Mac Support
 
 > **💡 Recommended Download**: Always download pre-compiled releases directly from [Releases](https://github.com/bridgepatcher/BridgePatcher/releases) for maximum stability, bundled payloads, and proper packaging.
 
-> **🚧 Not ready for general use**
-
 > **Progress:**
-
-- [X] Installer boots - currently iMac Pro 2017 still hangs when trying to reach the installer
+- [] In place upgrades - doesn't work yet
+- [X] Installer boots
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
-- [ ] GPU accelaration/WiFi - everything works except WiFi on 2018-2019 MacBook Airs
+- [X] GPU accelaration/WiFi
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 
@@ -187,7 +185,7 @@ reword them freely.
     * work on bug fixes and improvements to the patcher
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
     * work on CI workflows and repository automation
-    * work on kexts: AppleALC, T2TahoeFixup
+    * work on kexts: AppleALC, T2TahoeFixup, T2WLANInjector, T2WLANHashstore
     * work on model detection and hardware data
     * work on macOS installer handling
 <!-- credit-autofix: new contributors are added above this line -->

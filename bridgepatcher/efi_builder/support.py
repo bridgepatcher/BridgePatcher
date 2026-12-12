@@ -197,6 +197,40 @@ class BuildSupport:
                 img4_patch["Enabled"] = True
 
 
+    def enable_t2_wifi_kexts(self) -> None:
+        """
+        Enables T2WLANInjector.kext and T2WLANHashstore.kext strictly from their
+        bundled release archives (MinKernel 25.0.0 in config.plist, SSV-safe).
+        """
+        payload_source_dir = Path(self.constants.payload_kexts_path)
+        specs = [
+            ("T2WLANInjector.kext", self.constants.t2wlaninjector_version, Path(self.constants.t2wlaninjector_path)),
+            ("T2WLANHashstore.kext", self.constants.t2wlanhashstore_version, Path(self.constants.t2wlanhashstore_path)),
+        ]
+        for kext_name, version, zip_path in specs:
+            if not zip_path.exists():
+                raise FileNotFoundError(f"{kext_name} {version} payload is missing: {zip_path}")
+
+            for stale in payload_source_dir.glob(f"**/{kext_name}"):
+                if stale.is_dir():
+                    shutil.rmtree(stale)
+
+            kext = self.get_kext_by_bundle_path(kext_name)
+            kext["Enabled"] = False
+            self.enable_kext(kext_name, version, zip_path)
+
+            info_plist = Path(self.constants.kexts_path) / kext_name / "Contents" / "Info.plist"
+            if kext.get("Enabled") is not True or not info_plist.exists():
+                raise FileNotFoundError(f"Failed to add {kext_name} from {zip_path}")
+
+            expected = version.split("-")[0]
+            with info_plist.open("rb") as f:
+                found = plistlib.load(f).get("CFBundleShortVersionString", "")
+            if found != expected:
+                raise ValueError(f"{kext_name} version mismatch: expected {expected}, got {found or 'unknown'}")
+            logging.info(f"- Verified {kext_name} {found} ({zip_path.name})")
+
+
     @staticmethod
     def _sha256_of(path: Path) -> str:
         digest = hashlib.sha256()
