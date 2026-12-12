@@ -27,12 +27,13 @@ the builder's own model lists is still caught):
   native-framebuffer    no AAPL,ig-platform-id / device-id / framebuffer-* on the
                         iGPU of T2 Macs, whose own firmware values macOS Tahoe's
                         Intel framebuffer drivers handle natively
-  agdp-override         no agdpmod= on authentic-SMBIOS T2 builds (breaks native
-                        Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)
+  agdp-override         no agdpmod in boot-args or DeviceProperties on authentic-SMBIOS
+                        T2 builds (breaks native Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)
   igfxvesa-no-igpu      no -igfxvesa on T2 Macs with no Intel iGPU (use -wegoff)
   workaround-leftover   without the workaround: no -igfxvesa / -wegoff /
                         -t2tahoeforce (they turn acceleration off or force hooks on)
-  workaround-missing    with the workaround: -igfxvesa or -wegoff must be there
+  workaround-missing    with the workaround: -wegoff on discrete-GPU T2 models,
+                        -igfxvesa on iGPU-only T2 models
   conflicting-boot-arg  no boot-arg given twice with different values (the kernel
                         only reads the first one, e.g. agdpmod=vit9696 winning over
                         agdpmod=pikera)
@@ -82,6 +83,11 @@ FRAMEBUFFER_KEYS = ("AAPL,ig-platform-id", "device-id")
 WORKAROUND_ARGS = ("-igfxvesa", "-wegoff", "-t2tahoeforce")
 # T2 Macs without an Intel iGPU
 NO_IGPU_MODELS = {"iMacPro1,1", "MacPro7,1"}
+# T2 Macs with a discrete GPU (dual-GPU MacBookPros/iMacs and dGPU-only desktops)
+DGPU_MODELS = {
+    "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
+    "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
+}
 
 
 # ----------------------------------------------------------------------------
@@ -180,6 +186,12 @@ def _worker(root: str, case: str, out_path: str) -> None:
                     f"boot-args set {' '.join(agdp_args)} with authentic T2 SMBIOS, overriding "
                     "native AppleGraphicsDevicePolicy (breaks Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)",
                     rule="agdp-override"))
+            for path, props in config.get("DeviceProperties", {}).get("Add", {}).items():
+                if "agdpmod" in props:
+                    problems.append(_problem(case, subject,
+                        f"DeviceProperties set agdpmod={props['agdpmod']} at {path} with authentic T2 SMBIOS, "
+                        "overriding native AppleGraphicsDevicePolicy",
+                        rule="agdp-override"))
 
             if model in NO_IGPU_MODELS and "-igfxvesa" in boot_args:
                 problems.append(_problem(case, subject,
@@ -191,10 +203,12 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 problems.append(_problem(case, subject,
                     f"installer workaround boot-args without the T2 Installer Workaround: {' '.join(present)}",
                     rule="workaround-leftover"))
-            if workaround and not ({"-igfxvesa", "-wegoff"} & set(boot_args)):
-                problems.append(_problem(case, subject,
-                    "T2 Installer Workaround enabled, but neither -igfxvesa nor -wegoff is in boot-args",
-                    rule="workaround-missing"))
+            if workaround:
+                expected_arg = "-wegoff" if model in DGPU_MODELS else "-igfxvesa"
+                if expected_arg not in boot_args:
+                    problems.append(_problem(case, subject,
+                        f"T2 Installer Workaround enabled, but expected {expected_arg} is missing from boot-args",
+                        rule="workaround-missing"))
 
             seen = {}
             for arg in boot_args:
