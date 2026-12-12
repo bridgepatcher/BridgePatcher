@@ -1,4 +1,19 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2000103 - 4.0.0 pre-beta RC 4 for beta 1
+This release:
+- Adds UEFI->AppleInput->SimpleTextInputEx=Disabled inside the config.plist for OpenCore 1.0.9, thx @cook0001
+- Disables DisableIoMapper on T2 Macs, thx @cook0001
+- stops injecting read-only BridgeOSHardwareModel NVRAM writes for T2 Macs, which do mostly nothing, or worse, corrupt NVRAM in the worst case, thx @cook0001
+- stops lowering security on Macs with AMD Vega graphics and an AVX2 CPU on macOS 26 Tahoe, such as the iMac Pro (iMacPro1,1), the MacBook Pro 15" 2018 with Vega graphics (MacBookPro15,3) and the iMac19,1 and iMac19,2 with Vega graphics. BridgePatcher still treated these Vega GPUs as needing root patches, so it turned off SIP, Secure Boot and library validation and disabled AMFI. Tahoe still supports them natively (up to at least 26.7.3), so none of this was needed. A leftover exception from before the Vega root patches went back to Dortania's version caused this. On the iMac Pro and MacBookPro15,3, OpenCore built on the Mac itself also got a configuration that BridgePatcher's boot panic check flagged. Fixes [#792](https://github.com/bridgepatcher/BridgePatcher/issues/792), thx @cook0001
+- fixes several vulnerabilities in BridgePatcher's GitHub Actions workflows ([#1024](https://github.com/bridgepatcher/BridgePatcher/pull/1024)):
+  - the malware scan for pull requests downloaded the PR's files from the author's fork by branch name. The author could push other files to that branch after opening the PR, so the scan could check different files than the ones in the PR. It now downloads the exact commit the scan is for from BridgePatcher's own repository, and no longer keeps its write token next to the PR's files
+  - the release build put branch names straight into shell commands. Whoever pushes a branch chooses its name, so a branch named with shell code could have run that code in the build, which has the signing and notarization settings. Only people who can push to BridgePatcher could do this
+  - the AppleALC, boot panic, root patching, Secure Boot model, security, T2 graphics and T2TahoeFixup checks put a value that a PR's code can set straight into a shell command. The PR's code already runs in these checks, so this gave no extra access, but the value is now passed safely
+  - the automatic update workflows for EFI payloads, kexts, Python, user agents and Python packages got a token with every permission of the GitHub App, for every repository it's installed on. The token now only works on BridgePatcher and can only push branches and open pull requests
+  - workflows that run on anyone's issues, comments or pull requests and never push (T2 status bot, closing unsupported Macs, cleaning up old lookalike issues, license guard and license compliance) and the release build no longer keep their GitHub token in the checked-out files
+
+Impact: a pull request author may have been able to get files past the malware scan, and someone with push access may have been able to run their own code in the release build. The other fixes limit what a stolen token could do.
+
 ## 4.0.0.2000102 - 4.0.0 pre-beta RC 3 for beta 1
 This release:
 - Stops injecting empty AGPM-Override.kext on models without an AGPM table entry, thx @coook0001. Empty AGPM-Override.kext without an AGPM table entry was injected on all T2 Macs that set SMBIOS spoofing while for no other T2 Mac than MacBook Air 2018/2019 there is am AGPM table 

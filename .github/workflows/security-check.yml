@@ -127,8 +127,10 @@ jobs:
       # Only PRs fail: on main, existing findings go to the auto-fix PR instead.
       - name: Fail on new findings
         if: github.event_name == 'pull_request' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
         run: |
-          if [ "${{ steps.check.outputs.rc }}" = "2" ]; then
+          if [ "$CHECK_RC" = "2" ]; then
             echo "::error::The security check could not run - see the log above"
           else
             echo "::error::This PR adds security findings - see the summary. A false positive can be accepted in .github/security-accepted.txt on main."
