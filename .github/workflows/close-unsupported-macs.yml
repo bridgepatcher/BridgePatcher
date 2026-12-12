@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          # Runs on anyone's issue and nothing here pushes
+          persist-credentials: false
 
       - name: Detect Mac model in issue
         id: detect

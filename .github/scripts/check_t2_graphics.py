@@ -27,6 +27,9 @@ the builder's own model lists is still caught):
   native-framebuffer    no AAPL,ig-platform-id / device-id / framebuffer-* on the
                         iGPU of T2 Macs, whose own firmware values macOS Tahoe's
                         Intel framebuffer drivers handle natively
+  agdp-override         no agdpmod= on authentic-SMBIOS T2 builds (breaks native
+                        Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)
+  igfxvesa-no-igpu      no -igfxvesa on T2 Macs with no Intel iGPU (use -wegoff)
   workaround-leftover   without the workaround: no -igfxvesa / -wegoff /
                         -t2tahoeforce (they turn acceleration off or force hooks on)
   workaround-missing    with the workaround: -igfxvesa or -wegoff must be there
@@ -171,12 +174,24 @@ def _worker(root: str, case: str, out_path: str) -> None:
                             f"Intel framebuffer overridden at {path} ({', '.join(sorted(overridden))}) although this "
                             "Mac's own firmware values work with macOS Tahoe's driver", rule="native-framebuffer"))
 
+            agdp_args = [a for a in boot_args if a.startswith("agdpmod=")]
+            if agdp_args:
+                problems.append(_problem(case, subject,
+                    f"boot-args set {' '.join(agdp_args)} with authentic T2 SMBIOS, overriding "
+                    "native AppleGraphicsDevicePolicy (breaks Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)",
+                    rule="agdp-override"))
+
+            if model in NO_IGPU_MODELS and "-igfxvesa" in boot_args:
+                problems.append(_problem(case, subject,
+                    "boot-args set -igfxvesa on a T2 Mac with no Intel iGPU (use -wegoff instead)",
+                    rule="igfxvesa-no-igpu"))
+
             present = [a for a in WORKAROUND_ARGS if a in boot_args]
             if not workaround and present:
                 problems.append(_problem(case, subject,
                     f"installer workaround boot-args without the T2 Installer Workaround: {' '.join(present)}",
                     rule="workaround-leftover"))
-            if workaround and model not in NO_IGPU_MODELS and not ({"-igfxvesa", "-wegoff"} & set(boot_args)):
+            if workaround and not ({"-igfxvesa", "-wegoff"} & set(boot_args)):
                 problems.append(_problem(case, subject,
                     "T2 Installer Workaround enabled, but neither -igfxvesa nor -wegoff is in boot-args",
                     rule="workaround-missing"))
