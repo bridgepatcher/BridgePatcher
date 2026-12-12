@@ -454,10 +454,11 @@ T2Macs = [
 
 # Macs whose Tahoe audio is restored from the EFI with SimpleHDA (Lilu plugin that
 # injects Apple's AppleHDA stack) instead of the "Modern Audio" root patch.
-# Value: AppleALC layout ID (alcid) to inject.
+# Value: AppleALC/SimpleHDA layout ID (alcid) override, or None to preserve the Mac's
+# native ACPI layout-id.
 # SimpleHDA is NOT bundled: its license doesn't allow redistribution, so it is
 # downloaded from laobamac/SimpleHDA's GitHub releases while building OpenCore.
 SimpleHDAAudio = {
-    "iMac19,1": 7,  # Untested - same codec family as iMac19,2
-    "iMac19,2": 7,  # Reported working: github.com/orgs/bridgepatcher/discussions/315
+    "iMac19,1": None,  # Native CS8409 ACPI layout-id (16); AppleHDA layout 7 is CS4206
+    "iMac19,2": None,  # Native CS8409 ACPI layout-id; reported working: github.com/orgs/bridgepatcher/discussions/315
 }
