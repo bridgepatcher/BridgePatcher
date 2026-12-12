@@ -4,7 +4,8 @@ This release:
 - Adds UEFI->AppleInput->SimpleTextInputEx=Disabled inside the config.plist for OpenCore 1.0.9, thx @cook0001
 - Disables DisableIoMapper on T2 Macs, thx @cook0001
 - stops injecting read-only BridgeOSHardwareModel NVRAM writes for T2 Macs, which do mostly nothing, or worse, corrupt NVRAM in the worst case, thx @cook0001
-- 
+- stops lowering security on Macs with AMD Vega graphics and an AVX2 CPU on macOS 26 Tahoe, such as the iMac Pro (iMacPro1,1), the MacBook Pro 15" 2018 with Vega graphics (MacBookPro15,3) and the iMac19,1 and iMac19,2 with Vega graphics. BridgePatcher still treated these Vega GPUs as needing root patches, so it turned off SIP, Secure Boot and library validation and disabled AMFI. Tahoe still supports them natively (up to at least 26.7.3), so none of this was needed. A leftover exception from before the Vega root patches went back to Dortania's version caused this. On the iMac Pro and MacBookPro15,3, OpenCore built on the Mac itself also got a configuration that BridgePatcher's boot panic check flagged. Fixes [#792](https://github.com/bridgepatcher/BridgePatcher/issues/792), thx @cook0001
+
 ## 4.0.0.2000102 - 4.0.0 pre-beta RC 3 for beta 1
 This release:
 - Stops injecting empty AGPM-Override.kext on models without an AGPM table entry, thx @coook0001. Empty AGPM-Override.kext without an AGPM table entry was injected on all T2 Macs that set SMBIOS spoofing while for no other T2 Mac than MacBook Air 2018/2019 there is am AGPM table 
