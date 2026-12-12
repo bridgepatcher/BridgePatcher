@@ -516,28 +516,13 @@ class GenerateDefaults:
                         if "Socketed GPUs" in smbios_data.smbios_dictionary[self.model]:
                             self.constants.serial_settings = "Minimal"
 
-                # See if system can use the native AMD stack in Ventura
+                # See if system can use the native AMD stack in Ventura+
                 #
                 # This AVX2 skip is the counterpart to the '"AVX2" not in cpu.leafs'
                 # condition that amd_polaris.py / amd_navi.py / amd_vega.py carry in
                 # their present(): if the patchset never reports itself as present,
                 # there is nothing to root patch and SIP can stay enabled.
-                #
-                # amd_vega.py has since dropped that condition - Apple removed Vega
-                # support in Tahoe by GPU architecture, not by CPU, so a Vega card
-                # needs patches even on an AVX2 host (iMac Pro, iMac19,x with Vega).
-                # Leaving the skip in place for those left sip_status at True, so
-                # BuildSecurity._build() never wrote csr-active-config and the config
-                # shipped with the template default of 0x0 while detect.py demanded
-                # 0x803 - "Booted SIP: 0x0 vs expected: 0x803".
-                # Polaris and Navi still gate on AVX2 in present(), so they keep the
-                # old behaviour here.
-                _vega_needs_patches = (
-                    arch == device_probe.AMD.Archs.Vega
-                    and self.constants.detected_os >= os_data.os_data.tahoe
-                )
-
-                if _vega_needs_patches is False and arch in [
+                if arch in [
                     device_probe.AMD.Archs.Polaris,
                     device_probe.AMD.Archs.Polaris_Spoof,
                     device_probe.AMD.Archs.Vega,
@@ -554,17 +539,6 @@ class GenerateDefaults:
                 self.constants.sip_status = False
                 self.constants.secure_status = False
                 self.constants.disable_cs_lv = True
-
-                if _vega_needs_patches:
-                    # AMFIPass is only injected for models the target OS no longer
-                    # supports natively (see BuildSecurity._build()), which is not the
-                    # case for a Tahoe-native Mac that only lost its GPU driver. Without
-                    # AMFIPass, detect.py cannot downgrade the required AMFI level, and
-                    # every patchset inherits ALLOW_ALL from patchsets/hardware/base.py -
-                    # a level only 'amfi=0x80' satisfies. BuildSecurity writes that
-                    # boot-arg solely when disable_cs_lv and disable_amfi are both set,
-                    # so without this the run stays blocked on "AMFI is enabled".
-                    self.constants.disable_amfi = True
 
             # Non-Metal Logic
             elif arch in [
@@ -609,8 +583,8 @@ class GenerateDefaults:
         So the values set by the hardware probes are kept as they are. Users who
         need AMFI enabled can still untick "Disable AMFI" in the settings.
 
-        T2 Macs are not affected: they get amfi=0x80 from misc.py _t2_handling()
-        and do not read disable_amfi.
+        T2 Macs are not affected: their EFI builder does not read disable_amfi
+        or disable_cs_lv.
         """
 
         # Restore the Dortania behaviour below only if BridgePatcher's root patches

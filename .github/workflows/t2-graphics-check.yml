@@ -169,8 +169,10 @@ jobs:
 
       - name: Fail if a T2 build has graphics settings that hang the boot
         if: steps.check.outputs.rc != '' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
         run: |
-          if [ "${{ steps.check.outputs.rc }}" = "2" ]; then
+          if [ "$CHECK_RC" = "2" ]; then
             echo "::error::The T2 graphics check could not run - see the log above"
           else
             echo "::error::A T2 EFI build has graphics settings that hang the boot - see the summary"

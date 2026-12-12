@@ -584,29 +584,35 @@ class BuildMiscellaneous:
 
             try:
                 logging.info("- Adding T2-specific boot arguments for macOS 15/26")
-                # agdpmod=pikera is required for models with a discrete Navi dGPU to prevent
-                # the Tahoe AGDP display-policy check from deadlocking WindowServer (black screen).
-                # iGPU-only models and Polaris/Vega dGPUs use agdpmod=vit9696 instead.
-                # This is the only place that sets agdpmod on T2 Macs (security.py used to add
-                # agdpmod=vit9696 earlier, which won over pikera on Navi Macs since the kernel
-                # only reads the first occurrence of a boot-arg).
+                # T2 Macs keep their authentic board-id (serial_settings == "None"), so
+                # stock macOS 26 AppleGraphicsDevicePolicy.kext already applies the exact
+                # Apple policy for every T2 model: Config4 on iMacPro1,1, Config3 on
+                # iMac20,1/20,2 (5K Dual-DP + IGPU unload), and Default/none on the other
+                # 13 T2 models. Injecting agdpmod=vit9696 kills AppleGraphicsDevicePolicy::start()
+                # (destroying Config4 on iMacPro1,1), and agdpmod=pikera rewrites "board-id"
+                # to "board-ix" (bypassing Config3 on iMac20,1/20,2). Only inject agdpmod
+                # when the user explicitly enabled SMBIOS spoofing.
                 # AMFIPass=0x1 was dropped: AMFIPass only reads -amfipassbeta/-amfipassdbg/
                 # -amfipassoff, so it was a no-op.
-                # External builds have no probed target GPU, so check the target model's stock GPUs
-                # instead of leaking the build host's dGPU into the generated EFI.
-                if self.constants.custom_model:
-                    _has_navi_dgpu = device_probe.AMD.Archs.Navi in smbios_data.smbios_dictionary.get(self.model, {}).get("Stock GPUs", [])
-                else:
-                    _probed_gpus = [self.computer.dgpu, *(getattr(self.computer, "gpus", None) or [])]
-                    _has_navi_dgpu = any(getattr(gpu, "arch", None) == device_probe.AMD.Archs.Navi for gpu in _probed_gpus if gpu)
-                _agdpmod = "pikera" if _has_navi_dgpu else "vit9696"
                 # No igfxfw=2: it makes WhateverGreen force-load Apple's GuC firmware, which genuine
                 # Macs leave disabled (WhateverGreen's author: not beneficial in modern WhateverGreen).
                 # T2 Macs hung at the Apple logo unless the T2 Installer Workaround, which drops it,
                 # was enabled.
-                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args",
-                    f"-v rddelay=10 igfxonln=1 -disable_ext_panics -no_compat_check "
-                    f"agdpmod={_agdpmod} forceRenderStandby=0 ipc_control_port_options=0")
+                t2_boot_args = (
+                    "-v rddelay=10 igfxonln=1 -disable_ext_panics -no_compat_check "
+                    "forceRenderStandby=0 ipc_control_port_options=0"
+                )
+                if self.constants.serial_settings != "None":
+                    # External builds have no probed target GPU, so check the target model's stock GPUs
+                    # instead of leaking the build host's dGPU into the generated EFI.
+                    if self.constants.custom_model:
+                        _has_navi_dgpu = device_probe.AMD.Archs.Navi in smbios_data.smbios_dictionary.get(self.model, {}).get("Stock GPUs", [])
+                    else:
+                        _probed_gpus = [self.computer.dgpu, *(getattr(self.computer, "gpus", None) or [])]
+                        _has_navi_dgpu = any(getattr(gpu, "arch", None) == device_probe.AMD.Archs.Navi for gpu in _probed_gpus if gpu)
+                    _agdpmod = "pikera" if _has_navi_dgpu else "vit9696"
+                    t2_boot_args += f" agdpmod={_agdpmod}"
+                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", t2_boot_args)
 
                 # SEP/AppleKeyStore boot-args for macOS 26 Tahoe on T2 Macs:
                 # - T2TahoeFixup v1.0.12 handles credential manager fallback in kernel.
@@ -637,15 +643,9 @@ class BuildMiscellaneous:
             if "boot-args" not in self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID]:
                 self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID].append("boot-args")
 
-            # Inject BridgeOSHardwareModel = j214kap into NVRAM for dropped T2 Macs
-            # This allows UpdateBrain and MobileSoftwareUpdate to resolve Tahoe BuildManifest identity
-            HW_NVRAM_UUID = "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14"
-            self._set_nvram_value(HW_NVRAM_UUID, "BridgeOSHardwareModel", "j214kap", overwrite=True)
-            self._set_nvram_value(APPLE_NVRAM_UUID, "BridgeOSHardwareModel", "j214kap", overwrite=True)
-            if HW_NVRAM_UUID not in self.config["NVRAM"]["Delete"]:
-                self.config["NVRAM"]["Delete"][HW_NVRAM_UUID] = []
-            if "BridgeOSHardwareModel" not in self.config["NVRAM"]["Delete"][HW_NVRAM_UUID]:
-                self.config["NVRAM"]["Delete"][HW_NVRAM_UUID].append("BridgeOSHardwareModel")
+            # Do not write BridgeOSHardwareModel into NVRAM: 4D1EDE05-... is read-only on
+            # real T2 UEFI (rejected with Security Violation) and T2TahoeFixup serves the
+            # target identity in memory. Still scrub any legacy 7C436110-... entry.
             if "BridgeOSHardwareModel" not in self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID]:
                 self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID].append("BridgeOSHardwareModel")
 

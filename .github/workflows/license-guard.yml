@@ -40,6 +40,8 @@ jobs:
           # ignored. Still trusted code - only the base branch is checked out.
           ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref || github.sha }}
           fetch-depth: 0
+          # PR files are fetched into this checkout; the public repo needs no token for that
+          persist-credentials: false
 
       - name: Determine audit range (upstream vs. fork)
         id: range

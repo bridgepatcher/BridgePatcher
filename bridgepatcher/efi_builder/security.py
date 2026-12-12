@@ -186,8 +186,9 @@ class BuildSecurity:
                 #  - -disable_media_analysis: not read by FeatureUnlock or the kernel.
                 #  - igfxonln=1 forceRenderStandby=0: misc.py _t2_handling() adds
                 #    them for every T2 Mac anyway.
-                #  - agdpmod=vit9696: misc.py picks agdpmod per GPU (pikera for Navi). Adding
-                #    vit9696 here first made it win over pikera on Navi Macs.
+                #  - agdpmod=vit9696: authentic-SMBIOS T2 Macs keep native AppleGraphicsDevicePolicy
+                #    (Config4 on iMacPro1,1, Config3 on iMac20,1/20,2, Default on all others);
+                #    misc.py only adds agdpmod when SMBIOS spoofing is explicitly enabled.
                 #  - -amfipassbeta: added by the AMFIPass block below whenever AMFIPass.kext
                 #    is actually injected (Tahoe target); without the kext it does nothing.
 
@@ -247,10 +248,14 @@ class BuildSecurity:
                         self.config["NVRAM"]["Add"][APPLE_NVRAM_UUID]["boot-args"] = " ".join(cleaned_args)
 
                     t2_force_arg = "" if tahoe_native_t2 else " -t2tahoeforce"
-                    # Dual-GPU T2 models (Intel UHD 630 + AMD dGPU) require -wegoff during installer/recovery passes
-                    # to prevent WhateverGreen AGDP/connector policies from blocking display output on gmux.
+                    # Discrete-GPU T2 models (dual-GPU MacBookPros/iMacs and dGPU-only iMacPro1,1/MacPro7,1)
+                    # use -wegoff during installer/recovery passes so WhateverGreen does not interfere with
+                    # gmux/dGPU display output (-igfxvesa is a no-op on models with no Intel iGPU).
                     # Single-iGPU models require -igfxvesa to bypass the unaccelerated console hang at cons[.
-                    if self.model in ("MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4"):
+                    if self.model in (
+                        "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
+                        "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
+                    ):
                         self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-wegoff{t2_force_arg} -amfipassbeta")
                     else:
                         self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-igfxvesa{t2_force_arg} -amfipassbeta")
