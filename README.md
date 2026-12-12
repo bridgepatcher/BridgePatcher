@@ -69,7 +69,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
-- [ ] GPU accelaration/WiFi - requires testing, on Mac mini 2018, WiFi, GPU accelaration and Bluetooth all work without issues
+- [ ] GPU accelaration/WiFi - everything works except WiFi on 2018-2019 MacBook Airs
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 
@@ -186,6 +186,7 @@ reword them freely.
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
     * work on CI workflows and repository automation
     * work on kexts: AppleALC, T2TahoeFixup
+    * work on model detection and hardware data
 <!-- credit-autofix: new contributors are added above this line -->
 
 ### Dortania's OpenCore Legacy Patcher
