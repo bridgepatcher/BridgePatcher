@@ -587,7 +587,20 @@ class BuildMiscellaneous:
                     "-v rddelay=10 igfxonln=1 -disable_ext_panics -no_compat_check "
                     "forceRenderStandby=0 ipc_control_port_options=0"
                 )
-                if self.constants.serial_settings != "None":
+                # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
+                # only add agdpmod when OpenCore will actually spoof SMBIOS on a Sonoma+ host and
+                # AGDP-Override.kext is not already handling policy (e.g. spoofed iMacPro1,1,
+                # where agdpmod=vit9696 would kill AGDP and defeat AGDP-Override.kext).
+                will_spoof_smbios = (
+                    self.constants.serial_settings != "None"
+                    and (self.constants.allow_oc_everywhere is False or self.constants.allow_native_spoofs is True)
+                    and self.constants.detected_os >= os_data.os_data.sonoma
+                )
+                has_agdp_override = any(
+                    k.get("BundlePath") == "AGDP-Override.kext" and k.get("Enabled") is True
+                    for k in self.config.get("Kernel", {}).get("Add", [])
+                )
+                if will_spoof_smbios and not has_agdp_override:
                     # External builds have no probed target GPU, so check the target model's stock GPUs
                     # instead of leaking the build host's dGPU into the generated EFI.
                     if self.constants.custom_model:
