@@ -186,6 +186,8 @@ reword them freely.
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
     * work on CI workflows and repository automation
     * work on kexts: AppleALC, T2TahoeFixup
+* [herb2k](https://github.com/herb2k)
+    * [Class C handle/selector research and fix analysis](https://github.com/herb2k/DASDBypass) for `AppleKeyStore-Tahoe` on macOS 26 Tahoe
     * work on model detection and hardware data
 <!-- credit-autofix: new contributors are added above this line -->
 

@@ -451,6 +451,21 @@ class BuildMiscellaneous:
                     builder.enable_kext(name, version, path)
                     if not touch_id_on_tahoe:
                         builder.get_kext_by_bundle_path(name)["MaxKernel"] = "24.99.99"
+
+                # AppleKeyStore-Tahoe 1.2.0 (Ventura 13.6 base) rejects unentitled Class C lock-state
+                # queries from dasd (selectors 0x07/0x11/0x23 on handles -6 and <= -2 such as -501)
+                # and omits err_sks_to_aks() translation on handle -2. Patch effective_bag_handle_actual()
+                # atomically in memory on Darwin 25+ to match stock macOS 26 AppleKeyStore (#605).
+                if touch_id_on_tahoe and self.constants.t1_key_store_tahoe_version == "1.2.0":
+                    self.config.setdefault("Kernel", {}).setdefault("Patch", [])
+                    aks_patch = builder.get_item_by_kv(
+                        self.config["Kernel"]["Patch"],
+                        "Comment",
+                        "Fix AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks",
+                    )
+                    if aks_patch:
+                        logging.info("- Enabling AppleKeyStore-Tahoe 1.2.0 Class C handle/selector patch")
+                        aks_patch["Enabled"] = True
             except Exception as e:
                 logging.error(f"CRITICAL: Failed to configure T1 Security Chip: {e}")
                 logging.exception("Stack Trace:")
