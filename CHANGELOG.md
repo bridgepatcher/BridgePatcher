@@ -1,7 +1,10 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
 ## 4.0.0.2000103 - 4.0.0 pre-beta RC 4 for beta 1
 This release:
-- Adds UEFI->AppleInput->SimpleTextInputEx=Disabled inside the config.plist for OpenCore 1.0.9, thx @coook0001
+- Adds UEFI->AppleInput->SimpleTextInputEx=Disabled inside the config.plist for OpenCore 1.0.9, thx @cook0001
+- Disables DisableIoMapper on T2 Macs, thx @cook0001
+- stops injecting read-only BridgeOSHardwareModel NVRAM writes for T2 Macs, which do mostly nothing, or worse, corrupt NVRAM in the worst case, thx @cook0001
+- 
 ## 4.0.0.2000102 - 4.0.0 pre-beta RC 3 for beta 1
 This release:
 - Stops injecting empty AGPM-Override.kext on models without an AGPM table entry, thx @coook0001. Empty AGPM-Override.kext without an AGPM table entry was injected on all T2 Macs that set SMBIOS spoofing while for no other T2 Mac than MacBook Air 2018/2019 there is am AGPM table 
