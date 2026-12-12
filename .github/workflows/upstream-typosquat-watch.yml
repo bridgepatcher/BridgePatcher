@@ -108,7 +108,7 @@ jobs:
           # OpenCore-Legacy-Patcher-T2 (this project's former name) imitates Dortania's too
           REPO_NAMES: "OpenCore-Legacy-Patcher OpenCore-Legacy-Patcher-T2"
           # Owners / repos (owner/name) that are never listed
-          ALLOWLIST_OWNERS: "bridgepatcher albert-steinhof"
+          ALLOWLIST_OWNERS: "bridgepatcher albert-steinhof cook0001"
           ALLOWLIST_REPOS: ""
           # Former names of this project: repos that still use one in their name are listed
           # too, whether they're GitHub forks (of upstream or of this project) or not
@@ -178,7 +178,8 @@ jobs:
           # A site is only listed if its page mentions one of these (case-insensitive, | separated)
           CONTENT_MARKERS: "opencore legacy patcher|opencore-legacy-patcher|opencorelegacypatcher"
           # Hosts (and their subdomains) that are never listed
-          ALLOWLIST: "github.com githubusercontent.com dortania.github.io bridgepatcher.github.io"
+          # patchcraft.dev, cook0001.github.io: sites of cook0001, a BridgePatcher contributor
+          ALLOWLIST: "github.com githubusercontent.com dortania.github.io bridgepatcher.github.io patchcraft.dev cook0001.github.io"
           # --- Web search (optional) ---
           # With a free Brave Search API key (https://api-dashboard.search.brave.com) stored as repo
           # secret BRAVE_SEARCH_API_KEY (or BRAVE_API_KEY), search results are checked too. Only pages

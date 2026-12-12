@@ -67,6 +67,11 @@ REPO_QUERIES = [q.strip() for q in os.environ.get("REPO_QUERIES", "").split("|")
 CHECK_FORKS = os.environ.get("CHECK_FORKS", "true").lower() == "true"
 ALLOWLIST_REPOS = {r.lower() for r in os.environ.get("ALLOWLIST_REPOS", "").split()}
 COPYCAT_MARK = "website of a copycat repository"
+# Status of a listed website that turned out to deceive nobody; it drops off the list a few days later
+HARMLESS_FORK = ("✅ a fork's site that deceives nobody (forks' sites are only listed for a fake 404 or "
+                 "someone else's downloads)")
+HARMLESS_RELATED = ("✅ site of a project of its own that only mentions this one (listed only for a fake 404, "
+                    "someone else's downloads or claiming to be this project)")
 # Quick runs only check FORMER_HOSTS, KNOWN_SITES and copycat repositories' websites (no
 # lookalike, certificate, registration or web search), so a site going live is noticed within hours
 QUICK_RUN = os.environ.get("QUICK_RUN", "false").lower() == "true"
@@ -628,6 +633,22 @@ def judged_as_fork(repo):
     "BridgePatcher") are typosquats, whose website is listed whatever it shows."""
     named = contains_name(repo.get("name") or "", [ORIGINAL.split("/")[1]] + FORMER_NAMES)
     return bool(repo.get("fork")) and (repo.get("in_network") or not named)
+
+
+def only_mentions(repo):
+    """Is a copycat repository a project of its own that only mentions this one? So it is for repositories
+    that are neither forks nor named after this project, found for a mention in their description or
+    README (e.g. cook0001/T2TahoeFixup, a kext that BridgePatcher ships, or cook0001/PatchCraft-Diagnostics,
+    which BridgePatcher's diagnostics collector is based on). Their websites name the project because
+    they work with it, so like forks' websites they're only listed when they deceive (see deceives())
+    or present themselves as this project (see claims_project())."""
+    return not repo.get("fork") and not contains_name(repo.get("name") or "", [ORIGINAL.split("/")[1]] + FORMER_NAMES)
+
+
+def claims_project(r):
+    """Does a website (r: inspect_watched()'s result) present itself as this project, naming it in its title?"""
+    title = fold(r.get("title") or "")
+    return any(m in title for m in MARKERS)
 
 
 def deceives(r, repo, host):
@@ -1515,7 +1536,7 @@ def main():
     sites = {hp: v for hp, v in all_sites.items() if watch_key(*hp) not in watched_keys}
     print(f"{len(repos)} copycat repositories, {len(sites)} websites of theirs to check")
     by_key = {r.get("key", r["host"]): r for r in results}
-    harmless = set()  # tracker keys of forks' websites that deceive nobody
+    harmless = {}  # tracker keys of forks' and related projects' websites that deceive nobody: status to show
     for (host, path), (repo, own_pages) in sites.items():
         key = watch_key(host, path)
         if key in by_key or (path == "/" and host in by_key):  # already found by the lookalike scan
@@ -1524,14 +1545,21 @@ def main():
             hit.update(key=key, repo=repo)
             continue
         fork = judged_as_fork(repos.get(repo.lower()) or {})
+        related = only_mentions(repos.get(repo.lower()) or {})
         r = inspect_watched(host, path, COPYCAT_MARK, repo=repo, need_marker=not own_pages,
-                            report_down=own_pages and host.endswith(".github.io") and not fork)
+                            report_down=own_pages and host.endswith(".github.io") and not (fork or related))
         if r and fork and not deceives(r, repo, host):
             print(f"  {host}{path} ({repo}): a fork's site that deceives nobody; not reported")
-            harmless.add(re.sub(r"#(live|down)$", "", key).rstrip("/"))
+            harmless[re.sub(r"#(live|down)$", "", key).rstrip("/")] = HARMLESS_FORK
+            continue
+        if r and related and not deceives(r, repo, host) and not claims_project(r):
+            print(f"  {host}{path} ({repo}): site of a project of its own that only mentions this one; not reported")
+            harmless[re.sub(r"#(live|down)$", "", key).rstrip("/")] = HARMLESS_RELATED
             continue
         if r:
-            r["fork"] = fork  # a fork's site goes in the lookalike issue (see bridgepatcher_tracker.is_lookalike())
+            # a fork's site, or a related project's deceiving one, goes in the lookalike issue
+            # (see bridgepatcher_tracker.is_lookalike())
+            r["fork"] = fork or related
             results.append(r)
             by_key[key] = r
 
@@ -1560,10 +1588,9 @@ def main():
     if not DRY_RUN:
         mark_fake_404_repos(tracker, results, {repo.lower() for repo, _own in all_sites.values()})
         # Forks' websites listed before that deceive nobody drop off the list a few days after this
-        for key in sorted(harmless):
+        for key, status in sorted(harmless.items()):
             if (tracker.entry("sites", key) or {}).get("source") == "typosquat-site":
-                tracker.upsert("sites", key, {"status": "✅ a fork's site that deceives nobody (forks' sites are "
-                                                         "only listed for a fake 404 or someone else's downloads)"})
+                tracker.upsert("sites", key, {"status": status})
     tracker.save()
     summary(f"\n{new} new lookalike sites or articles found ({len(results)} matching in total).")
 

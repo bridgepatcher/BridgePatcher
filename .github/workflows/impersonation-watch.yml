@@ -72,4 +72,5 @@ jobs:
           ALLOWLIST_HOSTS: >-
             dortania.github.io reddit.com macrumors.com insanelymac.com
             tonymacx86.com youtube.com wikipedia.org apple.com stackexchange.com
+            patchcraft.dev cook0001.github.io
         run: python .github/scripts/impersonation_watch.py

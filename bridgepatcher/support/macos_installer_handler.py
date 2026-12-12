@@ -3,7 +3,7 @@ macos_installer_handler.py: Handler for local macOS installers
 """
 
 import logging
-import sys
+import shutil
 import plistlib
 import tempfile
 import subprocess
@@ -127,24 +127,28 @@ class InstallerCreation():
             bool: True if successful, False otherwise
         """
 
-        MIN_SPACE_BYTES = sys.getsizeof(download_path)
+        pkg_file = Path(download_path) / "InstallAssistant.pkg"
+        if not pkg_file.is_file():
+            logging.error(f"InstallAssistant.pkg not found at {pkg_file}")
+            return False
+
         try:
-            import shutil
+            required_space = pkg_file.stat().st_size
             free = shutil.disk_usage("/").free
-            if free < MIN_SPACE_BYTES:
+            if free < required_space:
                 logging.error(
                     f"Not enough free disk space to extract InstallAssistant.pkg: "
                     f"{utilities.human_fmt(free)} available, "
-                    f"{utilities.human_fmt(MIN_SPACE_BYTES)} required "
+                    f"{utilities.human_fmt(required_space)} required. "
                     f"Please free up some storage space and try again"
                 )
                 return False
-        except Exception as e:
+        except OSError as e:
             logging.error(f"Could not check free disk space: {e}")
-            sys.exit(3)
+            return False
 
         logging.info("Extracting macOS installer from InstallAssistant.pkg")
-        pkg_path = f"{Path(download_path)}/InstallAssistant.pkg"
+        pkg_path = str(pkg_file)
         result = subprocess_wrapper.run_as_root(
             ["/usr/sbin/installer", "-pkg", pkg_path, "-target", "/"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE

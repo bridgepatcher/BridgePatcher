@@ -341,7 +341,7 @@ def register_orphaned_frame(frame: wx.Frame) -> None:
 def destroy_orphaned_frames() -> None:
     """
     Destroys every frame registered via register_orphaned_frame().
-    Called from PatcherApp.OnExit().
+    Called from PatcherApp.OnExit() or when the owning frame is destroyed.
     """
     for frame in list(_orphaned_frames):
         try:
@@ -349,6 +349,24 @@ def destroy_orphaned_frames() -> None:
         except Exception:
             pass
         _orphaned_frames.discard(frame)
+
+
+def bind_orphaned_frame_cleanup(frame: wx.Frame) -> None:
+    """
+    Destroy registered orphaned frames once 'frame' itself is destroyed.
+
+    wx.WindowDestroyEvent inherits from wx.CommandEvent, so destroying a child
+    widget propagates EVT_WINDOW_DESTROY up to 'frame'. Filtering to 'frame'
+    itself (or a detached wrapper, matching MainFrame._on_destroy) and calling
+    event.Skip() prevents child cleanup from destroying the hidden parent
+    frame while 'frame' is still active.
+    """
+    def _on_destroy(event: wx.WindowDestroyEvent) -> None:
+        if event.GetEventObject() is frame or not frame:
+            destroy_orphaned_frames()
+        event.Skip()
+
+    frame.Bind(wx.EVT_WINDOW_DESTROY, _on_destroy)
 
 
 class GaugePulseCallback:
