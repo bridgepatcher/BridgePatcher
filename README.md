@@ -69,7 +69,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
-- [ ] GPU accelaration/WiFi - requires testing, on Mac mini 2018, WiFi, GPU accelaration and Bluetooth all work without issues
+- [ ] GPU accelaration/WiFi - everything works except WiFi on 2018-2019 MacBook Airs
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 
