@@ -357,20 +357,22 @@ class BuildGraphicsAudio:
                         hdef_path = "PciRoot(0x0)/Pci(0x8,0x0)"
                     else:
                         hdef_path = "PciRoot(0x0)/Pci(0x1b,0x0)"
-                    # Use apple-layout-id 100 (CS4208, present in AppleHDA through Tahoe 26.0 Beta 1 with no
-                    # AppleHDAHardwareConfigDriver overrides). Layout 90 triggers Apple's CS4206 overrides
-                    # (clobbering pin 0x09 internal speaker to S/PDIF out) on AppleALC 1.6.4+ when AppleALC
-                    # has no PinConfigs entry for the Mac's native layout (#539).
+                    # Use apple-layout-id 128 (CS4208, present in AppleHDA from Mavericks through
+                    # Tahoe 26.0 Beta 1): zero AppleHDAHardwareConfigDriver overrides (unlike layout 90,
+                    # which clobbers CS4206 pin 0x09 to S/PDIF out on AppleALC 1.6.4+, #539) and a
+                    # 147,456 B decompression buffer in AppleHDADriver::layoutLoadHandler (layout 100
+                    # only allocates 49,152 B and fails with Z_BUF_ERROR on AppleALC layouts > 48 KB
+                    # such as MacBookPro8,1 layout 28 and iMac12,1 layout 9, #1028).
                     # In AppleALC, MacPro3,1's original layout is already in use, forcing layout 13 instead
                     if self.model == "MacPro3,1":
                         self.config["DeviceProperties"]["Add"][hdef_path] = {
-                            "apple-layout-id": 100,
+                            "apple-layout-id": 128,
                             "use-apple-layout-id": 1,
                             "alc-layout-id": 13,
                         }
                     else:
                         self.config["DeviceProperties"]["Add"][hdef_path] = {
-                            "apple-layout-id": 100,
+                            "apple-layout-id": 128,
                             "use-apple-layout-id": 1,
                             "use-layout-id": 1,
                         }

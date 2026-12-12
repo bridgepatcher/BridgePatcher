@@ -229,7 +229,8 @@ class BuildSecurity:
                     # Mac-5F9802EFE386AA28 (MacBookPro16,2) to the installer processes.
                     # Its own boot-args are for testing only (-t2tahoefixupoff / -t2off,
                     # -t2tahoefixupdbg / -t2dbg, -t2tahoefixupbeta / -t2beta,
-                    # -t2tahoeforce, -t2tahoedormant, -t2cspage, -t2noimg4fix, -t2noacmfix,
+                    # -t2tahoeforce, -t2tahoedormant, -t2acmfallback, -t2noacmfix,
+                    # -t2spoofboard, -t2noapboardfix, -t2novfs, -t2nobtcoexfix,
                     # t2tahoe-bridge=, t2tahoe-board=), so BridgePatcher doesn't add any. The old
                     # SpoofVMM args (-spoofvmmbid etc.) are scrubbed in build.py.
 

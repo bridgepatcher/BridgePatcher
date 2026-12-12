@@ -56,6 +56,12 @@ Rules for each build where AppleALC is enabled:
                      unless the bundled AppleALC replaces that driver table or
                      clears PostConstructionInitialization at runtime (e.g.
                      layout 90 overwrites CS4206 pin 0x09 to S/PDIF out, #539)
+  apple-layout-buffer  apple-layout-id (with use-apple-layout-id) exists in
+                     AppleHDADriver::layoutLoadHandler's size table and
+                     allocates enough space for AppleALC's decompressed legacy
+                     Mac layout XMLs (e.g. layout 100 only allocates 49,152 B
+                     and fails with Z_BUF_ERROR on layouts > 48 KB such as
+                     MacBookPro8,1 layout 28 and iMac12,1 layout 9, #1028)
 And for every build:
   disabled-ignored   with "Allow AppleALC Audio" off, AppleALC is not enabled
   simplehda-order    SimpleHDA.kext is only enabled together with AppleALC,
@@ -170,6 +176,25 @@ APPLEHDA_OVERRIDE_LAYOUTS = {
     **dict.fromkeys((121, 127, 129), "Cirrus Logic CS4208 (HDAConfigDefault and PostConstructionInitialization)"),
     16392: "Cirrus Logic CS4206 (HDAConfigDefault AFGLowPowerState)",
 }
+
+# Page-aligned zlib destination buffer sizes allocated by AppleHDADriver::layoutLoadHandler
+# (verified against AppleHDA 600.2 / macOS 26.0 Beta 1, 51-entry table at VM 0x8f0e0).
+# When AppleALC replaces layout<N>.xml.zlib in layoutLoadCallback, AppleHDA_zlib_uncompress
+# fails with Z_BUF_ERROR if the substituted XML decompresses larger than this buffer (#1028).
+APPLEHDA_LAYOUT_ALLOC_BYTES = {
+    2: 20480, 4: 20480, 5: 131072, 6: 184320, 7: 159744, 10: 16384,
+    14: 344064, 15: 344064, 16: 73728, 17: 45056, 19: 69632, 20: 16384,
+    21: 20480, 33: 45056, 35: 45056, 40: 126976, 51: 147456, 54: 81920,
+    57: 81920, 59: 159744, 66: 40960, 82: 90112, 83: 69632, 85: 81920,
+    86: 118784, 88: 36864, 90: 180224, 92: 155648, 93: 126976, 94: 135168,
+    95: 4096, 100: 49152, 101: 49152, 102: 49152, 107: 135168, 108: 32768,
+    113: 45056, 114: 45056, 120: 28672, 121: 364544, 122: 159744, 123: 90112,
+    124: 135168, 125: 45056, 126: 45056, 127: 368640, 128: 147456, 129: 368640,
+    130: 86016, 131: 32768, 16392: 4096,
+}
+# Largest uncompressed pre-2012 Mac layout XML in AppleALC 1.9.5 is ALC885/layout70.xml
+# (100,497 B), followed by CS4206/layout39.xml (93,105 B) and MacBookPro8,1 layout28.xml (83,072 B).
+APPLEALC_MIN_LAYOUT_BUFFER_BYTES = 102400
 
 # Mach-O magic numbers
 FAT_MAGIC, FAT_MAGIC_64 = 0xCAFEBABE, 0xCAFEBABF
@@ -642,7 +667,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
                     if isinstance(value, bytes):
                         value = _prop_int(value)
                     wanted.append((f"alc-layout-id at {path}", value))
-                if info and not _clears_hw_config(info, exe_bytes, bundle) and "apple-layout-id" in props and "use-apple-layout-id" in props:
+                if "apple-layout-id" in props and "use-apple-layout-id" in props:
                     try:
                         use_apple = _prop_int(props["use-apple-layout-id"])
                     except (TypeError, ValueError):
@@ -654,7 +679,17 @@ def _worker(root: str, case: str, out_path: str) -> None:
                         except (TypeError, ValueError):
                             p("apple-layout-override", f"apple-layout-id at {path} is {raw_apple!r}, not a number")
                             continue
-                        if apple_layout in APPLEHDA_OVERRIDE_LAYOUTS:
+                        alloc_bytes = APPLEHDA_LAYOUT_ALLOC_BYTES.get(apple_layout)
+                        if alloc_bytes is None:
+                            p("apple-layout-buffer",
+                              f"apple-layout-id {apple_layout} at {path} is not in AppleHDA 600.2's "
+                              "layoutLoadHandler size table - AppleHDA fails to load the layout XML (#1028)")
+                        elif alloc_bytes < APPLEALC_MIN_LAYOUT_BUFFER_BYTES:
+                            p("apple-layout-buffer",
+                              f"apple-layout-id {apple_layout} at {path} only allocates {alloc_bytes} B in "
+                              f"AppleHDADriver::layoutLoadHandler (< {APPLEALC_MIN_LAYOUT_BUFFER_BYTES} B) - "
+                              "AppleHDA_zlib_uncompress fails with Z_BUF_ERROR on larger AppleALC layouts (#1028)")
+                        if info and not _clears_hw_config(info, exe_bytes, bundle) and apple_layout in APPLEHDA_OVERRIDE_LAYOUTS:
                             p("apple-layout-override",
                               f"apple-layout-id {apple_layout} at {path} collides with AppleHDAHardwareConfigDriver "
                               f"overrides for {APPLEHDA_OVERRIDE_LAYOUTS[apple_layout]} - this AppleALC build "
