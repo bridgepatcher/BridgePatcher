@@ -186,8 +186,10 @@ jobs:
 
       - name: Fail if root patching can leave an unbootable system
         if: steps.check.outputs.rc != '' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
         run: |
-          if [ "${{ steps.check.outputs.rc }}" = "2" ]; then
+          if [ "$CHECK_RC" = "2" ]; then
             echo "::error::The root patching check could not run - see the log above"
           else
             echo "::error::Root patching can leave an unbootable system - see the summary"

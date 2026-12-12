@@ -141,6 +141,10 @@ jobs:
         with:
           app-id: ${{ vars.UA_APP_ID }}
           private-key: ${{ secrets.UA_APP_PRIVATE_KEY }}
+          # Only this repository, and only what pushing the branch and opening the PR needs
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
 
       - uses: actions/download-artifact@v4
         if: env.CHANGED == 'true'
