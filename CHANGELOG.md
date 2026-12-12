@@ -1,4 +1,12 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2000104 - 4.0.0 pre-beta RC 5 for beta 1
+This release:
+- stops adding the agdpmod boot-arg on T2 Macs unless SMBIOS spoofing is turned on. T2 Macs keep their own board ID, so macOS 26 Tahoe's AppleGraphicsDevicePolicy already applies Apple's own display policy to each of them. agdpmod=vit9696 turned that policy off, which broke the iMac Pro's (iMacPro1,1) display setup, and agdpmod=pikera hid the board ID, which skipped the 5K display setup on the iMac20,1 and iMac20,2. The other T2 Macs have no special policy, so nothing changes for them. With SMBIOS spoofing turned on, agdpmod is still picked the same way as before. Fix by [cook0001](https://github.com/cook0001) ([#1019](https://github.com/bridgepatcher/BridgePatcher/pull/1019))
+- uses -wegoff instead of -igfxvesa for the T2 Installer Workaround on the iMac Pro (iMacPro1,1), the iMac20,1 and iMac20,2 and the Mac Pro 2019 (MacPro7,1), the same way it already worked on the MacBook Pros with AMD graphics (MacBookPro15,1, MacBookPro15,3, MacBookPro16,1 and MacBookPro16,4). -igfxvesa did nothing on the iMac Pro and Mac Pro, which have no Intel graphics, and left WhateverGreen running on the iMac20,1 and iMac20,2. Fix by [cook0001](https://github.com/cook0001) ([#1019](https://github.com/bridgepatcher/BridgePatcher/pull/1019))
+- stops setting audio layout 7 for SimpleHDA on the iMac19,1 and iMac19,2 and keeps each iMac's own layout instead. Layout 7 belongs to a different audio chip (Cirrus Logic CS4206), but these iMacs have a CS8409. The SimpleHDA version BridgePatcher uses now ignored the setting, but newer SimpleHDA versions would have used it instead of the Mac's own layout. Fix by [cook0001](https://github.com/cook0001) ([#997](https://github.com/bridgepatcher/BridgePatcher/pull/997))
+
+The README now says that GPU acceleration and Wi-Fi work on T2 Macs, except Wi-Fi on the MacBook Air 2018 and 2019.
+
 ## 4.0.0.2000103 - 4.0.0 pre-beta RC 4 for beta 1
 This release:
 - Adds UEFI->AppleInput->SimpleTextInputEx=Disabled inside the config.plist for OpenCore 1.0.9, thx @cook0001
