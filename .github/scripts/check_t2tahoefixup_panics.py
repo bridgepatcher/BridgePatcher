@@ -71,6 +71,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.parsers.expat
 import zipfile
 from pathlib import Path
 
@@ -189,7 +190,7 @@ def scan(folders: list) -> dict:
                 if filename.endswith(".plist") and "Launch" in dirpath:
                     try:
                         job = plistlib.loads(path.read_bytes())
-                    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+                    except (OSError, ValueError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError) as error:
                         print(f"::warning::couldn't read launchd job {path}: {error}")
                         continue
                     program = job.get("Program") or (job.get("ProgramArguments") or [None])[0]
@@ -465,11 +466,17 @@ def main() -> int:
     else:
         if not args.root or not args.source:
             parser.error("--root and --source are required unless --merge is given")
-        scanned = scan(args.scan) if args.scan else {}
-        print(f"== Checking {args.root}")
-        head = run_tree(Path(args.root).resolve(), Path(args.source).resolve(), args, scanned)
+        # Always write a result: without one, the result job can only say "no result".
+        try:
+            scanned = scan(args.scan) if args.scan else {}
+        except Exception as error:  # noqa: BLE001 - reported as fatal below, not swallowed
+            scanned = None
+            head = {"fatal": f"scan failed: {type(error).__name__}: {error}", "problems": [], "notes": []}
+        if scanned is not None:
+            print(f"== Checking {args.root}")
+            head = run_tree(Path(args.root).resolve(), Path(args.source).resolve(), args, scanned)
         base = None
-        if args.baseline:
+        if args.baseline and scanned is not None:
             print(f"== Checking baseline {args.baseline}")
             base_root = Path(args.baseline).resolve()
             base_source = Path(args.baseline_source or args.source).resolve()
