@@ -37,6 +37,11 @@ the builder's own model lists is still caught):
   conflicting-boot-arg  no boot-arg given twice with different values (the kernel
                         only reads the first one, e.g. agdpmod=vit9696 winning over
                         agdpmod=pikera)
+  dead-boot-arg         no removed dead/no-op/counterproductive T2 boot-args
+                        (rddelay=10, -disable_ext_panics, nvme_shutdown_timestamp=0,
+                        -oas_skip_attestation, acm_panic_on_sep_response_timeout=0,
+                        TSC_sync_margin=0, forceRenderStandby=0,
+                        ipc_control_port_options=0, -amfipassbeta)
 
 Usage:
   check_t2_graphics.py --root DIR [--baseline DIR] --json OUT [--summary OUT.md]
@@ -161,6 +166,20 @@ def _worker(root: str, case: str, out_path: str) -> None:
             checked += 1
 
             boot_args = config.get("NVRAM", {}).get("Add", {}).get(APPLE_BOOT_GUID, {}).get("boot-args", "").split()
+
+            dead_args = [
+                a for a in boot_args
+                if a in (
+                    "rddelay=10", "-disable_ext_panics", "nvme_shutdown_timestamp=0",
+                    "-oas_skip_attestation", "acm_panic_on_sep_response_timeout=0",
+                    "TSC_sync_margin=0", "forceRenderStandby=0", "ipc_control_port_options=0",
+                    "-amfipassbeta",
+                )
+            ]
+            if dead_args:
+                problems.append(_problem(case, subject,
+                    f"boot-args include dead or unnecessary T2 flag(s): {' '.join(dead_args)}",
+                    rule="dead-boot-arg"))
 
             if "igfxfw=2" in boot_args:
                 problems.append(_problem(case, subject,

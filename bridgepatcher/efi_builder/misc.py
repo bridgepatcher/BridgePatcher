@@ -686,10 +686,14 @@ class BuildMiscellaneous:
                 # Macs leave disabled (WhateverGreen's author: not beneficial in modern WhateverGreen).
                 # T2 Macs hung at the Apple logo unless the T2 Installer Workaround, which drops it,
                 # was enabled.
-                t2_boot_args = (
-                    "-v rddelay=10 igfxonln=1 -disable_ext_panics -no_compat_check "
-                    "forceRenderStandby=0 ipc_control_port_options=0"
-                )
+                # Dropped dead/no-op/counterproductive T2 boot-args (verified against macOS 26.7.3 25G342):
+                # - rddelay=10, -disable_ext_panics, nvme_shutdown_timestamp=0, -oas_skip_attestation:
+                #   absent from Tahoe kernel, boot.efi, KDK kexts, and installer frameworks.
+                # - acm_panic_on_sep_response_timeout=0: already defaults to 0 in AppleCredentialManager.
+                # - TSC_sync_margin=0: Hackintosh/VM workaround; genuine T2 hardware syncs TSC natively.
+                # - forceRenderStandby=0: disables Intel iGPU RC6 render standby, raising idle heat/power.
+                # - ipc_control_port_options=0: weakens Mach control-port hardening; unneeded on T2 Tahoe.
+                t2_boot_args = "-v igfxonln=1 -no_compat_check"
                 # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
                 # only add agdpmod when OpenCore will actually spoof SMBIOS on a Sonoma+ host and
                 # AGDP-Override.kext is not already handling policy (e.g. spoofed iMacPro1,1,
@@ -715,22 +719,17 @@ class BuildMiscellaneous:
                     t2_boot_args += f" agdpmod={_agdpmod}"
                 self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", t2_boot_args)
 
-                # SEP/AppleKeyStore boot-args for macOS 26 Tahoe on T2 Macs:
-                # - T2TahoeFixup v1.0.12 handles credential manager fallback in kernel.
+                # Debug/NMI boot-args for macOS 26 Tahoe on T2 Macs:
+                # - T2TahoeFixup handles credential manager / identity adaptation in kernel.
                 #   aks-endpoint=0 must NOT be set on internal T2 SSD (AppleANS2Controller)
                 #   as it breaks APFS volume key decryption.
-                # - acm_panic_on_sep_response_timeout=0: AppleCredentialManager doesn't panic
-                #   on a SEP response timeout.
-                # - TSC_sync_margin=0: no TSC sync margin check panic.
                 # - debug=0x104 keepsyms=1: no reboot on panic (0x100), symbolicated backtraces,
                 #   and an NMI drops into a panic (0x4), so a silent boot hang can be turned into
                 #   a backtrace of where the kernel is stuck. With "Power Button NMI" enabled this
                 #   stays debug=0x8104 (set in _debug_handling), so a short power button press also
                 #   triggers the NMI when the keyboard isn't up yet.
                 debug_flags = "0x8104" if self.constants.power_button_nmi is True else "0x104"
-                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args",
-                    f"debug={debug_flags} keepsyms=1 TSC_sync_margin=0 "
-                    "acm_panic_on_sep_response_timeout=0")
+                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"debug={debug_flags} keepsyms=1")
             except Exception as e:
                 logging.error("Injecting T2 specific boot arguments failed due to the following error:")
                 logging.exception("Stack Trace:")
@@ -830,10 +829,10 @@ class BuildMiscellaneous:
                     logging.info("- Injecting Disable _csr_check() in _vnode_check_signature patch")
                     kernel_patches.append(new_patch)
 
-            # Bypass osinstallersetupd bridge device validation checks (Fixes Attestation Error -10000)
+            # Keep IAS_ENV_SKIP_ATTESTATION NVRAM variable; -oas_skip_attestation was removed
+            # from boot-args because Tahoe kernel/boot.efi/OSInstaller do not read it.
             try:
-                logging.info("- Injecting User-Space Attestation bypass flags (Fixes Error -10000)")
-                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", "-oas_skip_attestation")
+                logging.info("- Injecting User-Space Attestation NVRAM flag")
                 self._set_nvram_value(APPLE_NVRAM_UUID, "IAS_ENV_SKIP_ATTESTATION", "1", overwrite=True)
             except Exception as e:
                 logging.error("Failed to inject Attestation Error -10000 bypass flags:")

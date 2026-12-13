@@ -59,7 +59,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 
 > **⚠️ On T2 Macs only, this patcher disables SIP completely to be able to boot macOS properly** What is SIP? SIP, in short for System Integrity Protection, protects against attackers from tampering with core system files. However, on T2 Macs, SIP also causes thermal throttling and other issues when booting via OpenCorePkg, so it needs to be disabled.
 >
-> > **⚠️ Sequoia on the MacBook Air 2018 and 2019 is currently not supported** Even on the 2018 and 2019 MacBook Airs, only Tahoe is supported.
+> > **⚠️ Sequoia on the MacBook Air 2018 and 2019 is currently not supported** On the 2018 and 2019 MacBook Airs, only Tahoe is supported.
 
 > **⚠️ EXPERIMENTAL** — Adds **macOS 15 Sequoia and macOS 26 Tahoe support for all unsupported Macs**. T2 Macs as of now are unsupported by the official OpenCore Legacy Patcher from Dortania. Use it at your own risk. It's still in beta stage, so I highly recommend to backup all your data. This is experimental beta software.
 
@@ -68,12 +68,12 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 > **💡 Recommended Download**: Always download pre-compiled releases directly from [Releases](https://github.com/bridgepatcher/BridgePatcher/releases) for maximum stability, bundled payloads, and proper packaging.
 
 > **Progress:**
-- [] In place upgrades - doesn't work yet
+- [ ] In place upgrades - doesn't work yet
 - [X] Installer boots
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
-- [] GPU accelaration/WiFi - on most unsupported T2 Macs it works, but on some of them it doesn't
+- [ ] GPU acceleration/WiFi - on most unsupported T2 Macs it works, but on some of them it doesn't
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 
@@ -93,7 +93,7 @@ Noteworthy features of BridgePatcher:
 
 ----------
 
-Note: Only clean-installs and upgrades are supported. Here's an exception: if you are already using patchers like OCLP-Mod or [OCLP-Plus](https://github.com/YBronst/OCLP-Plus) or the official [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher) by Dortania, you can revert the root patches and upgrade to this patcher.
+Note: Only clean-installs and upgrades are supported. Except if you're already using patchers like OCLP-Mod, [OCLP-Plus](https://github.com/YBronst/OCLP-Plus) or the official [OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher) by Dortania, you can revert the root patches and upgrade to this patcher.
 
 * You can, however, reinstall macOS with this patcher and retain your original data
 

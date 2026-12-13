@@ -124,8 +124,7 @@ class BuildSecurity:
             self.config["Misc"]["Security"]["DmgLoading"]      = "Any"
             self.config["Misc"]["Security"]["ApECID"]          = 0
 
-            # FIX: Keyword-Typo korrigiert
-            self._update_nvram_string(apple_nvram_uuid, "boot-args", "ipc_control_port_options=0 -v keepsyms=1 nvme_shutdown_timestamp=0")
+            self._update_nvram_string(apple_nvram_uuid, "boot-args", "-v keepsyms=1")
 
     # ------------------------------------------------------------------
     # Main build entry point
@@ -146,8 +145,10 @@ class BuildSecurity:
         needs_amfipass = False
 
         if self._is_t2_mac():
-            if self.is_tahoe_target:
-                needs_amfipass = True
+            # T2 Macs do not receive root patches on Tahoe (all 16 models use native GPU/CPU
+            # drivers and EFI-only Wi-Fi kexts where needed), and the bundled AMFIPass.kext
+            # only trusts Dortania's CA rather than BridgePatcher's.
+            needs_amfipass = False
         else:
             if self.model in model_array.T2Macs:
                 logging.error(f"By accident, we executed logic for non-T2 Macs while {self.model} has the T2 chip. Aborting. Try reinstalling BridgePatcher.")
@@ -184,13 +185,14 @@ class BuildSecurity:
                 #  - -disable_sidecar_mac: FeatureUnlock arg, but FeatureUnlock is only injected
                 #    for models with Max OS Supported < Sonoma, i.e. never on a T2 Mac.
                 #  - -disable_media_analysis: not read by FeatureUnlock or the kernel.
-                #  - igfxonln=1 forceRenderStandby=0: misc.py _t2_handling() adds
-                #    them for every T2 Mac anyway.
+                #  - igfxonln=1: misc.py _t2_handling() currently adds it.
+                #  - forceRenderStandby=0, nvme_shutdown_timestamp=0, ipc_control_port_options=0:
+                #    removed (dead or counterproductive on genuine T2 Macs).
                 #  - agdpmod=vit9696: authentic-SMBIOS T2 Macs keep native AppleGraphicsDevicePolicy
                 #    (Config4 on iMacPro1,1, Config3 on iMac20,1/20,2, Default on all others);
                 #    misc.py only adds agdpmod when SMBIOS spoofing is explicitly enabled.
-                #  - -amfipassbeta: added by the AMFIPass block below whenever AMFIPass.kext
-                #    is actually injected (Tahoe target); without the kext it does nothing.
+                #  - -amfipassbeta / AMFIPass.kext: omitted on T2 Macs because T2 models do not
+                #    receive root patches on Tahoe and AMFIPass only trusts Dortania's CA.
 
                 if self.is_tahoe_target:
                     logging.info("- Injecting T2TahoeFixup for macOS Tahoe bypass on T2")
@@ -257,9 +259,9 @@ class BuildSecurity:
                         "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
                         "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
                     ):
-                        self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-wegoff{t2_force_arg} -amfipassbeta")
+                        self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-wegoff{t2_force_arg}")
                     else:
-                        self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-igfxvesa{t2_force_arg} -amfipassbeta")
+                        self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-igfxvesa{t2_force_arg}")
 
                 # 5. Hard Structural Boundaries Pass
                 logging.info("- Final T2 verification pass (Enforcing absolute boundaries)")
@@ -359,7 +361,3 @@ class BuildSecurity:
             support.BuildSupport(self.model, self.constants, self.config).enable_kext(
                 "AMFIPass.kext", self.constants.amfipass_version, self.constants.amfipass_path
             )
-            # T2 Macs: make sure -amfipassbeta is present in boot-args.
-            # Non-T2 Macs get AMFIPass without extra boot-args, same as Dortania's builder.
-            if self._is_t2_mac():
-                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", "-amfipassbeta ipc_control_port_options=0")

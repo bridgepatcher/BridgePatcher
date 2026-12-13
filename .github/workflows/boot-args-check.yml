@@ -1,0 +1,380 @@
+name: Check boot-args length
+
+# Fails when an EFI build writes more boot-args than fit.
+#
+# boot.efi hands boot-args to the kernel in a fixed 1024-byte buffer
+# (BOOT_LINE_LENGTH, 1023 characters plus NUL). What doesn't fit is cut off,
+# possibly in the middle of an argument, so the kernel or a kext reads a wrong
+# value or misses an argument it needs - which can end in a kernel panic.
+# OpenCore uses the same limit and silently skips its picker hotkey arguments
+# (-v, -no_compat_check, ...) when there's no room left for them.
+#
+# The EFI builder drops whole arguments from the end when boot-args get too long
+# (utilities.truncate_boot_args() in efi_builder/build.py), so no argument is
+# cut in half - but the dropped ones are still missing. Every build where that
+# happens is reported.
+#
+# .github/scripts/check_boot_args.py builds the EFI for every supported model,
+# with default settings and with every setting that adds boot-args turned on.
+#
+# Pull requests:
+#   Read-only token, no write access - the check imports and runs the PR's
+#   builder code. The check script itself always comes from the base branch, so
+#   a PR can't change what is checked. The result is uploaded as an artifact;
+#   boot-args-comment.yml (workflow_run, trusted) reads it as data and
+#   posts/updates the PR comment. Problems that already exist on the base
+#   branch are listed separately and don't fail the PR.
+#
+# Outside pull requests (push to main, releases, weekly, manual):
+#   The result is kept in one tracking issue ("Boot-args check: EFI builds with
+#   too many boot-args on main"). It is opened when problems are found, updated
+#   on every run and closed automatically once everything passes. A check that
+#   can't run at all is reported too.
+#
+# Note (never fails the check): builds whose boot-args are longer than 255
+# characters. The kernel gets all of them, but the x86_64 panic report prints
+# only the first 255, so panic photos show them cut off - easy to mistake for a
+# real truncation. Kept in a separate, informational issue ("Boot-args check
+# (info): ...") that says it can be ignored; closing it by hand is fine, it only
+# reopens when more builds go over. PRs that add such builds get a comment.
+
+on:
+  # No `paths` filter for PRs: with one, PRs that don't touch the builder get
+  # no check at all (a required check would wait forever). The "Decide what to
+  # check" step skips the expensive part instead.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+    paths:
+      - "bridgepatcher/datasets/**"
+      - "bridgepatcher/constants.py"
+      - "bridgepatcher/efi_builder/**"
+      - "bridgepatcher/support/utilities.py"
+      - "payloads/Config/**"
+      - "requirements.txt"
+      - ".github/scripts/check_boot_args.py"
+      - ".github/scripts/check_secure_boot_model.py"
+      - ".github/workflows/boot-args-check.yml"
+  release:
+    types: [published]
+  schedule:
+    - cron: "15 7 * * 1"   # Mondays 07:15 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# Runs from other branches (manual dispatches) share ONE group instead of one per
+# branch, so starting this on many branches at once can't fan out into parallel runs.
+concurrency:
+  group: boot-args-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/main' || github.ref_type == 'tag') && github.ref) || 'other-branches' }}
+  cancel-in-progress: true
+
+env:
+  # What the builder imports besides the macOS-only modules (pyobjc, wx, ...),
+  # which the script replaces with inert stubs on Linux.
+  CHECK_DEPS: "requests packaging py_sip_xnu markdown markdown2"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # PRs that change nothing the builder or the check depends on pass right
+      # away - their EFI builds are identical to main's, which is checked on push.
+      - name: Decide what to check
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename'); then
+            echo "::warning::Couldn't list the PR's files - checking everything"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          relevant=$(printf '%s\n' "$files" | grep -E '^(bridgepatcher/datasets/|bridgepatcher/constants\.py$|bridgepatcher/efi_builder/|bridgepatcher/support/utilities\.py$|payloads/Config/|requirements\.txt$|\.github/scripts/check_boot_args\.py$|\.github/scripts/check_secure_boot_model\.py$|\.github/workflows/boot-args-check\.yml$)' || true)
+          if [ -n "$relevant" ]; then
+            echo "Relevant changes:"; printf '  %s\n' $relevant
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "This PR doesn't change the EFI builder, the model data or the check - nothing to check"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Nothing to check
+        if: steps.scope.outputs.run != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/boot-args"
+          echo "skipped" > "$RUNNER_TEMP/boot-args/skipped"
+          echo "## Boot-args length check" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ This PR doesn't change the EFI builder, the model data or the check - nothing to check." >> "$GITHUB_STEP_SUMMARY"
+
+      # Trusted copy: the base branch for PRs, otherwise the pushed/released commit.
+      # The check script is always taken from here.
+      - uses: actions/checkout@v4
+        if: steps.scope.outputs.run == 'true'
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # The PR (merged with its base, as GitHub tests it). Its code is executed
+      # by the check - fine here, this job can't write anything.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' && steps.scope.outputs.run == 'true'
+        with:
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        if: steps.scope.outputs.run == 'true'
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        if: steps.scope.outputs.run == 'true'
+        run: python3 -m pip install --quiet --disable-pip-version-check $CHECK_DEPS
+
+      - name: Check boot-args length
+        id: check
+        if: steps.scope.outputs.run == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set +e
+          out="$RUNNER_TEMP/boot-args"
+          mkdir -p "$out"
+          script="trusted/.github/scripts/check_boot_args.py"
+
+          if [ ! -f "$script" ]; then
+            # The base branch doesn't have the check yet (e.g. the PR that adds it)
+            echo "::notice::$script doesn't exist on the base branch yet - nothing to check"
+            echo "skipped" > "$out/skipped"
+            echo "rc=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT" = "pull_request" ]; then
+            python3 "$script" --root pr --baseline trusted \
+              --json "$out/result.json" --summary "$out/summary.md"
+          else
+            python3 "$script" --root trusted \
+              --json "$out/result.json" --summary "$out/summary.md"
+          fi
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          [ -f "$out/summary.md" ] && cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-args-result
+          path: ${{ runner.temp }}/boot-args/
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Fail if boot-args don't fit
+        if: steps.check.outputs.rc != '' && steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
+        run: |
+          if [ "$CHECK_RC" = "2" ]; then
+            echo "::error::The boot-args check could not run - see the log above"
+          else
+            echo "::error::EFI builds write more boot-args than fit - see the summary"
+          fi
+          exit 1
+
+  # Outside PRs: keep the result in one tracking issue.
+  report:
+    needs: check
+    if: >-
+      always() && needs.check.result != 'skipped' && needs.check.result != 'cancelled' &&
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: boot-args-result
+          path: ${{ runner.temp }}/result
+
+      - name: Update tracking issue
+        uses: actions/github-script@v8
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- boot-args-main-report -->';
+            const TITLE = 'Boot-args check: EFI builds with too many boot-args on main';
+            const MAX = 150;
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const sha = context.sha, short = sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const isRelease = context.eventName === 'release';
+            const tag = isRelease ? context.payload.release.tag_name : null;
+            const where = isRelease ? `release \`${tag}\` (${short})` : `\`main\` (at ${short})`;
+
+            if (fs.existsSync(`${dir}/skipped`)) return;
+
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            const fatal = !result ? `no result was produced (check job: ${process.env.CHECK_RESULT})` : result.fatal;
+            const problems = result && Array.isArray(result.new) ? result.new : [];
+            const errors = result && Array.isArray(result.errors) ? result.errors : [];
+            const limit = result && result.limit, budget = result && result.budget;
+            const longest = result && result.longest;
+
+            const esc = s => String(s).replace(/[|`<>\[\]]/g, c => ({ '|': '\\|', '`': "'", '<': '&lt;', '>': '&gt;', '[': '\\[', ']': '\\]' }[c])).replace(/@/g, '@​').slice(0, 600);
+
+            // Only our own issue - anybody can paste the marker into an issue
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!fatal && !problems.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ ${where}: the boot-args of every EFI build fit now ([run](${runUrl})). Closing.\n\n` +
+                  `✅ ${where}: Die boot-args aller EFI-Builds passen jetzt. Wird geschlossen.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            let body =
+              `${MARKER}\n` +
+              (isRelease ? `> [!CAUTION]\n> **Release \`${tag}\` is affected.** It builds EFIs whose boot-args don't fit.\n\n` : '') +
+              `Automatic report of the boot-args check on ${where}, [run](${runUrl}). ` +
+              `Updated on every push to \`main\`, every release and every Monday; closed automatically once everything passes.\n\n` +
+              `**Why this matters:** the kernel gets boot-args in a fixed buffer of ${limit || 1023} characters. ` +
+              `What doesn't fit is lost, and the EFI builder drops whole arguments from the end to stay under ${budget || 'the limit'} characters ` +
+              `(room for OpenCore's picker hotkeys) - either way an argument the Mac may need to boot is missing.` +
+              (longest ? ` Longest boot-args: ${+longest.length} characters (\`${esc(longest.subject)}\`).` : '') + `\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `Automatischer Bericht des boot-args-Checks auf ${where}. Wird bei jedem Push auf \`main\`, jedem Release und jeden Montag aktualisiert ` +
+              `und automatisch geschlossen, sobald alles passt.\n\n` +
+              `**Warum das wichtig ist:** Der Kernel bekommt die boot-args in einem festen Puffer von ${limit || 1023} Zeichen. ` +
+              `Was nicht passt, geht verloren; der EFI-Builder lässt deshalb ganze Argumente am Ende weg - so oder so fehlt ein Argument, das der Mac zum Starten brauchen kann.\n` +
+              (isRelease ? `\n**Release \`${tag}\` ist betroffen.**\n` : '') +
+              `</details>\n\n`;
+
+            if (fatal) {
+              body += `## ❌ The check could not run\n\n\`${esc(fatal)}\`\n\n` +
+                      `Until it runs again, nothing protects against this. See the [run log](${runUrl}).\n\n` +
+                      `Der Check konnte nicht laufen - bis er wieder läuft, schützt nichts davor.\n\n`;
+            }
+            if (problems.length) {
+              body += `## ❌ ${problems.length} problem(s)\n\n| Rule | Build | Problem |\n|---|---|---|\n` +
+                      problems.slice(0, MAX).map(p => `| \`${esc(p.rule)}\` | \`${esc(p.subject)}\` | ${esc(p.message)} |`).join('\n') +
+                      (problems.length > MAX ? `\n\n…and ${problems.length - MAX} more - see the [run log](${runUrl}).` : '') + `\n\n`;
+            }
+            if (errors.length) {
+              body += `\n<details><summary>${errors.length} EFI build(s) failed, so their boot-args weren't checked</summary>\n\n| Build | Error |\n|---|---|\n` +
+                      errors.slice(0, 50).map(e => `| \`${esc(e.subject)}\` | ${esc(e.message)} |`).join('\n') + `\n</details>\n`;
+            }
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${runUrl}).`;
+
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+              if (existing.state === 'closed' || isRelease) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `⚠️ ${isRelease ? `Release \`${tag}\` is affected` : 'Back on main'} (${short}, [run](${runUrl})) - see the updated description.` });
+              }
+            } else {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            }
+
+      # Separate, informational issue for boot-args longer than the panic report
+      # prints. Never a failure: the kernel gets all of them.
+      - name: Update panic-log note issue
+        if: always()
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- boot-args-panic-log-note -->';
+            const TITLE = 'Boot-args check (info): panic screens show the boot-args of some builds cut off';
+            const MAX = 150;
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const short = context.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const where = context.eventName === 'release' ? `release \`${context.payload.release.tag_name}\` (${short})` : `\`main\` (at ${short})`;
+
+            if (fs.existsSync(`${dir}/skipped`)) return;
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            if (!result || result.fatal) return;   // the main issue reports a check that couldn't run
+            const notes = Array.isArray(result.notes) ? result.notes : [];
+            const panicLen = Number.isFinite(+result.panic_log_length) ? +result.panic_log_length : 255;
+            const esc = s => String(s).replace(/[|`<>\[\]]/g, c => ({ '|': '\\|', '`': "'", '<': '&lt;', '>': '&gt;', '[': '\\[', ']': '\\]' }[c])).replace(/@/g, '@​').slice(0, 600);
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!notes.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ ${where}: no build has boot-args longer than ${panicLen} characters any more ([run](${runUrl})). Closing.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            let body =
+              `${MARKER}\n` +
+              `> [!NOTE]\n> **Display-only limit, not a boot bug.** The kernel still receives every boot-arg, so this does not fail the check and can be closed if not needed ` +
+              `(it reopens automatically only if another build crosses the limit). Staying under ${panicLen} characters is still useful so trailing diagnostic flags stay visible in panic photos and crash logs.\n\n` +
+              `Automatic note of the boot-args check on ${where}, [run](${runUrl}).\n\n` +
+              `${notes.length} build(s) have boot-args longer than ${panicLen} characters. The kernel gets all of them ` +
+              `(its buffer holds ${Number.isFinite(+result.limit) ? +result.limit : 1023}). Only the panic report copies them into a 256-byte buffer to print the ` +
+              `\`Boot args:\` line (\`panic_display_system_configuration()\` in xnu \`osfmk/i386/AT386/model_dep.c\`), so panic screens and crash logs cut off any trailing flags past byte ${panicLen} mid-word. ` +
+              `That isn't a real truncation: \`sysctl -n kern.bootargs\` on the booted Mac shows the full string. ` +
+              `Real problems (boot-args that don't fit the kernel buffer) are reported in a separate issue and fail the check.\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `**Nur ein Anzeige-Limit, kein Boot-Fehler.** Der Kernel bekommt alle boot-args; dieser Hinweis lässt den Check nicht fehlschlagen und kann geschlossen werden.\n\n` +
+              `${notes.length} Build(s) haben boot-args mit mehr als ${panicLen} Zeichen. Der Kernel bekommt alle; nur der Panic-Bericht druckt die ersten ${panicLen}, ` +
+              `sodass nachfolgende Diagnose-Flags hinter Zeichen ${panicLen} auf Panic-Fotos und in Panic-Logs abgeschnitten werden. \`sysctl -n kern.bootargs\` zeigt den vollständigen Text.\n` +
+              `</details>\n\n` +
+              `| Build | Note |\n|---|---|\n` +
+              notes.slice(0, MAX).map(n => `| \`${esc(n.subject)}\` | ${esc(n.message)} |`).join('\n') +
+              (notes.length > MAX ? `\n\n…and ${notes.length - MAX} more - see the [run log](${runUrl}).` : '') + `\n`;
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${runUrl}).`;
+
+            const subjects = new Set(notes.map(n => n.subject));
+            if (!existing) {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            } else if (existing.state === 'open') {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body });
+            } else {
+              // Closed (fixed, or closed by someone who chose to ignore it): only reopen for
+              // builds that weren't listed when it was closed.
+              const old = existing.body || '';
+              const added = [...subjects].filter(s => !old.includes(`\`${esc(s)}\``));
+              if (added.length) {
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `ℹ️ ${added.length} more build(s) now have boot-args longer than ${panicLen} characters (${short}, [run](${runUrl})). Display-only limit (the kernel still receives all boot-args), though trailing flags past ${panicLen} characters won't appear in panic photos or logs.` });
+              } else {
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
+              }
+            }

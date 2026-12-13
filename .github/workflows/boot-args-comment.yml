@@ -1,0 +1,175 @@
+name: Comment boot-args check result
+
+# Posts the result of "Check boot-args length" on the PR.
+#
+# The check itself runs on `pull_request` with a read-only token because it
+# executes the PR's builder code. This workflow runs afterwards via
+# workflow_run, from the default branch, with permission to comment - and it
+# never checks out or runs anything from the PR. The artifact it reads was
+# produced by PR code, so everything in it is treated as untrusted data:
+# the PR is looked up through the API (not taken from the artifact), and every
+# string is escaped before it goes into the comment.
+#
+# A PR with nothing to report gets no comment (an earlier one is updated to ✅).
+# A PR that makes boot-args of more builds longer than 255 characters gets an
+# informational comment: panic screens show them cut off, but the kernel gets
+# all of them, so it can be ignored unless something else is wrong. It never
+# fails the check.
+
+on:
+  workflow_run:
+    workflows: ["Check boot-args length"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: boot-args-result
+          path: ${{ runner.temp }}/result
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Comment on the PR
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- boot-args-bot -->';
+            const MAX = 40;
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const headSha = run.head_sha, short = headSha.slice(0, 7);
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+
+            // --- Find the PR through the API, never from the artifact ---
+            // run.pull_requests can also list PRs from *other* repos (forks, the
+            // pre-move repo) that share this head SHA - their numbers 404 here.
+            const repoId = context.payload.repository.id;
+            let number = null;
+            for (const p of run.pull_requests || []) {
+              if (p.base && p.base.repo && p.base.repo.id === repoId &&
+                  p.head && p.head.sha === headSha) number = p.number;
+            }
+            if (!number && run.head_repository) {
+              const pulls = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', per_page: 100,
+                head: `${run.head_repository.owner.login}:${run.head_branch}` });
+              const match = pulls.find(p => p.head.sha === headSha);
+              if (match) number = match.number;
+            }
+            if (!number) { core.info(`No open PR at ${headSha} - nothing to comment on`); return; }
+            let pr;
+            try {
+              ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number }));
+            } catch (e) {
+              if (e.status === 404) { core.info(`#${number} is not a PR in ${owner}/${repo} - nothing to comment on`); return; }
+              throw e;
+            }
+            if (pr.state !== 'open' || pr.head.sha !== headSha) {
+              core.info(`PR #${number} has moved on from ${short} - the newer run will comment`);
+              return;
+            }
+
+            // --- Read the result (untrusted data) ---
+            if (fs.existsSync(`${dir}/skipped`)) return;
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            if (!result && run.conclusion === 'success') return;   // nothing ran, nothing to say
+
+            const arr = v => Array.isArray(v) ? v : [];
+            const fatal = !result ? 'no result was produced' : (result.fatal ? String(result.fatal) : null);
+            const problems = result ? arr(result.new) : [];
+            const known = result ? arr(result.known) : [];
+            const errors = result ? arr(result.errors) : [];
+            const fixed = result ? arr(result.fixed) : [];
+            const notes = result ? arr(result.notes) : [];
+            const newNotes = result ? arr(result.new_notes) : [];
+            const panicLen = result && Number.isFinite(+result.panic_log_length) ? +result.panic_log_length : 255;
+            const limit = result && Number.isFinite(+result.limit) ? +result.limit : 1023;
+            const budget = result && Number.isFinite(+result.budget) ? +result.budget : null;
+            const longest = result && result.longest && typeof result.longest === 'object' ? result.longest : null;
+            const esc = s => String(s ?? '').replace(/[|`<>\[\]\\]/g, c => '&#' + c.charCodeAt(0) + ';')
+                                            .replace(/@/g, '@​').replace(/\s+/g, ' ').slice(0, 600);
+            const rows = list => `| Rule | Build | Problem |\n|---|---|---|\n` +
+              list.slice(0, MAX).map(p => `| <code>${esc(p.rule)}</code> | <code>${esc(p.subject)}</code> | ${esc(p.message)} |`).join('\n') +
+              (list.length > MAX ? `\n\n…and ${list.length - MAX} more - see the [workflow run](${run.html_url}).` : '');
+
+            // Only our own comments - anybody can paste the marker into a comment
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+            const existing = comments.find(c => c.body && c.body.includes(MARKER) && c.user && c.user.type === 'Bot' && c.user.login === 'github-actions[bot]');
+
+            const total = problems.length + known.length;
+            if (!fatal && !total && !fixed.length && !newNotes.length && !existing) return;   // nothing to report, never commented
+
+            const longestLine = longest ? `\n\nLongest boot-args: ${+longest.length || 0} characters (<code>${esc(longest.subject)}</code>), limit ${limit}` +
+              (budget ? `, ${budget} with room for OpenCore's picker hotkeys.` : '.') : '';
+
+            let headline, intro, introDe;
+            if (fatal) {
+              headline = `### ⚠️ The boot-args check could not run`;
+              intro = `The check couldn't build EFIs from this PR (at ${short}):\n\n> ${esc(fatal)}\n\nSee the [workflow run](${run.html_url}) for the log.`;
+              introDe = `Der Check konnte aus diesem PR (bei ${short}) keine EFIs bauen. Details im Workflow-Log.`;
+            } else if (problems.length) {
+              headline = `### 🛑 This PR writes more boot-args than fit`;
+              intro = `With this PR (at ${short}), ${problems.length} build(s) get boot-args that don't fit the kernel's ${limit}-character buffer ` +
+                `(or leave no room for OpenCore's picker hotkeys). Arguments get lost - one the Mac needs to boot can be among them.` +
+                (known.length ? ` ${known.length} more are already on \`main\`.` : '');
+              introDe = `Mit diesem PR (bei ${short}) bekommen ${problems.length} Build(s) mehr boot-args, als in den ${limit}-Zeichen-Puffer des Kernels passen. ` +
+                `Argumente gehen verloren - auch eines, das der Mac zum Starten braucht.`;
+            } else if (known.length) {
+              headline = `### ⚠️ ${known.length} build(s) on \`main\` still have too many boot-args`;
+              intro = `This PR (at ${short}) doesn't add any, so the check passes - but these are already on \`main\`.` +
+                (fixed.length ? ` It does fix ${fixed.length} other one(s) 🎉.` : '');
+              introDe = `Dieser PR (bei ${short}) fügt keine hinzu, daher besteht der Check - diese bestehen aber schon auf \`main\`.`;
+            } else if (fixed.length) {
+              headline = `### 🎉 This PR fixes ${fixed.length} boot-args problem(s) on \`main\``;
+              intro = `With this PR (at ${short}), every checked build's boot-args fit.`;
+              introDe = `Mit diesem PR (bei ${short}) passen die boot-args aller geprüften Builds.`;
+            } else if (newNotes.length) {
+              headline = `### ℹ️ Boot-args check OK - panic-screen display note`;
+              intro = `Every checked build's boot-args fit (checked at ${short}). With this PR, ${newNotes.length} more build(s) exceed ${panicLen} characters. ` +
+                `**Not a boot bug:** the kernel still receives the full string (up to ${limit} characters), and \`sysctl -n kern.bootargs\` shows all of it. ` +
+                `Only the x86_64 panic report prints the first ${panicLen} characters, which cuts off trailing diagnostic flags in panic photos and crash logs.`;
+              introDe = `Die boot-args aller geprüften Builds passen (geprüft bei ${short}). Mit diesem PR überschreiten ${newNotes.length} weitere Build(s) ${panicLen} Zeichen. ` +
+                `**Kein Boot-Fehler:** Der Kernel erhält alle boot-args (bis zu ${limit} Zeichen); nur der Panic-Bericht druckt die ersten ${panicLen}, ` +
+                `sodass nachfolgende Diagnose-Flags auf Panic-Fotos und in Panic-Logs abgeschnitten werden.`;
+            } else {
+              headline = `### ✅ Boot-args check OK`;
+              intro = `Every checked build's boot-args fit (checked at ${short}). Thanks!`;
+              introDe = `Die boot-args aller geprüften Builds passen (geprüft bei ${short}). Danke!`;
+            }
+
+            let body = `${MARKER}\n${headline}\n\n${intro}${longestLine}`;
+            if (problems.length) body += `\n\n#### 🛑 New in this PR (${problems.length})\n\n${rows(problems)}`;
+            if (known.length) body += `\n\n#### ⚠️ Already on \`main\` (${known.length})\n\n${rows(known)}`;
+            if (fixed.length) body += `\n\n<details><summary>🎉 Fixed by this PR (${fixed.length})</summary>\n\n${rows(fixed)}\n</details>`;
+            if (errors.length) body += `\n\n<details><summary>${errors.length} EFI build(s) failed, so their boot-args weren't checked</summary>\n\n| Build | Error |\n|---|---|\n` +
+              errors.slice(0, MAX).map(e => `| <code>${esc(e.subject)}</code> | ${esc(e.message)} |`).join('\n') + `\n</details>`;
+            // Notes never fail the check (a comment is only posted if this PR adds new ones or already has one)
+            if (notes.length) body += `\n\n<details><summary>ℹ️ Note: ${notes.length} build(s) exceed the ${panicLen}-character panic-screen display limit (not a boot bug)</summary>\n\n` +
+              `The kernel still receives all boot-args; only the panic report prints the first ${panicLen} characters, so trailing diagnostic flags won't appear in panic photos or crash logs. ` +
+              `\`sysctl -n kern.bootargs\` on the booted Mac shows the full string.\n\n` +
+              `Der Kernel erhält alle boot-args; nur der Panic-Bericht zeigt die ersten ${panicLen} Zeichen, sodass nachfolgende Diagnose-Flags auf Panic-Fotos abgeschnitten wirken.\n\n` +
+              `| Build | Note |\n|---|---|\n` +
+              notes.slice(0, MAX).map(n => `| <code>${esc(n.subject)}</code> | ${esc(n.message)} |`).join('\n') +
+              (notes.length > MAX ? `\n\n…and ${notes.length - MAX} more - see the [workflow run](${run.html_url}).` : '') + `\n</details>`;
+            body += `\n\n<details><summary>Deutsch</summary>\n\n${introDe}\n\nDieser Kommentar aktualisiert sich bei jedem Push automatisch.\n</details>`;
+            body += `\n\n<sub>Updates automatically on every push.</sub>`;
+
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [workflow run](${run.html_url}).`;
+            if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });

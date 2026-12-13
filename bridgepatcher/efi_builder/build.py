@@ -232,7 +232,11 @@ class BuildOpenCore:
                     if not arg.startswith("-lilu")
                     and not arg.startswith("-spoofvmm")
                     and arg not in ["dart=0", "-revbeta", "-ibtcompatbeta", "AMFIPass=0x1",
-                                    "-disable_sidecar_mac", "-disable_media_analysis"]
+                                    "-amfipassbeta", "-disable_sidecar_mac", "-disable_media_analysis",
+                                    "nvme_shutdown_timestamp=0", "rddelay=10",
+                                    "-disable_ext_panics", "forceRenderStandby=0",
+                                    "TSC_sync_margin=0", "acm_panic_on_sep_response_timeout=0",
+                                    "-oas_skip_attestation", "ipc_control_port_options=0"]
                     and not arg.startswith(("revpatch=", "revblock="))
                 ])
 
@@ -484,6 +488,17 @@ class BuildOpenCore:
             if "cryptex=0" in current_boot_args.split():
                 logging.info("- Removing cryptex=0 boot-arg")
                 boot_args_key["boot-args"] = " ".join(a for a in current_boot_args.split() if a != "cryptex=0")
+
+            # Too many boot-args don't fit the kernel's boot-args buffer and get cut off
+            # mid-argument. Drop whole arguments instead and say which ones.
+            # .github/scripts/check_boot_args.py fails CI for any build that gets here.
+            if "boot-args" in boot_args_key:
+                truncated, dropped = utilities.truncate_boot_args(boot_args_key["boot-args"])
+                if dropped:
+                    logging.warning(f"- boot-args are {len(boot_args_key['boot-args'])} characters, "
+                                    f"more than the {utilities.BOOT_ARGS_BUDGET} that fit safely")
+                    logging.warning(f"- Dropping: {' '.join(dropped)}")
+                    boot_args_key["boot-args"] = truncated
 
             support.BuildSupport(self.model, self.constants, self.config).cleanup()
             self._save_config()

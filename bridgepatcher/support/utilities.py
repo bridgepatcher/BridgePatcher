@@ -63,6 +63,38 @@ def merge_boot_args(current: str, additions: str) -> str:
     return " ".join(tokens)
 
 
+# boot.efi hands boot-args to the kernel in boot_args->CommandLine[BOOT_LINE_LENGTH],
+# BOOT_LINE_LENGTH = 1024 including the terminating NUL (OpenCorePkg
+# Include/Apple/IndustryStandard/AppleBootArgs.h). OpenCore uses the same limit and
+# refuses to append any argument that doesn't fit (OcAppendArgumentToCmd()).
+BOOT_ARGS_MAX_LENGTH = 1024 - 1
+
+# Arguments OpenCore's picker hotkeys append on top of the stored boot-args
+# (OcBootManagementLib/HotKeySupport.c). Leave room for them, or the hotkey
+# silently does nothing.
+BOOT_ARGS_HOTKEY_ARGS = ["-v", "-no_compat_check", "kcsuffix=release", "slide=0"]
+BOOT_ARGS_BUDGET = BOOT_ARGS_MAX_LENGTH - sum(len(a) + 1 for a in BOOT_ARGS_HOTKEY_ARGS)
+
+
+def truncate_boot_args(boot_args: str, limit: int = BOOT_ARGS_BUDGET) -> tuple:
+    """
+    Shorten boot-args to at most `limit` characters by dropping whole arguments.
+
+    A boot-args string that doesn't fit is cut off mid-argument by whatever copies it
+    into the fixed-size buffer ("amfi=0x80" can arrive as "amfi=0x8"), so a value
+    the kernel or a kext reads can end up wrong. Dropping whole arguments from the
+    end at least keeps every remaining argument intact.
+
+    Returns (boot_args, dropped): the shortened string and the arguments that were
+    removed, in their original order. Nothing is dropped if the string already fits.
+    """
+    tokens = (boot_args or "").split()
+    dropped = []
+    while tokens and len(" ".join(tokens)) > limit:
+        dropped.insert(0, tokens.pop())
+    return " ".join(tokens), dropped
+
+
 def is_t2_mac(model: str, global_constants=None) -> bool:
     """
     Return True if the given model has a T2 security chip.
