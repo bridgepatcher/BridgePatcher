@@ -7,21 +7,30 @@ name: Check T2TahoeFixup for kernel panic risks
 # wrong process can fail Cryptex checks, such as the Safari Cryptex. A real
 # panic can't be reproduced here (hosted runners can't load third-party kexts
 # and aren't T2 Macs), so .github/scripts/check_t2tahoefixup_panics.py checks
-# what leads there, with T2TahoeFixup's own source at the tag of the bundled
+# what leads there - Cryptex or not - with T2TahoeFixup's own source at the tag of the bundled
 # version (github.com/cook0001/T2TahoeFixup). Nothing kernel-side is built or
 # run. See the script for the rules:
 #
 #   scan          macOS 26 on Intel (like T2 Macs): runs the kext's process
 #                 matching on every executable and launchd job of a real
-#                 installation, the Safari and OS Cryptexes included; checks the
-#                 source matches the bundled binary and the AppleSecureBootPolicy
-#                 gate
+#                 installation, the Safari and OS Cryptexes included
 #   source-tests  Linux: the kext's own unit tests with ASan/UBSan, and its own
 #                 fuzzer for the BuildManifest/VFS parser
 #   result        merges both into one result
 #
 # A finding is fixed in T2TahoeFixup itself, or, for a reviewed installer
 # process, by adding it to .github/t2tahoefixup-spoof-reviewed.txt.
+#
+# Possible security issues (memory errors, fuzz crashes, static analyzer
+# findings, exploitable or not) are never shown publicly: SECURITY.md asks for
+# private disclosure, and logs, summaries and artifacts of this repository are
+# public. They appear as numbered "possible security issue" rows without
+# details. Outside PRs the details go into one private draft security advisory
+# ("Possible security issues in the bundled T2TahoeFixup ..."), with
+# T2TahoeFixup's author (T2TAHOEFIXUP_AUTHOR) added as collaborator, since the
+# fix has to happen in the kext. It's updated on every run and closed once
+# nothing is found. Needs the ADVISORY_TOKEN secret (see changelog-ghsa-sync.yml);
+# only that step gets it.
 #
 # Pull requests:
 #   Read-only token. The check script always comes from the base branch, so a
@@ -42,6 +51,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "payloads/Kexts/T2/T2TahoeFixup-*"
+      - "payloads/Kexts/T2/T2WLANHashstore-*"
       - "bridgepatcher/constants.py"
       - "bridgepatcher/efi_builder/**"
       - ".github/t2tahoefixup-spoof-reviewed.txt"
@@ -52,6 +62,7 @@ on:
     branches: [main]
     paths:
       - "payloads/Kexts/T2/T2TahoeFixup-*"
+      - "payloads/Kexts/T2/T2WLANHashstore-*"
       - "bridgepatcher/constants.py"
       - "bridgepatcher/efi_builder/**"
       - ".github/t2tahoefixup-spoof-reviewed.txt"
@@ -186,11 +197,92 @@ jobs:
               fi
               fuzz="$INPUT_FUZZ"
             fi
-            args+=(--sanitizer-tests --fuzz "$fuzz")
+            args+=(--sanitizer-tests --static-analysis --fuzz "$fuzz")
           fi
-          python3 "$script" "${args[@]}" --json "$out/$PART.json"
+          # Details of possible security issues: outside $out, never uploaded
+          mkdir -p "$RUNNER_TEMP/private"
+          python3 "$script" "${args[@]}" --json "$out/$PART.json" --private-json "$RUNNER_TEMP/private/security.json"
           echo "rc=$?" >> "$GITHUB_OUTPUT"
           exit 0
+
+      # Only outside PRs: the run checks the commit on main (or a release), and
+      # the token can't reach code from a PR.
+      - name: Report possible security issues privately
+        if: >-
+          always() && matrix.part == 'source-tests' && github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'release')
+        uses: actions/github-script@v8
+        env:
+          HAS_TOKEN: ${{ secrets.ADVISORY_TOKEN != '' }}
+          T2TAHOEFIXUP_AUTHOR: cook0001
+        with:
+          github-token: ${{ secrets.ADVISORY_TOKEN || github.token }}
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- t2tahoefixup-security-check -->';
+            const { owner, repo } = context.repo;
+            const author = process.env.T2TAHOEFIXUP_AUTHOR;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const file = `${process.env.RUNNER_TEMP}/private/security.json`;
+
+            let data;
+            try { data = JSON.parse(fs.readFileSync(file, 'utf8')); }
+            catch { core.info('No security result (the check failed before it, see above) - nothing to report'); return; }
+            // Outside PRs there's no baseline: everything is in "new"
+            const findings = [...(data.new || []), ...(data.known || [])];
+            const version = String(data.version || 'unknown');
+
+            if (process.env.HAS_TOKEN !== 'true') {
+              if (findings.length) core.setFailed(`${findings.length} possible security issue(s) couldn't be reported privately: the ADVISORY_TOKEN secret is missing`);
+              return;
+            }
+
+            const all = await github.paginate('GET /repos/{owner}/{repo}/security-advisories', { owner, repo, per_page: 100 });
+            const ours = all.filter(a => (a.description || '').includes(MARKER) && a.state !== 'published');
+            const existing = ours.find(a => a.state === 'draft') || ours[0];
+
+            if (!findings.length) {
+              if (existing && existing.state === 'draft') {
+                await github.request('PATCH /repos/{owner}/{repo}/security-advisories/{ghsa_id}', { owner, repo, ghsa_id: existing.ghsa_id,
+                  description: `${MARKER}\nThe automated check found no possible security issue in the bundled T2TahoeFixup ${version} anymore ([run](${runUrl})). Closed automatically.`,
+                  state: 'closed' });
+                core.info('No possible security issue anymore - closed the private draft advisory');
+              }
+              return;
+            }
+
+            const cell = s => String(s ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 1500);
+            const description =
+              `${MARKER}\n` +
+              `The automated T2TahoeFixup check ([run](${runUrl}), commit ${context.sha.slice(0, 7)}) found ${findings.length} possible security issue(s) ` +
+              `in the T2TahoeFixup ${version} that BridgePatcher bundles (source: https://github.com/cook0001/T2TahoeFixup/tree/v${version}). ` +
+              `They are in kernel code, so they can panic a Mac or be exploited. Automated findings can be false positives - please verify each one.\n\n` +
+              `@${author}: you're added as collaborator because the fix has to happen in T2TahoeFixup. This draft is private; please keep it that way until a fixed release is out.\n\n` +
+              `| Rule | Where | Finding |\n|---|---|---|\n` +
+              findings.map(p => `| ${cell(p.rule)} | ${cell(p.subject)} | ${cell(p.message)} |`).join('\n') +
+              `\n\n### Reproduce\n` +
+              `Check out BridgePatcher and cook0001/T2TahoeFixup at \`v${version}\`, then run\n` +
+              '`python3 .github/scripts/check_t2tahoefixup_panics.py --root . --source <T2TahoeFixup> --sanitizer-tests --static-analysis --fuzz 120 --json /tmp/out.json --private-json /tmp/security.json`\n\n' +
+              `<sub>Updated on every run of "Check T2TahoeFixup for kernel panic risks" on main, closed automatically once nothing is found.</sub>`;
+            const fields = {
+              summary: `Possible security issues in the bundled T2TahoeFixup ${version} (automated check)`,
+              description: description.slice(0, 65000),
+              vulnerabilities: [{ package: { ecosystem: 'other', name: 'T2TahoeFixup' }, vulnerable_version_range: `= ${version}` }],
+            };
+
+            let ghsa;
+            if (existing) {
+              ghsa = existing.ghsa_id;
+              await github.request('PATCH /repos/{owner}/{repo}/security-advisories/{ghsa_id}', { owner, repo, ghsa_id: ghsa, ...fields, state: 'draft' });
+            } else {
+              ({ data: { ghsa_id: ghsa } } = await github.request('POST /repos/{owner}/{repo}/security-advisories', { owner, repo, ...fields }));
+            }
+            try {
+              await github.request('PATCH /repos/{owner}/{repo}/security-advisories/{ghsa_id}', { owner, repo, ghsa_id: ghsa, collaborating_users: [author] });
+            } catch (e) {
+              core.warning(`Couldn't add T2TahoeFixup's author to the private advisory (${e.status}) - add them by hand`);
+            }
+            core.info(`Reported ${findings.length} possible security issue(s) in a private draft security advisory`);
 
       - name: Upload part
         if: always()
@@ -341,7 +433,8 @@ jobs:
               `Updated on every push to \`main\` that touches T2TahoeFixup, the EFI builder or the check, every release and every Monday; closed automatically once everything passes.\n\n` +
               `**Why this matters:** T2TahoeFixup runs inside the kernel. A memory error in its code panics the Mac, and a spoofed board identity (BORD) ` +
               `shown to the wrong process can fail Cryptex checks such as the Safari Cryptex. Hosted runners can't load the kext, so this checks its code ` +
-              `(unit tests with ASan/UBSan, fuzzing) and its process matching against a real macOS 26 installation. A finding is fixed in ` +
+              `(unit tests with ASan/UBSan, fuzzing, the clang static analyzer on all kernel-side code of T2TahoeFixup and T2WLANHashstore), ` +
+              `the boot-args BridgePatcher writes, and its process matching against a real macOS 26 installation. A finding is fixed in ` +
               `[T2TahoeFixup](https://github.com/cook0001/T2TahoeFixup) itself, or, for a reviewed installer process, in \`.github/t2tahoefixup-spoof-reviewed.txt\`.\n\n` +
               `<details><summary>Deutsch</summary>\n\n` +
               `Automatischer Bericht des T2TahoeFixup-Panic-Checks auf ${where}. Wird bei Änderungen an T2TahoeFixup, am EFI-Builder oder am Check, bei jedem Release ` +
@@ -358,6 +451,11 @@ jobs:
                       `Der Check konnte nicht (vollständig) laufen - bis er wieder läuft, schützen die betroffenen Teile nicht vor Panics.\n\n`;
             }
             if (problems.length) body += `## ⚠️ ${problems.length} kernel panic risk(s)\n\n${rows(problems)}\n\n`;
+            if (problems.some(p => p.rule === 'security')) {
+              body += `Rows marked \`security\` are possible security issues. Following SECURITY.md, their details are only in a private draft security advisory, ` +
+                      `shared with the maintainers and T2TahoeFixup's author, who has to fix them.\n\n` +
+                      `Mit \`security\` markierte Zeilen sind mögliche Sicherheitslücken. Gemäß SECURITY.md stehen die Details nur in einem privaten Security-Advisory-Entwurf.\n\n`;
+            }
             if (notes.length) body += `<details><summary>Notes</summary>\n\n${notes.slice(0, 50).map(n => `- ${esc(n)}`).join('\n')}\n</details>\n`;
             if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${runUrl}).`;
 

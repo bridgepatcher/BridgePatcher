@@ -44,10 +44,29 @@ Checks, each turned on by its own option:
                             (in the kernel either one is a panic)
     unit-tests              ... and pass
 
+  --static-analysis  (needs clang; fetches the SDKs pinned in the source's Makefile)
+    static-analyzer         the clang static analyzer finds no null dereference,
+                            use-after-free, OSObject over-release or other memory
+                            bug (core, cplusplus, unix, osx, security checkers) in
+                            the kernel-side sources of T2TahoeFixup and the Wi-Fi
+                            kext T2WLANHashstore - the code the host tests can't run
+
+    security-analyzer       the analyzer's security checkers (security.*, and the
+                            out-of-bounds/overlap checkers in SECURITY_CHECKERS)
+                            find nothing an attacker could exploit, panic or not
+
   --fuzz SECONDS  (needs clang with libFuzzer, i.e. Linux)
     fuzz-crash              T2TahoeFixup's own fuzzer for the BuildManifest and
                             VFS path parser finds no crash. This code parses
                             files from disk inside the kernel.
+
+Possible security issues (SECURITY_RULES: memory errors, fuzz crashes and
+analyzer findings) are never written to the log, --json or --summary in
+detail, because SECURITY.md asks for private disclosure and logs and artifacts
+of a public repository are public. They appear there only as a numbered
+"possible security issue" without file, line or description. The details go to
+--private-json alone, which the workflow turns into a private draft security
+advisory and never uploads.
 
 With --baseline (the base branch of a PR), problems that already exist there are
 "known" and only new ones count; problems the baseline has and --root doesn't
@@ -56,17 +75,19 @@ are "fixed". --merge combines the result files of several runs.
 Usage:
   check_t2tahoefixup_panics.py --root DIR --source DIR [--baseline DIR
       --baseline-source DIR] [--scan DIR ...] [--sanitizer-tests] [--fuzz N]
-      --json OUT [--summary OUT.md]
+      [--private-json OUT] --json OUT [--summary OUT.md]
   check_t2tahoefixup_panics.py --merge A.json B.json ... --json OUT [--summary OUT.md]
 
 Exit code: 0 = OK, 1 = new problems, 2 = the check itself could not run.
 """
 
 import argparse
+import ast
 import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -86,6 +107,19 @@ TARGET_LIST_RE = re.compile(r"constexpr const char \*(k\w+Targets)\[\]\s*=\s*\{(
 STRING_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 POLICY_FAIL_OPEN_RE = re.compile(r"if\s*\(\s*!policyObj\s*\)\s*\{[^}]*?state\.isForced\s*\?\s*kPolicyGateAllowed", re.DOTALL)
 SANITIZER_RE = re.compile(r"(ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtime error:)")
+ANALYZER_RE = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):\d+: warning: (?P<message>.*) \[(?P<checker>[\w.\-]+)\]$", re.MULTILINE)
+# Checkers whose findings can crash kernel code. deadcode.* and optin.* aren't panics.
+PANIC_CHECKERS = ("core.", "cplusplus.", "unix.", "osx.", "security.")
+# Extra analyzer checkers for exploitable flaws that don't have to panic. Their
+# names differ between clang versions (ArrayBoundV2 left alpha as
+# security.ArrayBound), so only the ones the installed clang has are used.
+SECURITY_CHECKERS = (
+    "security", "security.ArrayBound", "alpha.security.ArrayBoundV2", "alpha.security.ReturnPtrRange",
+    "alpha.unix.cstring.OutOfBounds", "alpha.unix.cstring.BufferOverlap",
+)
+# Rules whose findings are possible security issues: only reported privately
+SECURITY_RULES = ("memory-error", "fuzz-crash", "static-analyzer", "security-analyzer")
+KEXT_EXTRA_CXXFLAGS = ["-std=c++17", "-fapple-kext", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
 MACHO_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
 OUTPUT_TAIL = 1500
 
@@ -97,6 +131,15 @@ BOOT_PROCESSES = [
     "com.apple.WebKit.WebContent", "com.apple.WebKit.Networking",
     "com.apple.WebKit.GPU",
 ]
+
+# Opt-in T2TahoeFixup boot-args whose default (off) is what fixed a boot failure.
+# BridgePatcher must never write them; they're for testing on one Mac only.
+RISKY_BOOT_ARGS = {
+    "-t2spoofboard": "overwrites board-id everywhere, so X86PlatformPlugin, AGPM, TopCase and AppleMuxControl2 lose their "
+                     "native tables; the iMac Pro hung at boot with it (#146)",
+    "-t2acmfallback": "replaces the T2's hardware SEP/credential handling in AppleCredentialManager with a software fallback "
+                      "(off by default so the real SEP stays active)",
+}
 
 # Unpack Safari Cryptex (downlevel) packages. Aliasing a BuildManifest path to
 # the spoof target while they run puts the wrong model's files in place.
@@ -157,13 +200,20 @@ def read_reviewed(root: Path) -> set:
     return names
 
 
-def builder_writes_force_arg(root: Path) -> bool:
+def builder_writes_boot_arg(root: Path, arg: str) -> list:
+    """Where the EFI builder puts arg into a string, except tuples/lists of args it removes."""
+    found = []
     for path in sorted((root / "bridgepatcher" / "efi_builder").glob("*.py")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            code = line.split("#", 1)[0]
-            if "-t2tahoeforce" in code and "removed_args" not in code:
-                return True
-    return False
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        removal = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any("remove" in ast.unparse(t).lower() for t in node.targets):
+                removal.update(id(n) for n in ast.walk(node.value))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in removal
+                    and arg in node.value.split()):
+                found.append(f"{path.relative_to(root)}:{node.lineno}")
+    return found
 
 
 def is_macho(path: Path) -> bool:
@@ -241,11 +291,16 @@ class TreeCheck:
         identity = self.source / "src" / "t2_identity.cpp"
         if not identity.is_file() or "evaluateSecureBootPolicyObject" not in identity.read_text(encoding="utf-8"):
             self.notes.append("AppleSecureBootPolicy gate not found in src/t2_identity.cpp - policy-gate-fail-open wasn't checked")
-        elif POLICY_FAIL_OPEN_RE.search(identity.read_text(encoding="utf-8")) and builder_writes_force_arg(self.root):
+        elif POLICY_FAIL_OPEN_RE.search(identity.read_text(encoding="utf-8")) and builder_writes_boot_arg(self.root, "-t2tahoeforce"):
             self.report("policy-gate-fail-open", f"{self.subject} evaluateSecureBootPolicyObject",
                         "when AppleSecureBootPolicy can't be read, -t2tahoeforce lets the kext show the spoofed ApBoardID/HardwareModel anyway, "
                         "and the EFI builder writes -t2tahoeforce (T2 Installer Workaround). AppleImage4 only relaxes the BORD check "
                         "under No Security (0x00), so with an unknown policy the spoofed BORD can fail Cryptex/Image4 checks")
+
+        for arg, why in RISKY_BOOT_ARGS.items():
+            places = builder_writes_boot_arg(self.root, arg)
+            if places:
+                self.report("risky-boot-arg", arg, f"the EFI builder writes it ({', '.join(places)}): it {why}")
 
     # --- --scan -----------------------------------------------------------
     def check_processes(self, scanned: dict, scan_requested: bool) -> None:
@@ -326,6 +381,77 @@ class TreeCheck:
             self.report("unit-tests", f"{self.subject} t2_manifest.cpp",
                         f"T2TahoeFixup's unit tests fail (exit {result.returncode}): {tail(output)}")
 
+    # --- --static-analysis --------------------------------------------------
+    def make_var(self, name: str) -> list:
+        output = subprocess.run(
+            ["make", "-s", "--no-print-directory", "--eval", "print-%: ; $(info $($*))", f"print-{name}"],
+            cwd=self.source, capture_output=True, text=True, check=True, timeout=120,
+        ).stdout
+        return shlex.split(output.strip())
+
+    @staticmethod
+    def available_checkers(wanted: tuple) -> list:
+        cc = shutil.which("clang")
+        if not cc:
+            raise RuntimeError("the static analyzer needs clang")
+        names = set()
+        for option in ("-analyzer-checker-help", "-analyzer-checker-help-alpha"):
+            result = subprocess.run([cc, "-cc1", option], capture_output=True, text=True, timeout=60, check=False)
+            names.update(line.split()[0] for line in result.stdout.splitlines() if line.startswith("  ") and line.split())
+        packages = {name.split(".")[0] for name in names}
+        return [c for c in wanted if c in names or ("." not in c and c in packages)]
+
+    def check_static_analysis(self) -> None:
+        if not (self.source / "Makefile").is_file():
+            raise RuntimeError("the T2TahoeFixup source has no Makefile - can't get its compiler flags")
+        # Its own target: fetches MacKernelSDK at a pinned commit and Lilu with a SHA-256 check
+        deps = subprocess.run(["make", "deps"], cwd=self.source, capture_output=True, text=True, timeout=600, check=False)
+        if deps.returncode != 0:
+            raise RuntimeError(f"couldn't fetch the kernel SDKs (make deps): {tail(deps.stderr)}")
+
+        files = [(f, self.make_var("CXXFLAGS")) for f in self.make_var("CXX_SRCS")]
+        files += [(f, self.make_var("CFLAGS")) for f in self.make_var("C_SRCS")]
+        wifi_flags = self.make_var("WIFI_COMMON_FLAGS")
+        for wifi_source in sorted((self.source / "wifi").glob("*/*.cpp")):
+            files.append((str(wifi_source.relative_to(self.source)), wifi_flags + KEXT_EXTRA_CXXFLAGS))
+        for wifi_source in sorted((self.source / "wifi").glob("*/*.c")):
+            files.append((str(wifi_source.relative_to(self.source)), wifi_flags + ["-std=c11"]))
+        if not files:
+            raise RuntimeError("no kernel sources found in the Makefile")
+
+        checkers = self.available_checkers(SECURITY_CHECKERS)
+        if not checkers:
+            raise RuntimeError("the installed clang has none of the security checkers - security-analyzer can't run")
+        self.notes.append(f"security checkers: {', '.join(checkers)}")
+
+        for source_file, flags in files:
+            if sys.platform == "darwin":
+                target = []
+            else:
+                # Linux clang analyzes for macOS with an explicit target instead of -arch
+                target = ["-target", "x86_64-apple-macos11"]
+                flags = [f for i, f in enumerate(flags) if f != "-arch" and not (i and flags[i - 1] == "-arch")]
+            cc = shutil.which("clang++" if source_file.endswith(".cpp") else "clang")
+            if not cc:
+                raise RuntimeError("the static analyzer needs clang")
+            result = subprocess.run(
+                [cc, *target, "--analyze", "-Xanalyzer", "-analyzer-output=text",
+                 "-Xanalyzer", f"-analyzer-checker={','.join(checkers)}", "-Os", "-DNDEBUG", *flags,
+                 source_file, "-o", os.devnull],
+                cwd=self.source, capture_output=True, text=True, timeout=600, check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"the static analyzer couldn't analyze {source_file}: {tail(result.stderr)}")
+            for match in ANALYZER_RE.finditer(result.stderr):
+                where = f"{self.subject} {match['file']}:{match['line']}"
+                if match["checker"].startswith(("security.", "alpha.")):
+                    self.report("security-analyzer", where,
+                                f"[{match['checker']}] {match['message']} - kernel code an attacker could exploit")
+                elif match["checker"].startswith(PANIC_CHECKERS):
+                    self.report("static-analyzer", where,
+                                f"[{match['checker']}] {match['message']} - in kernel code this can panic the Mac")
+        self.notes.append(f"static analyzer: {len(files)} kernel source file(s) analyzed")
+
     # --- --fuzz -------------------------------------------------------------
     def check_fuzz(self, seconds: int) -> None:
         fuzz_source = self.source / "tests" / "fuzz_manifest.cpp"
@@ -355,7 +481,7 @@ class TreeCheck:
                         f"the fuzzer crashed the parser in {seconds}s, which would panic inside the kernel: {tail(result.stderr)}")
 
 
-SOURCE_TEST_RULES = ("memory-error", "unit-tests", "fuzz-crash")
+SOURCE_TEST_RULES = ("memory-error", "unit-tests", "fuzz-crash", "static-analyzer", "security-analyzer")
 
 
 def run_tree(root: Path, source: Path, args, scanned: dict, source_tests: bool = True) -> dict:
@@ -367,6 +493,8 @@ def run_tree(root: Path, source: Path, args, scanned: dict, source_tests: bool =
                 check.check_processes(scanned, True)
             if args.sanitizer_tests and source_tests:
                 check.check_sanitizer_tests()
+            if args.static_analysis and source_tests:
+                check.check_static_analysis()
             if args.fuzz and source_tests:
                 check.check_fuzz(args.fuzz)
         except (OSError, RuntimeError, KeyError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
@@ -393,6 +521,23 @@ def compare(head: dict, base: dict) -> dict:
         "known": [p for p in head["problems"] if _key(p) in base_keys],
         "fixed": [p for p in base["problems"] if _key(p) not in head_keys],
     }
+
+
+def split_security(result: dict) -> tuple:
+    """Public result (security problems replaced by numbered placeholders) and the private details."""
+    private = {key: [p for p in result[key] if p.get("rule") in SECURITY_RULES] for key in ("new", "known", "fixed")}
+    public = dict(result)
+    for key in ("new", "known", "fixed"):
+        kept = [p for p in result[key] if p.get("rule") not in SECURITY_RULES]
+        withheld = [
+            _problem(CASE, f"{result.get('version') and 'T2TahoeFixup ' + result['version'] or 'T2TahoeFixup'} "
+                           f"possible security issue #{number}",
+                     "a possible security issue was found; the details are only reported privately to the maintainers "
+                     "and T2TahoeFixup's author (SECURITY.md)", rule="security")
+            for number in range(1, len(private[key]) + 1)
+        ]
+        public[key] = kept + withheld
+    return public, private
 
 
 def merge(paths: list) -> dict:
@@ -454,9 +599,11 @@ def main() -> int:
     parser.add_argument("--baseline-source", help="T2TahoeFixup source at --baseline's version (default: --source)")
     parser.add_argument("--scan", nargs="*", help="folders of a macOS installation to collect process names from")
     parser.add_argument("--sanitizer-tests", action="store_true")
+    parser.add_argument("--static-analysis", action="store_true")
     parser.add_argument("--fuzz", type=int, default=0, metavar="SECONDS")
     parser.add_argument("--part", default="check", help="name of this part in merged results")
     parser.add_argument("--merge", nargs="+", metavar="JSON")
+    parser.add_argument("--private-json", help="where the details of possible security issues go (never upload it)")
     parser.add_argument("--json", required=True)
     parser.add_argument("--summary")
     args = parser.parse_args()
@@ -490,6 +637,9 @@ def main() -> int:
                 print(f"baseline could not be checked ({base['fatal']}) - treating every problem as new")
         result = {"case": CASE, "part": args.part, "version": head.get("version"), "fatal": head.get("fatal"),
                   "notes": head["notes"], **compare(head, base)}
+        result, private = split_security(result)
+        if args.private_json:
+            Path(args.private_json).write_text(json.dumps({"version": result["version"], **private}, indent=1), encoding="utf-8")
 
     for problem in result["new"]:
         print(f"::error::[{problem['rule']}] {problem['subject']}: {problem['message'][:600]}")

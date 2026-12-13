@@ -140,7 +140,9 @@ jobs:
             if (known.length) body += `\n\n#### ⚠️ Already on \`main\` (${known.length})\n\n${rows(known)}`;
             if (total) {
               body += `\n\n**What the rules mean:**\n` +
-                `- \`memory-error\` / \`fuzz-crash\` / \`unit-tests\`: T2TahoeFixup's own tests (with ASan/UBSan) or fuzzer found a bug in code that runs inside the kernel, where it panics the Mac.\n` +
+                `- \`security\`: a possible security issue (memory error, fuzz crash or static analyzer finding in kernel code). Following SECURITY.md, the details aren't posted publicly. ` +
+                `For a T2TahoeFixup version on \`main\`, they're in a private draft security advisory shared with T2TahoeFixup's author; for a new version, run \`check_t2tahoefixup_panics.py\` locally with \`--private-json\`.\n` +
+                `- \`risky-boot-arg\`: the EFI builder writes a T2TahoeFixup boot-arg that brings back a known boot failure (\`-t2spoofboard\`: the iMac Pro hung at boot, #146; \`-t2acmfallback\`: software instead of the T2's SEP).\n` +
                 `- \`cryptex-process\` / \`boot-process\`: a process that ships in a Cryptex or runs on every boot gets the spoofed board identity (BORD), which can fail Cryptex/Image4 checks such as the Safari Cryptex.\n` +
                 `- \`cryptex-unpack-alias\`: a tool that unpacks Safari Cryptex packages gets BuildManifest paths aliased to another model.\n` +
                 `- \`unreviewed-spoof\`: a process gets the spoofed BORD only because its name starts like an entry of the kext's list. Check it and add it to \`.github/t2tahoefixup-spoof-reviewed.txt\`, or get the list fixed.\n` +
