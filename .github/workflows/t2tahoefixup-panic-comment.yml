@@ -1,0 +1,158 @@
+name: Comment T2TahoeFixup panic check result
+
+# Posts the result of "Check T2TahoeFixup for kernel panic risks" on the PR.
+#
+# The check runs on `pull_request` with a read-only token. This workflow runs
+# afterwards via workflow_run, from the default branch, with permission to
+# comment - and it never checks out or runs anything from the PR. The artifact
+# it reads was produced while checking PR content, so it is treated as untrusted
+# data: the PR is looked up through the API (not taken from the artifact), and
+# every string is escaped before it goes into the comment.
+#
+# Like the tracking issue on main, the comment lists every kernel panic risk the
+# bundled T2TahoeFixup has with the PR's changes - the PR's new ones and the
+# ones already on main - plus what the PR fixes and a check that couldn't run.
+# Only new problems fail the check. A PR with nothing to report gets no comment
+# (an earlier one is updated to ✅).
+
+on:
+  workflow_run:
+    workflows: ["Check T2TahoeFixup for kernel panic risks"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: t2tahoefixup-panic-result
+          path: ${{ runner.temp }}/result
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Comment on the PR
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- t2tahoefixup-panic-bot -->';
+            const MAX = 40;
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const headSha = run.head_sha, short = headSha.slice(0, 7);
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+
+            // --- Find the PR through the API, never from the artifact ---
+            const repoId = context.payload.repository.id;
+            let number = null;
+            for (const p of run.pull_requests || []) {
+              if (p.base && p.base.repo && p.base.repo.id === repoId &&
+                  p.head && p.head.sha === headSha) number = p.number;
+            }
+            if (!number && run.head_repository) {
+              const pulls = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', per_page: 100,
+                head: `${run.head_repository.owner.login}:${run.head_branch}` });
+              const match = pulls.find(p => p.head.sha === headSha);
+              if (match) number = match.number;
+            }
+            if (!number) { core.info(`No open PR at ${headSha} - nothing to comment on`); return; }
+            let pr;
+            try {
+              ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number }));
+            } catch (e) {
+              if (e.status === 404) { core.info(`#${number} is not a PR in ${owner}/${repo} - nothing to comment on`); return; }
+              throw e;
+            }
+            if (pr.state !== 'open' || pr.head.sha !== headSha) {
+              core.info(`PR #${number} has moved on from ${short} - the newer run will comment`);
+              return;
+            }
+
+            // --- Read the result (untrusted data) ---
+            if (fs.existsSync(`${dir}/skipped`)) return;
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            if (!result && run.conclusion === 'success') return;   // nothing ran, nothing to say
+
+            const arr = v => Array.isArray(v) ? v : [];
+            const fatal = !result ? 'no result was produced' : (result.fatal ? String(result.fatal) : null);
+            const problems = result ? arr(result.new) : [];
+            const known = result ? arr(result.known) : [];
+            const fixed = result ? arr(result.fixed) : [];
+            const esc = s => String(s ?? '').replace(/[|`<>\[\]\\]/g, c => '&#' + c.charCodeAt(0) + ';')
+                                            .replace(/@/g, '@​').replace(/\s+/g, ' ').slice(0, 600);
+            const rows = list => `| Rule | Where | Problem |\n|---|---|---|\n` +
+              list.slice(0, MAX).map(p => `| <code>${esc(p.rule)}</code> | <code>${esc(p.subject)}</code> | ${esc(p.message)} |`).join('\n') +
+              (list.length > MAX ? `\n\n…and ${list.length - MAX} more - see the [workflow run](${run.html_url}).` : '');
+
+            // Only our own comments - anybody can paste the marker into a comment
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+            const existing = comments.find(c => c.body && c.body.includes(MARKER) && c.user && c.user.type === 'Bot' && c.user.login === 'github-actions[bot]');
+
+            const total = problems.length + known.length;
+            if (!fatal && !total && !fixed.length && !existing) return;   // nothing to report, never commented
+
+            let headline, intro, introDe;
+            if (fatal) {
+              headline = `### ⚠️ The T2TahoeFixup panic check could not run (fully)`;
+              intro = `Part of the check failed for this PR (at ${short}), so it can't tell whether the bundled T2TahoeFixup can panic a T2 Mac:\n\n> ${esc(fatal)}\n\n` +
+                `This usually means the bundled version has no matching tag in cook0001/T2TahoeFixup, its source no longer builds on the host, or a runner image changed. ` +
+                `See the [workflow run](${run.html_url}).`;
+              introDe = `Ein Teil des Checks ist für diesen PR (bei ${short}) fehlgeschlagen, daher lässt sich nicht sagen, ob das mitgelieferte T2TahoeFixup einen T2-Mac in eine Kernel Panic bringen kann. ` +
+                `Meist fehlt der passende Tag in cook0001/T2TahoeFixup, der Quellcode baut nicht mehr, oder ein Runner-Image hat sich geändert.`;
+            } else if (problems.length) {
+              headline = `### 🛑 This PR adds ${problems.length} kernel panic risk(s) in T2TahoeFixup`;
+              intro = `With this PR (at ${short}), the bundled T2TahoeFixup has ${total} kernel panic risk(s). ` +
+                `**${problems.length} of them are new in this PR** and fail this check` + (known.length ? `; ${known.length} are already on \`main\`.` : '.');
+              introDe = `Mit diesem PR (bei ${short}) hat das mitgelieferte T2TahoeFixup ${total} Kernel-Panic-Risiken. ` +
+                `**${problems.length} davon führt dieser PR neu ein** (der Check schlägt fehl)` + (known.length ? `, ${known.length} bestehen schon auf \`main\`.` : '.');
+            } else if (known.length) {
+              headline = `### ⚠️ ${known.length} kernel panic risk(s) in T2TahoeFixup are already on \`main\``;
+              intro = `This PR (at ${short}) doesn't add any, so the check passes - but these risks on \`main\` are just as dangerous, and fixing them is welcome.` +
+                (fixed.length ? ` It does fix ${fixed.length} other one(s) 🎉.` : '');
+              introDe = `Dieser PR (bei ${short}) führt keine neuen ein, daher besteht der Check - die Risiken auf \`main\` sind trotzdem gefährlich.` +
+                (fixed.length ? ` ${fixed.length} andere behebt er 🎉.` : '');
+            } else if (fixed.length) {
+              headline = `### 🎉 This PR fixes ${fixed.length} kernel panic risk(s) in T2TahoeFixup`;
+              intro = `With this PR (at ${short}), no kernel panic risk was found in the bundled T2TahoeFixup: it fixes ${fixed.length} that are on \`main\` and adds none.`;
+              introDe = `Mit diesem PR (bei ${short}) wurde kein Kernel-Panic-Risiko im mitgelieferten T2TahoeFixup mehr gefunden: er behebt ${fixed.length} auf \`main\` und führt keine neuen ein.`;
+            } else {
+              headline = `### ✅ T2TahoeFixup panic check OK`;
+              intro = `No kernel panic risk was found in the bundled T2TahoeFixup with this PR (checked at ${short}). Thanks!`;
+              introDe = `Mit diesem PR wurde kein Kernel-Panic-Risiko im mitgelieferten T2TahoeFixup gefunden (geprüft bei ${short}). Danke!`;
+            }
+
+            let body = `${MARKER}\n${headline}\n\n${intro}`;
+            if (problems.length) body += `\n\n#### 🛑 New in this PR (${problems.length})\n\n${rows(problems)}`;
+            if (known.length) body += `\n\n#### ⚠️ Already on \`main\` (${known.length})\n\n${rows(known)}`;
+            if (total) {
+              body += `\n\n**What the rules mean:**\n` +
+                `- \`memory-error\` / \`fuzz-crash\` / \`unit-tests\`: T2TahoeFixup's own tests (with ASan/UBSan) or fuzzer found a bug in code that runs inside the kernel, where it panics the Mac.\n` +
+                `- \`cryptex-process\` / \`boot-process\`: a process that ships in a Cryptex or runs on every boot gets the spoofed board identity (BORD), which can fail Cryptex/Image4 checks such as the Safari Cryptex.\n` +
+                `- \`cryptex-unpack-alias\`: a tool that unpacks Safari Cryptex packages gets BuildManifest paths aliased to another model.\n` +
+                `- \`unreviewed-spoof\`: a process gets the spoofed BORD only because its name starts like an entry of the kext's list. Check it and add it to \`.github/t2tahoefixup-spoof-reviewed.txt\`, or get the list fixed.\n` +
+                `- \`policy-gate-fail-open\`: with an unreadable AppleSecureBootPolicy, \`-t2tahoeforce\` still turns the BORD spoof on, although AppleImage4 only relaxes the BORD check under No Security.\n` +
+                `- \`source-version\` / \`source-binary-mismatch\` / \`no-cryptex-found\`: the check couldn't test what ships, so its other results can't be trusted.`;
+            }
+            if (fixed.length) body += `\n\n<details><summary>🎉 Fixed by this PR - ${fixed.length} risk(s) that are on <code>main</code></summary>\n\n${rows(fixed)}\n</details>`;
+            body += `\n\n<details><summary>Deutsch</summary>\n\n${introDe}\n\n` +
+              `Hosted Runner können T2TahoeFixup nicht laden; geprüft werden sein Code und sein Prozess-Matching, nicht ein echter Bootvorgang. ` +
+              `Dieser Kommentar aktualisiert sich bei jedem Push automatisch.\n</details>`;
+            body += `\n\n<sub>Hosted runners can't load T2TahoeFixup, so this checks its code and process matching, not a real boot. Updates automatically on every push.</sub>`;
+
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [workflow run](${run.html_url}).`;
+            if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });

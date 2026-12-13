@@ -1,0 +1,7 @@
+# Processes that get T2TahoeFixup's spoofed ApBoardID/HardwareModel (BORD) only
+# through a prefix or 16/32-character truncation match, not as an exact entry of
+# its kApBoardSpoofTargets list. Checked by .github/scripts/check_t2tahoefixup_panics.py.
+#
+# Add a name here only after checking that it's an installer or update process
+# that needs the spoofed board identity. One name per line, with the reason:
+#   name   # reason, who checked it

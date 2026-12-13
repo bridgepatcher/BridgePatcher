@@ -1,4 +1,8 @@
 <div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="payloads/Resources/AppIcons/OC-Patcher-Dark.png">
+    <img src="payloads/Resources/AppIcons/OC-Patcher.png" alt="BridgePatcher logo" width="160">
+  </picture>
   <h1>BridgePatcher</h1>
   <p><b>Developed & Maintained by <a href="https://github.com/albert-steinhof">albert-steinhof (Albert Steinhof)</a> in the <a href="https://github.com/bridgepatcher">bridgepatcher</a> organization, with community contributions</b></p>
   <p><i>Restoring full graphics acceleration, Broadcom Wi-Fi, audio routing, and also T1/T2 security chip on macOS 26 Tahoe & macOS 15 Sequoia</i></p>
@@ -69,7 +73,7 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 - [X] Internal hard drive mounts properly on T2 Macs
 - [X] ability to reach the desktop
 - [X] Post install
-- [X] GPU accelaration/WiFi
+- [] GPU accelaration/WiFi - on most unsupported T2 Macs it works, but on some of them it doesn't
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 

@@ -5,12 +5,17 @@ notifications.py: Notifications in Notification Center, posted as BridgePatcher
 BridgePatcher: it shows up (and has to be allowed) under Script Editor in System
 Settings > Notifications, so most users never see it. Notifications posted through
 UNUserNotificationCenter belong to BridgePatcher.app instead, and macOS asks the user
-to allow them for BridgePatcher the first time.
+to allow them for BridgePatcher: when the GUI starts, or with the first notification
+if that comes first (such as from the auto patcher at login).
+
+prepare() attaches a UNUserNotificationCenterDelegate so notifications remain visible
+while BridgePatcher is in the foreground, and requests permission up front if it has
+not been determined yet.
 
 post() never blocks the caller: the permission prompt can stay open for a while, so
 the work happens on a worker thread. If BridgePatcher may not post notifications (not
-running from the app bundle, permission denied, no answer in time), it falls back to
-the osascript notification used before.
+running from the app bundle, macOS older than Mojave, permission denied, no answer in
+time), it falls back to the osascript notification used before.
 
 If the user turned notifications off for BridgePatcher, they're asked once whether to
 open the Notifications settings, instead of every notification silently going nowhere.
@@ -19,7 +24,9 @@ open the Notifications settings, instead of every notification silently going no
 import logging
 import os
 import subprocess
+import sys
 import threading
+import time
 
 from .. import constants
 from ..datasets import os_data
@@ -33,9 +40,155 @@ _AUTHORIZATION_TIMEOUT = 120
 # How long to wait for UNUserNotificationCenter's other completion handlers
 _CALLBACK_TIMEOUT = 10
 
-# One notification at a time: the permission prompt and the "allow notifications"
-# question must not show up twice when two notifications are posted together
+# One notification or permission check at a time: the permission prompt and the
+# "allow notifications" question must not show up twice concurrently
 _lock = threading.Lock()
+_prepare_lock = threading.Lock()
+_prepare_started = False
+
+# Strong references: UNUserNotificationCenter.delegate is weak, and the ObjC
+# class can only be registered once per process
+_delegate_class = None
+_delegate = None
+_delegate_failed = False
+_presentation_options = 0
+
+# Avoid immediately popping up the "Open Settings" dialog right after the user
+# clicked "Don't Allow" in this session, or stalling twice on a timed-out prompt
+_denied_in_session = False
+_last_auth_timeout = 0.0
+
+
+def _can_use_user_notifications(global_constants: constants.Constants) -> bool:
+    """
+    Whether UNUserNotificationCenter is available and usable in this process
+    """
+    if sys.platform != "darwin":
+        return False
+    if os.geteuid() == 0:
+        return False
+    if global_constants.detected_os < os_data.os_data.mojave:
+        return False
+    return _running_from_app_bundle()
+
+
+def _install_delegate(center, global_constants: constants.Constants) -> None:
+    """
+    Install a UNUserNotificationCenterDelegate so notifications still display
+    while BridgePatcher is the foreground application
+    """
+    global _delegate_class, _delegate, _presentation_options
+    with _prepare_lock:
+        if _delegate is not None:
+            center.setDelegate_(_delegate)
+            return
+
+        import objc  # type: ignore # pylint: disable=import-error
+        from Foundation import NSObject  # type: ignore # pylint: disable=no-name-in-module
+        from UserNotifications import (  # type: ignore # pylint: disable=no-name-in-module
+            UNNotificationPresentationOptionAlert,
+            UNNotificationPresentationOptionBanner,
+            UNNotificationPresentationOptionList,
+            UNNotificationPresentationOptionSound,
+        )
+
+        if global_constants.detected_os >= os_data.os_data.big_sur:
+            _presentation_options = (
+                UNNotificationPresentationOptionBanner
+                | UNNotificationPresentationOptionList
+                | UNNotificationPresentationOptionSound
+            )
+        else:
+            _presentation_options = (
+                UNNotificationPresentationOptionAlert
+                | UNNotificationPresentationOptionSound
+            )
+
+        if _delegate_class is None:
+            protocol = objc.protocolNamed("UNUserNotificationCenterDelegate")
+
+            class _BridgePatcherNotificationDelegate(NSObject, protocols=[protocol]):
+                def userNotificationCenter_willPresentNotification_withCompletionHandler_(
+                    self, _center, _notification, completionHandler
+                ):
+                    completionHandler(_presentation_options)
+
+            _delegate_class = _BridgePatcherNotificationDelegate
+
+        _delegate = _delegate_class.alloc().init()
+        center.setDelegate_(_delegate)
+
+
+def _set_up_delegate(center, global_constants: constants.Constants) -> None:
+    """
+    _install_delegate(), without letting a failure stop the notification itself:
+    the delegate only changes how notifications show up while BridgePatcher is in
+    front. Logged once, not again for every notification.
+    """
+    global _delegate_failed
+    if _delegate is not None or _delegate_failed is True:
+        return
+    try:
+        _install_delegate(center, global_constants)
+    except Exception as e:
+        _delegate_failed = True
+        logging.error(f"- Failed to set up notifications while {global_constants.patcher_name} is in front: {e}")
+        logging.exception("Stack Trace:")
+
+
+def prepare(global_constants: constants.Constants) -> None:
+    """
+    Set up foreground notification presentation and request notification
+    permission on GUI launch before the first notification is ever sent
+    """
+    global _prepare_started
+    if not _can_use_user_notifications(global_constants):
+        return
+
+    try:
+        from UserNotifications import (  # type: ignore # pylint: disable=no-name-in-module
+            UNUserNotificationCenter,
+        )
+
+        center = UNUserNotificationCenter.currentNotificationCenter()
+    except Exception as e:
+        logging.error(f"- Failed to initialize UNUserNotificationCenter: {e}")
+        logging.exception("Stack Trace:")
+        return
+    _set_up_delegate(center, global_constants)
+
+    with _prepare_lock:
+        if _prepare_started:
+            return
+        _prepare_started = True
+
+    # Daemon thread: quitting the app before answering an unanswered permission
+    # banner must not hang exit for _AUTHORIZATION_TIMEOUT seconds
+    threading.Thread(
+        target=_request_permission_if_needed,
+        args=(global_constants,),
+        daemon=True,
+        name="notification-permission",
+    ).start()
+
+
+def _request_permission_if_needed(global_constants: constants.Constants) -> None:
+    with _lock:
+        try:
+            if not _can_use_user_notifications(global_constants):
+                return
+            from UserNotifications import (  # type: ignore # pylint: disable=no-name-in-module
+                UNAuthorizationStatusNotDetermined,
+                UNUserNotificationCenter,
+            )
+
+            center = UNUserNotificationCenter.currentNotificationCenter()
+            status = _authorization_status(center)
+            if status == UNAuthorizationStatusNotDetermined:
+                _request_authorization(center)
+        except Exception as e:
+            logging.error(f"- Failed to check or request notification permission: {e}")
+            logging.exception("Stack Trace:")
 
 
 def post(global_constants: constants.Constants, title: str, message: str) -> None:
@@ -117,16 +270,18 @@ def _request_authorization(center) -> bool:
     """
     Shows macOS' own "BridgePatcher would like to send you notifications" prompt
     """
+    global _denied_in_session, _last_auth_timeout
     from UserNotifications import (  # type: ignore # pylint: disable=no-name-in-module
         UNAuthorizationOptionAlert,
         UNAuthorizationOptionSound,
     )
 
-    result = {"granted": False}
+    result = {"granted": False, "error": None}
     done = threading.Event()
 
     def handler(granted, error) -> None:
         result["granted"] = bool(granted)
+        result["error"] = error
         if error is not None:
             logging.error(f"- Notification permission request failed: {error}")
         done.set()
@@ -134,7 +289,13 @@ def _request_authorization(center) -> bool:
     logging.info("- Asking for permission to show notifications")
     center.requestAuthorizationWithOptions_completionHandler_(UNAuthorizationOptionAlert | UNAuthorizationOptionSound, handler)
     if not _wait(done, _AUTHORIZATION_TIMEOUT, "permission request"):
+        _last_auth_timeout = time.monotonic()
         return False
+    _last_auth_timeout = 0.0
+    if result["granted"]:
+        _denied_in_session = False
+    elif result["error"] is None:
+        _denied_in_session = True
     logging.info(f"- Notifications {'allowed' if result['granted'] else 'not allowed'} by the user")
     return result["granted"]
 
@@ -182,7 +343,7 @@ def _post_user_notification(global_constants: constants.Constants, title: str, m
         # A root process has no user session to show a notification in
         logging.info("- Running as root, not posting a notification")
         return True
-    if not _running_from_app_bundle():
+    if not _can_use_user_notifications(global_constants):
         return False
 
     from Foundation import NSUUID  # type: ignore # pylint: disable=no-name-in-module
@@ -196,16 +357,22 @@ def _post_user_notification(global_constants: constants.Constants, title: str, m
     )
 
     center = UNUserNotificationCenter.currentNotificationCenter()
+    if global_constants.gui_mode is True:
+        _set_up_delegate(center, global_constants)
 
     status = _authorization_status(center)
     if status is None:
         return False
     if status == UNAuthorizationStatusDenied:
         logging.info("- Notifications are turned off for this app")
-        _ask_to_allow_notifications(global_constants)
+        if not _denied_in_session:
+            _ask_to_allow_notifications(global_constants)
         return False
-    if status == UNAuthorizationStatusNotDetermined and _request_authorization(center) is False:
-        return False
+    if status == UNAuthorizationStatusNotDetermined:
+        if _last_auth_timeout and (time.monotonic() - _last_auth_timeout) < _AUTHORIZATION_TIMEOUT:
+            return False
+        if _request_authorization(center) is False:
+            return False
 
     content = UNMutableNotificationContent.alloc().init()
     content.setTitle_(title)

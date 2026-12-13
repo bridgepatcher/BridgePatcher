@@ -1,0 +1,372 @@
+name: Check T2TahoeFixup for kernel panic risks
+
+# Fails when the bundled T2TahoeFixup could panic a T2 Mac.
+#
+# T2TahoeFixup runs inside the kernel: a memory error in its code panics the
+# Mac, and a spoofed board identity (the BORD AppleImage4 checks) shown to the
+# wrong process can fail Cryptex checks, such as the Safari Cryptex. A real
+# panic can't be reproduced here (hosted runners can't load third-party kexts
+# and aren't T2 Macs), so .github/scripts/check_t2tahoefixup_panics.py checks
+# what leads there, with T2TahoeFixup's own source at the tag of the bundled
+# version (github.com/cook0001/T2TahoeFixup). Nothing kernel-side is built or
+# run. See the script for the rules:
+#
+#   scan          macOS 26 on Intel (like T2 Macs): runs the kext's process
+#                 matching on every executable and launchd job of a real
+#                 installation, the Safari and OS Cryptexes included; checks the
+#                 source matches the bundled binary and the AppleSecureBootPolicy
+#                 gate
+#   source-tests  Linux: the kext's own unit tests with ASan/UBSan, and its own
+#                 fuzzer for the BuildManifest/VFS parser
+#   result        merges both into one result
+#
+# A finding is fixed in T2TahoeFixup itself, or, for a reviewed installer
+# process, by adding it to .github/t2tahoefixup-spoof-reviewed.txt.
+#
+# Pull requests:
+#   Read-only token. The check script always comes from the base branch, so a
+#   PR can't change what is checked. Problems that already exist on the base
+#   branch are listed as known and don't fail the PR. The result is uploaded as
+#   an artifact; t2tahoefixup-panic-comment.yml (workflow_run, trusted) posts or
+#   updates the PR comment, with the new problems and the ones on main.
+#
+# Outside pull requests (push to main, releases, weekly, manual):
+#   The result is kept in one tracking issue ("T2TahoeFixup panic check: kernel
+#   panic risks on main"). It is opened when problems are found, updated on
+#   every run and closed automatically once everything passes. A check that
+#   can't run at all is reported too. The weekly run catches new process names
+#   on new macOS runner images.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "payloads/Kexts/T2/T2TahoeFixup-*"
+      - "bridgepatcher/constants.py"
+      - "bridgepatcher/efi_builder/**"
+      - ".github/t2tahoefixup-spoof-reviewed.txt"
+      - ".github/scripts/check_t2tahoefixup_panics.py"
+      - ".github/scripts/t2tahoefixup_procmatch.cpp"
+      - ".github/workflows/t2tahoefixup-panic-check.yml"
+  push:
+    branches: [main]
+    paths:
+      - "payloads/Kexts/T2/T2TahoeFixup-*"
+      - "bridgepatcher/constants.py"
+      - "bridgepatcher/efi_builder/**"
+      - ".github/t2tahoefixup-spoof-reviewed.txt"
+      - ".github/scripts/check_t2tahoefixup_panics.py"
+      - ".github/scripts/t2tahoefixup_procmatch.cpp"
+      - ".github/workflows/t2tahoefixup-panic-check.yml"
+  release:
+    types: [published]
+  schedule:
+    - cron: "40 7 * * 1"   # Mondays 07:40 UTC
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: "How long to fuzz the BuildManifest/VFS parser (seconds, 1-600)"
+        required: false
+        default: "120"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: t2tahoefixup-panic-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/main' || github.ref_type == 'tag') && github.ref) || 'other-branches' }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: scan
+            runner: macos-26-intel
+          - part: source-tests
+            runner: ubuntu-latest
+    name: check (${{ matrix.part }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      # Trusted copy: the base branch for PRs, otherwise the pushed/released
+      # commit. The check script always comes from here.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # The PR's tree: its bundled kext, version, builder and reviewed list are checked.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          path: pr
+          persist-credentials: false
+
+      - name: Find the bundled T2TahoeFixup versions
+        id: version
+        env:
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          read_version() {
+            python3 -c 'import re, sys; m = re.search(r"self\.t2tahoefixup_version:\s*str\s*=\s*\"([0-9][0-9A-Za-z.\-]*)\"", open(sys.argv[1]).read()); print(m.group(1) if m else "")' "$1/bridgepatcher/constants.py"
+          }
+          if [ "$IS_PR" = "true" ]; then tree=pr; else tree=trusted; fi
+          head=$(read_version "$tree")
+          base=$(read_version trusted)
+          if [ -z "$head" ]; then
+            echo "::error::Couldn't read t2tahoefixup_version from $tree/bridgepatcher/constants.py"
+            exit 1
+          fi
+          echo "T2TahoeFixup $head (base branch: ${base:-none})"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+      # The kext's source at the bundled version. The script checks it against
+      # the bundled binary before trusting any result.
+      - uses: actions/checkout@v4
+        with:
+          repository: cook0001/T2TahoeFixup
+          ref: v${{ steps.version.outputs.head }}
+          path: t2tahoefixup-src
+          persist-credentials: false
+
+      # Only when a PR changes the bundled version
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' && steps.version.outputs.base != '' && steps.version.outputs.base != steps.version.outputs.head
+        with:
+          repository: cook0001/T2TahoeFixup
+          ref: v${{ steps.version.outputs.base }}
+          path: t2tahoefixup-base-src
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check
+        id: check
+        env:
+          PART: ${{ matrix.part }}
+          TREE: ${{ steps.version.outputs.tree }}
+          EVENT: ${{ github.event_name }}
+          INPUT_FUZZ: ${{ inputs.fuzz_seconds }}
+        run: |
+          set +e
+          out="$RUNNER_TEMP/part"
+          mkdir -p "$out"
+          script="trusted/.github/scripts/check_t2tahoefixup_panics.py"
+          if [ ! -f "$script" ]; then
+            # The base branch doesn't have the check yet (e.g. the PR that adds it)
+            echo "::notice::$script doesn't exist on the base branch yet - nothing to check"
+            echo "skipped" > "$out/skipped"
+            exit 0
+          fi
+
+          args=(--root "$TREE" --source t2tahoefixup-src --part "$PART")
+          if [ "$EVENT" = "pull_request" ]; then
+            args+=(--baseline trusted)
+            [ -d t2tahoefixup-base-src ] && args+=(--baseline-source t2tahoefixup-base-src)
+          fi
+          if [ "$PART" = "scan" ]; then
+            args+=(--scan /System/Cryptexes /System/Volumes/Preboot/Cryptexes /System/Library
+                   /usr/libexec /usr/sbin /usr/bin /sbin /bin /Library/Apple /Applications/Safari.app)
+          else
+            fuzz=120
+            [ "$EVENT" = "schedule" ] && fuzz=300
+            if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_FUZZ" ]; then
+              if ! [[ "$INPUT_FUZZ" =~ ^[0-9]+$ ]] || [ "$INPUT_FUZZ" -lt 1 ] || [ "$INPUT_FUZZ" -gt 600 ]; then
+                echo "::error::fuzz_seconds must be a number from 1 to 600"
+                exit 1
+              fi
+              fuzz="$INPUT_FUZZ"
+            fi
+            args+=(--sanitizer-tests --fuzz "$fuzz")
+          fi
+          python3 "$script" "${args[@]}" --json "$out/$PART.json"
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload part
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t2tahoefixup-panic-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/part/
+          retention-days: 1
+          if-no-files-found: ignore
+
+  result:
+    needs: check
+    if: always() && needs.check.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: t2tahoefixup-panic-part-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
+
+      - name: Merge results
+        id: merge
+        env:
+          PARTS: ${{ runner.temp }}/parts
+        run: |
+          set +e
+          out="$RUNNER_TEMP/result"
+          mkdir -p "$out"
+          if [ -f "$PARTS/skipped" ]; then
+            echo "skipped" > "$out/skipped"
+            echo "## T2TahoeFixup kernel panic check" >> "$GITHUB_STEP_SUMMARY"
+            echo "The check doesn't exist on the base branch yet - nothing to check." >> "$GITHUB_STEP_SUMMARY"
+            echo "rc=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A part that produced no file is reported as "could not run"
+          python3 trusted/.github/scripts/check_t2tahoefixup_panics.py \
+            --merge "$PARTS/scan.json" "$PARTS/source-tests.json" \
+            --json "$out/result.json" --summary "$out/summary.md"
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          [ -f "$out/summary.md" ] && cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      # Read by t2tahoefixup-panic-comment.yml (PRs) and the report job
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t2tahoefixup-panic-result
+          path: ${{ runner.temp }}/result/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Fail on new problems
+        if: steps.merge.outputs.rc != '' && steps.merge.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.merge.outputs.rc }}
+        run: |
+          if [ "$CHECK_RC" = "2" ]; then
+            echo "::error::The T2TahoeFixup panic check could not run (fully) - see the summary"
+          else
+            echo "::error::T2TahoeFixup has new kernel panic risks - see the summary"
+          fi
+          exit 1
+
+  # Outside PRs: keep the result in one tracking issue.
+  report:
+    needs: result
+    if: >-
+      always() && needs.result.result != 'skipped' && needs.result.result != 'cancelled' &&
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: t2tahoefixup-panic-result
+          path: ${{ runner.temp }}/result
+
+      - name: Update tracking issue
+        uses: actions/github-script@v8
+        env:
+          RESULT_JOB: ${{ needs.result.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- t2tahoefixup-panic-main-report -->';
+            const TITLE = 'T2TahoeFixup panic check: kernel panic risks on main';
+            const MAX = 150;
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const short = context.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const isRelease = context.eventName === 'release';
+            const tag = isRelease ? context.payload.release.tag_name : null;
+            const where = isRelease ? `release \`${tag}\` (${short})` : `\`main\` (at ${short})`;
+
+            if (fs.existsSync(`${dir}/skipped`)) return;
+
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            const arr = v => Array.isArray(v) ? v : [];
+            const fatal = !result ? `no result was produced (result job: ${process.env.RESULT_JOB})` : result.fatal;
+            // Outside PRs there's no baseline: everything is on main
+            const problems = result ? [...arr(result.new), ...arr(result.known)] : [];
+            const notes = result ? arr(result.notes) : [];
+
+            const esc = s => String(s ?? '').replace(/[|`<>\[\]\\]/g, c => '&#' + c.charCodeAt(0) + ';')
+                                            .replace(/@/g, '@​').replace(/\s+/g, ' ').slice(0, 600);
+
+            // Only our own issue - anybody can paste the marker into an issue
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!fatal && !problems.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ ${where}: no kernel panic risk in the bundled T2TahoeFixup was found anymore ([run](${runUrl})). Closing.\n\n` +
+                  `✅ ${where}: Im mitgelieferten T2TahoeFixup wurde kein Kernel-Panic-Risiko mehr gefunden. Wird geschlossen.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            const rows = list => `| Rule | Where | Problem |\n|---|---|---|\n` +
+              list.slice(0, MAX).map(p => `| <code>${esc(p.rule)}</code> | <code>${esc(p.subject)}</code> | ${esc(p.message)} |`).join('\n') +
+              (list.length > MAX ? `\n\n…and ${list.length - MAX} more - see the [run](${runUrl}).` : '');
+
+            let body =
+              `${MARKER}\n` +
+              (isRelease ? `> [!CAUTION]\n> **Release \`${tag}\` is affected.** It ships a T2TahoeFixup that can panic a T2 Mac.\n\n` : '') +
+              `Automatic report of the T2TahoeFixup panic check on ${where}, [run](${runUrl}). ` +
+              `Updated on every push to \`main\` that touches T2TahoeFixup, the EFI builder or the check, every release and every Monday; closed automatically once everything passes.\n\n` +
+              `**Why this matters:** T2TahoeFixup runs inside the kernel. A memory error in its code panics the Mac, and a spoofed board identity (BORD) ` +
+              `shown to the wrong process can fail Cryptex checks such as the Safari Cryptex. Hosted runners can't load the kext, so this checks its code ` +
+              `(unit tests with ASan/UBSan, fuzzing) and its process matching against a real macOS 26 installation. A finding is fixed in ` +
+              `[T2TahoeFixup](https://github.com/cook0001/T2TahoeFixup) itself, or, for a reviewed installer process, in \`.github/t2tahoefixup-spoof-reviewed.txt\`.\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `Automatischer Bericht des T2TahoeFixup-Panic-Checks auf ${where}. Wird bei Änderungen an T2TahoeFixup, am EFI-Builder oder am Check, bei jedem Release ` +
+              `und jeden Montag aktualisiert und automatisch geschlossen, sobald alles besteht.\n\n` +
+              `**Warum das wichtig ist:** T2TahoeFixup läuft im Kernel. Ein Speicherfehler in seinem Code führt zur Kernel Panic, und eine gefälschte Board-Identität (BORD) ` +
+              `im falschen Prozess kann Cryptex-Prüfungen wie die des Safari-Cryptex scheitern lassen. Funde werden in T2TahoeFixup selbst behoben oder, ` +
+              `für einen geprüften Installer-Prozess, in \`.github/t2tahoefixup-spoof-reviewed.txt\`.\n` +
+              (isRelease ? `\n**Release \`${tag}\` ist betroffen.**\n` : '') +
+              `</details>\n\n`;
+
+            if (fatal) {
+              body += `## ❌ The check could not run (fully)\n\n<code>${esc(fatal)}</code>\n\n` +
+                      `Until it runs again, the parts that failed don't protect against panics. See the [run log](${runUrl}).\n\n` +
+                      `Der Check konnte nicht (vollständig) laufen - bis er wieder läuft, schützen die betroffenen Teile nicht vor Panics.\n\n`;
+            }
+            if (problems.length) body += `## ⚠️ ${problems.length} kernel panic risk(s)\n\n${rows(problems)}\n\n`;
+            if (notes.length) body += `<details><summary>Notes</summary>\n\n${notes.slice(0, 50).map(n => `- ${esc(n)}`).join('\n')}\n</details>\n`;
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${runUrl}).`;
+
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+              if (existing.state === 'closed' || isRelease) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `⚠️ ${isRelease ? `Release \`${tag}\` is affected` : 'Back on main'} (${short}, [run](${runUrl})) - see the updated description.` });
+              }
+            } else {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            }

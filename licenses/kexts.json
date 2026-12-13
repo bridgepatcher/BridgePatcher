@@ -127,7 +127,7 @@
             "kext": "T2WLANHashstore.kext",
             "archives": ["payloads/Kexts/T2/T2WLANHashstore-*.zip"],
             "license": "BSD-3-Clause",
-            "license_file": "licenses/T2TahoeFixup.txt",
+            "license_file": "licenses/T2WLAN.txt",
             "source": "https://github.com/cook0001/T2TahoeFixup"
         },
         {
@@ -135,7 +135,7 @@
             "kext": "T2WLANInjector.kext",
             "archives": ["payloads/Kexts/T2/T2WLANInjector-*.zip"],
             "license": "BSD-3-Clause",
-            "license_file": "licenses/T2TahoeFixup.txt",
+            "license_file": "licenses/T2WLAN.txt",
             "source": "https://github.com/cook0001/T2TahoeFixup"
         },
         {

@@ -12,7 +12,7 @@ from Cocoa import NSApp, NSApplication
 
 from .. import constants
 from ..sys_patch.patchsets import HardwarePatchsetDetection
-from ..support import updates, network_handler, utilities
+from ..support import updates, network_handler, utilities, notifications
 
 
 from ..wx_gui import (
@@ -192,6 +192,10 @@ class EntryPoint:
 
         # Dark app icon in the Dock on macOS 26 Tahoe+ when Dark Mode is active
         gui_support.update_dock_icon(self.constants)
+
+        # Register foreground notification delegate and ask for permission up front
+        # so the first notification is not blocked or dropped later
+        notifications.prepare(self.constants)
 
 
     def start(self, entry: SupportedEntryPoints = gui_mode_selector.ModeSelectorFrame, start_patching: bool = False) -> None:
