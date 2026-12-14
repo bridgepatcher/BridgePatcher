@@ -12,7 +12,15 @@ name: Update PatcherSupportPkg and patch sets
 #     the SHA256 of the new Universal-Binaries.dmg in datasets/patcher_support_pkg_data.py,
 #     after downloading it and checking it against the digest GitHub publishes
 #   - moves to a newer PatcherSupportPkg release than Dortania's patch sets use, in a
-#     commit of its own, which the PR flags
+#     commit of its own, which the PR flags, together with the patch set changes the
+#     release itself calls for: when a payload the patch sets use is now in a new
+#     source folder (e.g. 13.7.2-24 -> 13.7.3-24), the patch sets are rewritten to
+#     point there. The rewrite is only kept if the patch sets then use exactly the
+#     moved paths for every macOS version --validate covers (checked by
+#     patchset_references.py with BridgePatcher's own Python, on stand-ins of the
+#     release built from PatcherSupportPkg's git tree). A payload that's gone or
+#     renamed stops the update, and new payloads no patch set uses are listed: which
+#     Macs and macOS versions need them isn't in the files.
 #   - stops at a commit that doesn't apply cleanly, fails the branding check or doesn't
 #     compile: that one and everything after it need a maintainer
 # Only the patch set part of an upstream commit is ported. Other files it changes are
@@ -23,7 +31,8 @@ name: Update PatcherSupportPkg and patch sets
 # tests on real hardware and merges by hand (no auto-merge).
 #
 # The update runs in a job that can only read the repository, since it reads code from
-# Dortania's repository and downloads Universal-Binaries.dmg. A second job takes the
+# Dortania's repository, runs the (ported) patch sets to list their paths and downloads
+# Universal-Binaries.dmg. It runs on macOS for BridgePatcher's venv. A second job takes the
 # commits from it, checks that they sit right on top of main, are committed by
 # github-actions[bot] and only touch the patch sets, constants.py and
 # patcher_support_pkg_data.py, and opens the PR from a bot/update-psp-<hash> branch.
@@ -57,7 +66,8 @@ concurrency:
 jobs:
   update:
     if: github.repository_owner == 'bridgepatcher'
-    runs-on: ubuntu-latest
+    # patchset_references.py runs with .bridgepatcher-venv, which only runs on macOS
+    runs-on: macos-latest
     permissions:
       contents: read
     outputs:
@@ -70,9 +80,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The version .bridgepatcher-venv was made with, so it starts (see .github/actions/validate)
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version-file: .python-version
 
       - name: Port Dortania's changes
         id: update
@@ -85,27 +96,38 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          python3 -I .github/scripts/update_patcher_support_pkg.py --summary "$RUNNER_TEMP/summary.md"
+          python3 -I .github/scripts/update_patcher_support_pkg.py --summary "$RUNNER_TEMP/summary.md" \
+            --references-python "$GITHUB_WORKSPACE/.bridgepatcher-venv/bin/python"
           cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lint the ported patch sets
+      - name: Lint the changed patch sets
         id: lint
         env:
           BASE_SHA: ${{ github.sha }}
         run: |
-          mapfile -t files < <(git diff --name-only --diff-filter=d "$BASE_SHA" HEAD -- '*.py')
-          [ "${#files[@]}" -eq 0 ] && exit 0
+          git diff --name-only --diff-filter=d "$BASE_SHA" HEAD -- '*.py' > "$RUNNER_TEMP/changed.txt"
+          [ -s "$RUNNER_TEMP/changed.txt" ] || exit 0
           python3 -m pip install --quiet --disable-pip-version-check ruff==0.16.10
-          if ! ruff check --output-format concise "${files[@]}" > "$RUNNER_TEMP/ruff.txt"; then
+          # Pyflakes and invalid escapes: findings that break code, not style (the patch sets
+          # follow Dortania's style, which the full ruff.toml flags everywhere). Only findings
+          # the update added count, compared without line numbers.
+          lint() { { ruff check --select F,W605 --exit-zero --output-format concise --stdin-filename "$1" - | grep -E '^[^ ]+:[0-9]+:[0-9]+: ' || true; } | sed -E 's/:[0-9]+:[0-9]+: /: /' | sort; }
+          : > "$RUNNER_TEMP/ruff.txt"
+          while IFS= read -r f; do
+            { git show "$BASE_SHA:$f" 2>/dev/null || true; } | lint "$f" > "$RUNNER_TEMP/before.txt"
+            lint "$f" < "$f" > "$RUNNER_TEMP/after.txt"
+            comm -13 "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt" >> "$RUNNER_TEMP/ruff.txt"
+          done < "$RUNNER_TEMP/changed.txt"
+          if [ -s "$RUNNER_TEMP/ruff.txt" ]; then
             cat "$RUNNER_TEMP/ruff.txt"
             {
               echo
               echo "> [!WARNING]"
-              echo "> ruff reports findings in the ported code, fix them on the PR branch before merging:"
+              echo "> ruff reports new findings in the changed code, fix them on the PR branch before merging:"
               echo ">"
-              grep -E '^[^ ]+:[0-9]+:[0-9]+: ' "$RUNNER_TEMP/ruff.txt" | head -20 | sed 's/^/> /'
+              head -20 "$RUNNER_TEMP/ruff.txt" | sed 's/^/> /'
             } >> "$RUNNER_TEMP/summary.md"
-            echo "::warning::ruff reports findings in the ported code, see the run summary."
+            echo "::warning::ruff reports new findings in the changed code, see the run summary."
           fi
 
       - name: Collect the commits
@@ -127,7 +149,7 @@ jobs:
           cp "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/out/summary.md"
           # Commit hashes change on every run (committer date), so the key is made from
           # the authors, messages and the changes themselves
-          key=$( { git log --reverse --format='%an <%ae> %aI%n%B' "$BASE_SHA..HEAD"; git diff "$BASE_SHA" HEAD; } | sha256sum | cut -c1-12)
+          key=$( { git log --reverse --format='%an <%ae> %aI%n%B' "$BASE_SHA..HEAD"; git diff "$BASE_SHA" HEAD; } | shasum -a 256 | cut -c1-12)
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
@@ -278,13 +300,13 @@ jobs:
             echo "> [!IMPORTANT]"
             echo "> Root patches write to the system volume and can stop a Mac from booting. Build this branch, root patch a test Mac (T2 and non-T2, on every macOS version the changed patch sets cover) and check \`--validate\` before merging. This PR is never merged automatically."
             echo
-            echo "Every ported commit keeps its Dortania author and names its source in a \`Ported from\` line. Only the patch set part of each upstream commit is ported; files listed above as changed outside the patch sets weren't. Universal-Binaries.dmg was only pinned after its download matched the digest GitHub publishes for the release asset."
+            echo "Every ported commit keeps its Dortania author and names its source in a \`Ported from\` line. Only the patch set part of each upstream commit is ported; files listed above as changed outside the patch sets weren't. A PatcherSupportPkg release Dortania's patch sets don't use yet only changes the source folders the patch sets point to, and only where every path they use for every macOS version matched afterwards. Universal-Binaries.dmg was only pinned after its download matched the digest GitHub publishes for the release asset."
             echo
             echo "Opened by the daily update-patcher-support-pkg run. It's closed automatically when a newer update replaces it or \`$BASE\` is already up to date."
             echo
             echo "<details><summary>Deutsch</summary>"
             echo
-            echo "Automatische Aktualisierung von PatcherSupportPkg und der Root-Patch-Sets auf Dortanias Stand. Jeder portierte Commit behält seinen Dortania-Autor und nennt seine Quelle in einer \`Ported from\`-Zeile. Root-Patches schreiben auf das Systemvolume und können einen Mac am Starten hindern: bitte vor dem Mergen diesen Branch bauen, einen Test-Mac (T2 und ohne T2) root-patchen und \`--validate\` prüfen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
+            echo "Automatische Aktualisierung von PatcherSupportPkg und der Root-Patch-Sets auf Dortanias Stand. Jeder portierte Commit behält seinen Dortania-Autor und nennt seine Quelle in einer \`Ported from\`-Zeile. Eine PatcherSupportPkg-Version, die Dortanias Patch-Sets noch nicht nutzen, ändert nur die Quellordner, auf die die Patch-Sets zeigen, und nur, wenn danach jeder Pfad für jede macOS-Version passt; neue Payloads ohne Patch-Set werden nur aufgelistet. Root-Patches schreiben auf das Systemvolume und können einen Mac am Starten hindern: bitte vor dem Mergen diesen Branch bauen, einen Test-Mac (T2 und ohne T2) root-patchen und \`--validate\` prüfen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
             echo "</details>"
           } > "$RUNNER_TEMP/pr.md"
 
