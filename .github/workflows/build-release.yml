@@ -13,11 +13,11 @@ permissions:
 # macOS runners are limited and GitHub has no job priority, so a pile of nightly builds
 # could keep a release build waiting for hours. Nightlies (push, manual run) therefore
 # replace each other per branch: a newer push cancels the older nightly of the same
-# branch. Release builds get a group per tag and are never cancelled; when one starts,
-# the make-room job below also cancels every other nightly that is still waiting or
-# running, so the release gets the next free macOS runner.
+# branch. Every release build gets a group of its own (per run, not per tag), so it never
+# waits for or cancels another build, even one of the same tag published again; when one
+# starts, the make-room job below clears the macOS runners for it (see there).
 concurrency:
-  group: build-${{ github.event_name == 'release' && format('release-{0}', github.event.release.tag_name) || format('nightly-{0}', github.ref) }}
+  group: build-${{ github.event_name == 'release' && format('release-{0}', github.run_id) || format('nightly-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
@@ -30,57 +30,199 @@ jobs:
       contents: read
       issues: read
 
-  # Release builds only: cancel the nightly builds of this workflow that are still queued
-  # or running, so they don't hold the macOS runners while the release waits. Never fails
-  # the release; if a nightly can't be cancelled, it's only logged.
-  make-room:
-    name: Cancel nightly builds for the release
+  # Release builds only: if the release already has every package this workflow uploads,
+  # built by this workflow for this tag from the commit the tag points to now, the build
+  # is skipped (no macOS runner needed) and the run goes straight on. Anything missing,
+  # stale (e.g. the tag was moved to a fixed commit) or unreadable means a normal build.
+  # GitHub also lists SHA256SUMS (sha256sums.yml) and the two source archives, which this
+  # workflow doesn't upload. Never fails: on any error it builds.
+  check-assets:
+    name: Check if the release already has its packages
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: write   # cancel workflow runs
+      contents: read       # read the release and its assets
+      attestations: read   # look up the build provenance of the packages
+    outputs:
+      complete: ${{ steps.check.outputs.complete }}
     steps:
-      - name: Cancel waiting and running nightly builds
+      - name: Check the release's packages and their build provenance
+        id: check
+        uses: actions/github-script@v8
+        env:
+          RELEASE_ID: ${{ github.event.release.id }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const PACKAGES = ['AutoPkg-Assets.pkg', 'BridgePatcher.pkg', 'BridgePatcher-Uninstaller.pkg'];
+            const BUNDLE = 'BridgePatcher.pkg.sigstore.json';
+            const tag = process.env.RELEASE_TAG;
+            const want = {
+              workflow: '.github/workflows/build-release.yml',
+              repository: `${context.serverUrl}/${owner}/${repo}`.toLowerCase(),
+              ref: `refs/tags/${tag}`,
+              commit: context.sha,
+            };
+            core.setOutput('complete', 'false');
+
+            // The build provenance statement of a Sigstore bundle, if it's for this
+            // workflow, this tag and this commit; otherwise null.
+            function statement(bundle) {
+              try {
+                const st = JSON.parse(Buffer.from(bundle.dsseEnvelope.payload, 'base64').toString('utf8'));
+                const wf = st.predicate.buildDefinition.externalParameters.workflow;
+                const commits = (st.predicate.buildDefinition.resolvedDependencies || [])
+                  .map(d => d.digest && d.digest.gitCommit);
+                if (wf.path !== want.workflow || String(wf.repository).toLowerCase() !== want.repository
+                    || wf.ref !== want.ref || !commits.includes(want.commit)) return null;
+                return st;
+              } catch { return null; }
+            }
+            const covers = (st, name, digest) => st.subject.some(s => s.name === name && `sha256:${s.digest.sha256}` === digest);
+
+            try {
+              const assets = await github.paginate(github.rest.repos.listReleaseAssets,
+                { owner, repo, release_id: Number(process.env.RELEASE_ID), per_page: 100 });
+              const byName = new Map(assets.filter(a => a.state === 'uploaded').map(a => [a.name, a]));
+              const missing = [...PACKAGES, BUNDLE].filter(n => !byName.has(n));
+              if (missing.length) { core.info(`Not on the release yet: ${missing.join(', ')}. Building.`); return; }
+
+              // Each package must have an attestation stored with GitHub for its exact
+              // SHA-256, from this workflow, this tag and the commit the tag points to now.
+              for (const name of PACKAGES) {
+                const digest = byName.get(name).digest;
+                if (!/^sha256:[0-9a-f]{64}$/.test(digest || '')) { core.info(`No SHA-256 for ${name}. Building.`); return; }
+                let atts = [];
+                try {
+                  atts = (await github.request('GET /repos/{owner}/{repo}/attestations/{subject_digest}',
+                    { owner, repo, subject_digest: digest, per_page: 100 })).data.attestations || [];
+                } catch (e) { if (e.status !== 404) throw e; }
+                if (!atts.some(a => { const st = statement(a.bundle); return st && covers(st, name, digest); })) {
+                  core.info(`${name} wasn't built by this workflow from ${want.commit.slice(0, 7)} for ${tag}. Building.`);
+                  return;
+                }
+              }
+
+              // The bundle next to the installer is what the in-app updater checks, so it
+              // must be for these exact packages too.
+              const res = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}',
+                { owner, repo, asset_id: byName.get(BUNDLE).id, headers: { accept: 'application/octet-stream' } });
+              const st = statement(JSON.parse(Buffer.from(res.data).toString('utf8')));
+              if (!st || !PACKAGES.every(n => covers(st, n, byName.get(n).digest))) {
+                core.info(`${BUNDLE} doesn't match the packages on the release. Building.`);
+                return;
+              }
+            } catch (e) {
+              core.warning(`Couldn't check the release's packages, building: ${e.message}`);
+              return;
+            }
+
+            core.setOutput('complete', 'true');
+            core.notice(`${tag} already has all packages, built from ${want.commit.slice(0, 7)} by this workflow. Skipping the build.`);
+            await core.summary.addRaw(`### Build skipped\n\n${tag} already has ${[...PACKAGES, BUNDLE].map(n => '`' + n + '`').join(', ')}, ` +
+              `built by this workflow for this tag from ${want.commit}.`).write();
+
+  # Release builds only: make room on the macOS runners. Every nightly build of this
+  # workflow that is still waiting or running is cancelled. If the other runs that use
+  # macOS runners (any workflow, including this release's own checks) would also leave
+  # no runner free (MACOS_RUNNER_LIMIT), they're cancelled too. The resume job at the end
+  # re-runs every run cancelled here once the build is done. Never fails the release; if
+  # a run can't be looked at or cancelled, it's only logged.
+  make-room:
+    name: Make room on the macOS runners for the release
+    needs: check-assets
+    if: github.event_name == 'release' && needs.check-assets.outputs.complete != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write    # cancel workflow runs
+      contents: read    # read the workflow files of other runs
+    outputs:
+      cancelled: ${{ steps.cancel.outputs.cancelled }}
+    env:
+      # Concurrent macOS jobs the account can run at once (GitHub Free and Team: 5).
+      MACOS_RUNNER_LIMIT: "5"
+    steps:
+      - name: Cancel nightly builds and other macOS runs
+        id: cancel
         uses: actions/github-script@v8
         with:
           script: |
             const { owner, repo } = context.repo;
+            const limit = Number(process.env.MACOS_RUNNER_LIMIT) || 5;
+            const isMac = labels => (labels || []).some(l => /macos/i.test(l));
+            core.setOutput('cancelled', '[]');
+
             let workflowId;
             try {
-              const run = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: context.runId });
-              workflowId = run.data.workflow_id;
+              workflowId = (await github.rest.actions.getWorkflowRun({ owner, repo, run_id: context.runId })).data.workflow_id;
             } catch (e) {
-              core.warning(`Couldn't look up this workflow, no nightly builds cancelled: ${e.message}`);
+              core.warning(`Couldn't look up this workflow, nothing cancelled: ${e.message}`);
               return;
             }
 
-            const cancelled = [];
+            // Every other run that hasn't finished yet.
+            const runs = new Map();
             for (const status of ['requested', 'waiting', 'pending', 'queued', 'in_progress']) {
-              let runs = [];
               try {
-                runs = await github.paginate(github.rest.actions.listWorkflowRuns,
-                  { owner, repo, workflow_id: workflowId, status, per_page: 100 });
-              } catch (e) {
-                core.warning(`Couldn't list ${status} runs: ${e.message}`);
-                continue;
-              }
-              for (const r of runs) {
-                // Other release builds keep running; only nightlies (push, manual run) go.
-                if (r.id === context.runId || r.event === 'release') continue;
-                try {
-                  await github.rest.actions.cancelWorkflowRun({ owner, repo, run_id: r.id });
-                  cancelled.push(`- [#${r.run_number}](${r.html_url}) (${r.event}, ${status}, ${r.head_branch || r.head_sha.slice(0, 7)})`);
-                } catch (e) {
-                  core.warning(`Couldn't cancel nightly run ${r.id}: ${e.message}`);
-                }
-              }
+                const list = await github.paginate(github.rest.actions.listWorkflowRunsForRepo,
+                  { owner, repo, status, per_page: 100 });
+                for (const r of list) if (r.id !== context.runId) runs.set(r.id, r);
+              } catch (e) { core.warning(`Couldn't list ${status} runs: ${e.message}`); }
             }
 
-            core.info(`Cancelled ${cancelled.length} nightly build(s).`);
-            if (cancelled.length) {
-              await core.summary.addRaw(['### Nightly builds cancelled for this release', '',
-                ...cancelled].join('\n')).write();
+            // Does a workflow file use macOS runners? Jobs that wait for other jobs don't
+            // exist yet, so their runner can only be seen in the file.
+            const fileCache = new Map();
+            async function fileUsesMac(r) {
+              const key = `${r.path}@${r.head_sha}`;
+              if (!fileCache.has(key)) {
+                let uses = false;
+                try {
+                  const f = await github.rest.repos.getContent({ owner, repo, path: r.path, ref: r.head_sha });
+                  uses = /\bmacos-(\d+|latest)\b/.test(Buffer.from(f.data.content || '', 'base64').toString('utf8'));
+                } catch (e) { core.warning(`Couldn't read ${r.path} of run ${r.id}: ${e.message}`); }
+                fileCache.set(key, uses);
+              }
+              return fileCache.get(key);
+            }
+
+            const nightlies = [], macRuns = [];
+            let macJobs = 0;
+            for (const r of runs.values()) {
+              const ownWorkflow = r.workflow_id === workflowId;
+              if (ownWorkflow && r.event === 'release') continue;   // other release builds keep running
+              if (ownWorkflow) { nightlies.push(r); continue; }
+              let jobs = [];
+              try {
+                jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,
+                  { owner, repo, run_id: r.id, filter: 'latest', per_page: 100 });
+              } catch (e) { core.warning(`Couldn't list the jobs of run ${r.id}: ${e.message}`); }
+              const waitingMac = jobs.filter(j => j.status !== 'completed' && isMac(j.labels)).length;
+              if (waitingMac) { macJobs += waitingMac; macRuns.push(r); }
+              else if (await fileUsesMac(r)) { macJobs += 1; macRuns.push(r); }
+            }
+
+            const toCancel = [...nightlies];
+            if (macJobs >= limit) toCancel.push(...macRuns);
+            core.info(`${nightlies.length} nightly build(s); ${macJobs} macOS job(s) of other runs, limit ${limit}: ` +
+              (macJobs >= limit ? 'cancelling them too.' : 'leaving them running.'));
+
+            const cancelled = [], lines = [];
+            for (const r of toCancel) {
+              try {
+                await github.rest.actions.cancelWorkflowRun({ owner, repo, run_id: r.id });
+                cancelled.push(r.id);
+                lines.push(`- [${r.name} #${r.run_number}](${r.html_url}) (${r.event}, ${r.status}, ${r.head_branch || r.head_sha.slice(0, 7)})`);
+              } catch (e) { core.warning(`Couldn't cancel run ${r.id}: ${e.message}`); }
+            }
+            core.setOutput('cancelled', JSON.stringify(cancelled));
+            core.info(`Cancelled ${cancelled.length} run(s); they're re-run once the build is done.`);
+            if (lines.length) {
+              await core.summary.addRaw(['### Runs cancelled to make room for this release',
+                '', 'They are re-run once the build is done.', '', ...lines].join('\n')).write();
             }
 
   # Builds on the arm64 runner first. If that fails (and the gate passed, so there are no
@@ -89,9 +231,12 @@ jobs:
   # The committed .bridgepatcher-venv is universal2, so it runs on both architectures.
   build:
     name: Build BridgePatcher
-    # make-room is skipped for nightlies, so only the gate decides whether to build.
-    needs: [gate, make-room]
-    if: ${{ !cancelled() && needs.gate.result == 'success' }}
+    # check-assets and make-room are skipped for nightlies, so for them only the gate
+    # decides whether to build.
+    needs: [gate, check-assets, make-room]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' &&
+      needs.check-assets.outputs.complete != 'true'
     runs-on: macos-15
     permissions: &build-permissions
       contents: write      # upload the packages to the release
@@ -410,17 +555,115 @@ jobs:
         run: echo "built=true" >> "$GITHUB_OUTPUT"
 
   # Fallback: same steps on the Intel (x64) runner of the same macOS version, only when the
-  # gate passed (no violations) and the arm64 build didn't get through.
+  # gate passed (no violations) and the arm64 build didn't get through (and wasn't skipped
+  # because the release already has its packages).
   build-x64:
     name: Build BridgePatcher (x64 fallback)
-    needs: [gate, build]
+    needs: [gate, check-assets, build]
     if: >-
       !cancelled() && needs.gate.result == 'success' &&
+      needs.check-assets.outputs.complete != 'true' &&
       needs.build.outputs.built != 'true'
     runs-on: macos-15-intel
     permissions: *build-permissions
     env: *build-env
     steps: *build-steps
+
+  # Re-runs every run that make-room cancelled, once the build is done (also if it failed
+  # or was cancelled), so no check or nightly is lost.
+  resume:
+    name: Re-run the runs cancelled for the release
+    needs: [make-room, build, build-x64]
+    if: >-
+      always() && github.event_name == 'release' &&
+      needs.make-room.outputs.cancelled != '' && needs.make-room.outputs.cancelled != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write   # re-run workflow runs
+    steps:
+      - name: Re-run cancelled runs
+        uses: actions/github-script@v8
+        env:
+          CANCELLED: ${{ needs.make-room.outputs.cancelled }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            let ids = [];
+            try { ids = JSON.parse(process.env.CANCELLED || '[]'); } catch { ids = []; }
+            const sleep = ms => new Promise(res => setTimeout(res, ms));
+            const lines = [];
+            for (const id of ids.filter(Number.isInteger)) {
+              try {
+                // A run can only be re-run once it has finished cancelling.
+                let run;
+                for (let i = 0; i < 12; i++) {
+                  run = (await github.rest.actions.getWorkflowRun({ owner, repo, run_id: id })).data;
+                  if (run.status === 'completed') break;
+                  await sleep(10000);
+                }
+                if (run.status !== 'completed') { core.warning(`Run ${id} hasn't finished cancelling; not re-run.`); continue; }
+                if (run.conclusion !== 'cancelled') { core.info(`Run ${id} finished (${run.conclusion}) before it was cancelled; not re-run.`); continue; }
+                await github.rest.actions.reRunWorkflow({ owner, repo, run_id: id });
+                lines.push(`- [${run.name} #${run.run_number}](${run.html_url})`);
+              } catch (e) { core.warning(`Couldn't re-run run ${id}: ${e.message}`); }
+            }
+            core.info(`Re-ran ${lines.length} of ${ids.length} run(s).`);
+            if (lines.length) await core.summary.addRaw(['### Re-ran the runs cancelled for this release', '', ...lines].join('\n')).write();
+
+  # Once a release build gets through (built and uploaded, or skipped because the release
+  # already has its packages), the takedown reports opened for that release earlier
+  # (label release-build-failed, see takedown below) are closed with a comment.
+  close-failure-reports:
+    name: Close the release's failure reports
+    needs: [gate, check-assets, build, build-x64]
+    if: >-
+      always() && github.event_name == 'release' && needs.gate.result == 'success' &&
+      (needs.check-assets.outputs.complete == 'true' ||
+       needs.build.outputs.built == 'true' || needs.build-x64.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write   # comment on and close the reports
+    steps:
+      - name: Close open reports for this release
+        uses: actions/github-script@v8
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          SKIPPED: ${{ needs.check-assets.outputs.complete }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const LABEL = 'release-build-failed';
+            const tag = process.env.RELEASE_TAG;
+            const marker = `<!-- release-build-failed:${tag} -->`;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const code = s => '`' + String(s).replace(/`/g, "'") + '`';
+
+            let open = [];
+            try {
+              open = (await github.paginate(github.rest.issues.listForRepo,
+                { owner, repo, state: 'open', labels: LABEL, per_page: 100 }))
+                .filter(i => !i.pull_request && (i.body || '').includes(marker));
+            } catch (e) { core.warning(`Couldn't list the failure reports: ${e.message}`); return; }
+            if (!open.length) { core.info(`No open failure report for ${tag}.`); return; }
+
+            const how = process.env.SKIPPED === 'true'
+              ? ['it already has all its packages, built from this tag', 'es hat bereits alle Pakete, gebaut aus diesem Tag']
+              : ['its packages were built and uploaded', 'seine Pakete wurden gebaut und hochgeladen'];
+            const body = [
+              `**English:** Release ${code(tag)} was published again and ${how[0]}, so this is fixed. Closing. Build run: ${runUrl}`,
+              '',
+              `**Deutsch:** Release ${code(tag)} wurde erneut veröffentlicht und ${how[1]}, damit ist das behoben. Wird geschlossen. Build-Lauf: ${runUrl}`,
+            ].join('\n');
+
+            for (const issue of open) {
+              try {
+                await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body });
+                await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'completed' });
+                core.info(`Closed #${issue.number}`);
+              } catch (e) { core.warning(`Couldn't close #${issue.number}: ${e.message}`); }
+            }
 
   # If a published release couldn't be built or its packages couldn't be uploaded, the
   # release would stay up as "Latest" without (all of) its packages, and users and the
@@ -432,11 +675,13 @@ jobs:
   # and publish the draft again - that starts a fresh build.
   takedown:
     name: Take down release if the build failed
-    needs: [gate, build, build-x64]
+    needs: [gate, check-assets, build, build-x64]
+    # A skipped build (the release already has its packages) isn't a failure.
     if: >-
       always() && github.event_name == 'release' &&
       (needs.gate.result != 'success' ||
-       (needs.build.outputs.built != 'true' && needs.build-x64.result != 'success'))
+       (needs.check-assets.outputs.complete != 'true' &&
+        needs.build.outputs.built != 'true' && needs.build-x64.result != 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

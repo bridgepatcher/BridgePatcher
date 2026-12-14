@@ -71,6 +71,7 @@ This release removes dead code and patches from misc.py, plus fixes a critical v
 These patches are never injected since a couple of releases. At worst, an attacker may be able to exploit this vulnerability to intentionally disable Library Validation Enforcement and execute malware. 
 Impact: an attacker may bypass the if not any(p.get("Comment") == "Disable _csr_check() in _vnode_check_signature" for p in kernel_patches) condition to turn dead code into a backdoor for disabling Library Validation Enforcement without the user ever to ask for disabling this security feautre and deliver malware.
 Thx devedee for sharing this vulnerability! 
+Als, this release updates some Python dependencies.
 
 ## 4.0.0.2004000 - 4.0.0 beta 4
 This release:

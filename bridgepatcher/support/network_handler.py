@@ -18,7 +18,7 @@ from .. import constants
 # including the AppleDB catalog (sucatalog/products_appledb.py) and the Ask ChatGPT window
 # (wx_gui/gui_support.py), which use SAFARI_USER_AGENT.
 # .github/scripts/update_user_agents.py keeps the browser version current.
-USER_AGENT = f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15/BridgePatcher/{constants.Constants().patcher_version}"
+USER_AGENT = f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15/BridgePatcher/{constants.Constants().patcher_version}"
 
 SAFARI_USER_AGENT = USER_AGENT
 
