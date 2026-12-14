@@ -9,6 +9,17 @@ import re
 import logging
 from pathlib import Path
 from .. import constants
+from ..support import image_handler
+
+
+# GitHub alert types ("> [!CAUTION]") and the label GitHub shows for each.
+GITHUB_ALERTS = {
+    "NOTE":      "Note",
+    "TIP":       "Tip",
+    "IMPORTANT": "Important",
+    "WARNING":   "Warning",
+    "CAUTION":   "Caution",
+}
 
 
 
@@ -132,6 +143,28 @@ class AboutFrame(wx.Frame):
             color: var(--link);
         }}
 
+        .markdown-alert {{
+            margin: 16px 0;
+            padding: 8px 16px;
+            border-left: 4px solid var(--alert-color);
+        }}
+
+        .markdown-alert > :last-child {{
+            margin-bottom: 0;
+        }}
+
+        .markdown-alert-title {{
+            margin-top: 0;
+            font-weight: 600;
+            color: var(--alert-color);
+        }}
+
+        .markdown-alert-note      {{ --alert-color: #0969da; }}
+        .markdown-alert-tip       {{ --alert-color: #1a7f37; }}
+        .markdown-alert-important {{ --alert-color: #8250df; }}
+        .markdown-alert-warning   {{ --alert-color: #9a6700; }}
+        .markdown-alert-caution   {{ --alert-color: #cf222e; }}
+
         @media (prefers-color-scheme: dark) {{
             :root {{
                 color-scheme: dark;
@@ -144,6 +177,12 @@ class AboutFrame(wx.Frame):
                 --border: #30363d;
                 --blockquote-border: #30363d;
             }}
+
+            .markdown-alert-note      {{ --alert-color: #4493f8; }}
+            .markdown-alert-tip       {{ --alert-color: #3fb950; }}
+            .markdown-alert-important {{ --alert-color: #ab7df8; }}
+            .markdown-alert-warning   {{ --alert-color: #d29922; }}
+            .markdown-alert-caution   {{ --alert-color: #f85149; }}
         }}
     </style>
 </head>
@@ -160,7 +199,82 @@ class AboutFrame(wx.Frame):
         self.webview.SetPage(html_document, base_url)
 
 
+    @staticmethod
+    def _inline_local_images(text: str) -> str:
+        """
+        Replace relative image paths (src= / srcset=) with data: URIs.
+
+        The README points at payloads/Resources/AppIcons/*.png. In the built
+        app those PNGs are not files on disk but live in BridgePatcher.assets,
+        so the WebView could only show the alt text. image_handler resolves
+        both the source checkout and the bundled assets.
+        """
+        def replace(match):
+            attribute, quote, value = match.group(1), match.group(2), match.group(3)
+            if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", value) or value.startswith("//"):
+                return match.group(0)  # http(s):, data:, file: ... stay as they are
+            name = Path(value).name
+            if not image_handler.exists(name):
+                logging.warning(f"About: image not found, leaving as-is: {value}")
+                return match.group(0)
+            return f"{attribute}={quote}{image_handler.get_data_uri(name)}{quote}"
+
+        return re.sub(r"\b(src|srcset)=([\"'])([^\"'\s]+)\2", replace, text)
+
+
+    @staticmethod
+    def _convert_github_alerts(text: str) -> str:
+        """
+        Turn GitHub alerts into styled blocks Python-Markdown understands:
+
+            > [!CAUTION]                 <div class="markdown-alert markdown-alert-caution" markdown="1">
+            > **Text**           ->      <p class="markdown-alert-title">Caution</p>
+                                         **Text**
+                                         </div>
+
+        Python-Markdown has no alert support, so without this the "[!CAUTION]"
+        marker was shown as plain text inside an ordinary blockquote.
+        """
+        lines = text.split("\n")
+        output = []
+        in_fence = False
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            if re.match(r"^\s*(```|~~~)", line):
+                in_fence = not in_fence
+
+            match = None if in_fence else re.match(r"^\s*>\s*\[!([A-Za-z]+)\]\s*$", line)
+            kind = match.group(1).upper() if match else None
+            if kind not in GITHUB_ALERTS:
+                output.append(line)
+                i += 1
+                continue
+
+            body = []
+            i += 1
+            while i < len(lines) and re.match(r"^\s*>", lines[i]):
+                body.append(re.sub(r"^\s*> ?", "", lines[i]))
+                i += 1
+
+            output += [
+                "",
+                f'<div class="markdown-alert markdown-alert-{kind.lower()}" markdown="1">',
+                f'<p class="markdown-alert-title">{GITHUB_ALERTS[kind]}</p>',
+                "",
+                *body,
+                "",
+                "</div>",
+                "",
+            ]
+
+        return "\n".join(output)
+
+
     def render_markdown(self, text: str):
+        text = self._inline_local_images(text)
+        text = self._convert_github_alerts(text)
+
         # Convert bare GitHub-style task lines into Markdown list items.
         #
         # Input:

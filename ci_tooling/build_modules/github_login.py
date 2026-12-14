@@ -4,10 +4,17 @@ github_login.py: Build-Project.command only builds with a working GitHub login
 Every build has to show a GitHub token that GitHub accepts right now:
 
     GitHub Actions   the workflow's GITHUB_TOKEN (build-release.yml and update-python.yml pass it)
-    local build      GITHUB_TOKEN or GH_TOKEN, else the GitHub CLI's login ('gh auth token').
+    local build      GITHUB_TOKEN or GH_TOKEN, else the GitHub CLI's login ('gh auth token'),
+                     else a token saved in the macOS Keychain by an earlier build.
                      Without one, the build asks whether to sign in to GitHub (in the browser,
-                     through the GitHub CLI if installed, otherwise by pasting a token, which
-                     is not stored anywhere) or to abort. Without a terminal to ask in, it stops.
+                     through the GitHub CLI if installed, otherwise by pasting a token) or to
+                     abort, and then whether to save the login on this Mac or use it for this
+                     build only:
+                       saved      GitHub CLI: a normal 'gh auth login', as if signed in in Terminal.
+                                  Pasted token: stored in the login Keychain (KEYCHAIN_SERVICE).
+                       this build GitHub CLI: signs in to a temporary gh config that is deleted
+                                  afterwards. Pasted token: kept in memory only.
+                     Without a terminal to ask in, it stops.
 
 The token is checked online, so a build fails when it is offline, when the token is invalid
 or expired, or when GitHub has suspended the account. There is no switch to skip the check:
@@ -37,6 +44,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -55,6 +63,24 @@ TRACKER_STATE_RE = re.compile(r"<!-- tracker-state:([A-Za-z0-9+/=]*) -->")
 # Watches whose active findings block their owner from building: source -> what it is called
 BLOCKING_SOURCES = {"typosquat": "typosquat", "impersonation": "impersonation"}
 TOKEN_SETTINGS_URL = "https://github.com/settings/personal-access-tokens/new"
+# Where Build-Project.command installs the GitHub CLI (MacPorts), which may not be on PATH yet
+MACPORTS_GH = "/opt/local/bin/gh"
+# Keychain item for a pasted token the user chose to save (generic password, login Keychain)
+SECURITY = "/usr/bin/security"
+KEYCHAIN_SERVICE = "BridgePatcher GitHub login"
+KEYCHAIN_ACCOUNT = "github.com"
+# Only these characters are passed to 'security -i', so a pasted value can't add commands
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def find_gh() -> "str | None":
+    """
+    Path of the GitHub CLI, None when it isn't installed
+    """
+    gh = shutil.which("gh")
+    if gh is None and os.access(MACPORTS_GH, os.X_OK):
+        gh = MACPORTS_GH
+    return gh
 
 
 class GitHubLogin:
@@ -92,12 +118,63 @@ class GitHubLogin:
 
 
     def _gh_cli_token(self) -> "str | None":
-        gh = shutil.which("gh")
+        gh = find_gh()
         if gh is None:
             return None
         result = subprocess.run([gh, "auth", "token"], capture_output=True, text=True, timeout=30, check=False)
         token = result.stdout.strip()
         return token if result.returncode == 0 and token else None
+
+
+    def _keychain_token(self) -> "str | None":
+        if sys.platform != "darwin":
+            return None
+        result = subprocess.run(
+            [SECURITY, "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        token = result.stdout.strip()
+        return token if result.returncode == 0 and token else None
+
+
+    def _save_to_keychain(self, token: str) -> None:
+        """
+        Store a pasted token in the login Keychain. The token goes to 'security' on stdin,
+        so it never shows up in the process list.
+        """
+        if sys.platform != "darwin":
+            rich.print("[yellow]The login can only be saved in the macOS Keychain; it was used for this build only.[/yellow]")
+            return
+        if not TOKEN_RE.match(token):
+            rich.print("[yellow]The token has unexpected characters, so it was not saved; it was used for this build only.[/yellow]")
+            return
+        command = f'add-generic-password -U -s "{KEYCHAIN_SERVICE}" -a "{KEYCHAIN_ACCOUNT}" -w {token}\n'
+        result = subprocess.run([SECURITY, "-i"], input=command, capture_output=True, text=True, timeout=30, check=False)
+        if result.returncode != 0:
+            rich.print("[yellow]The login could not be saved in the Keychain; it was used for this build only.[/yellow]")
+            return
+        rich.print("[green]Saved the GitHub login in your Keychain. Later builds will use it.[/green]")
+        rich.print(f'  To remove it: security delete-generic-password -s "{KEYCHAIN_SERVICE}"')
+
+
+    def _ask_choice(self, question: str, options: "list[str]") -> "int | None":
+        """
+        Number (1-based) of the option the user chose, None when the input was closed or interrupted
+        """
+        rich.print(question)
+        for number, option in enumerate(options, start=1):
+            rich.print(f"  [bold]{number}[/bold]  {option}")
+        numbers = [str(number) for number in range(1, len(options) + 1)]
+        prompt = f"Choose {', '.join(numbers[:-1])} or {numbers[-1]}"
+        while True:
+            try:
+                choice = input(f"{prompt}: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return None
+            if choice in numbers:
+                return int(choice)
+            rich.print(f"[yellow]Please type {', '.join(numbers[:-1])} or {numbers[-1]}.[/yellow]")
 
 
     def _ask_sign_in_or_abort(self, rejected: bool) -> bool:
@@ -108,35 +185,56 @@ class GitHubLogin:
             rich.print("[yellow]GitHub did not accept the login that was found.[/yellow]")
         else:
             rich.print("[yellow]You are not signed in to GitHub.[/yellow]")
-        rich.print("Building BridgePatcher needs a GitHub login. What would you like to do?")
-        rich.print("  [bold]1[/bold]  Sign in to GitHub (opens github.com in your browser)")
-        rich.print("  [bold]2[/bold]  Abort the build")
-        while True:
-            try:
-                choice = input("Choose 1 or 2: ").strip()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                return False
-            if choice == "1":
-                return True
-            if choice == "2":
-                return False
-            rich.print("[yellow]Please type 1 or 2.[/yellow]")
+        return self._ask_choice(
+            "Building BridgePatcher needs a GitHub login. What would you like to do?",
+            ["Sign in to GitHub (opens github.com in your browser)", "Abort the build"],
+        ) == 1
 
 
-    def _sign_in_with_gh(self, gh: str) -> "str | None":
+    def _ask_save(self, gh: "str | None") -> "bool | None":
         """
-        Sign in through the GitHub CLI's browser login, then read its token
+        True to keep the login on this Mac, False for this build only, None to go back
+        """
+        if gh is not None:
+            saved = "Stay signed in on this Mac (like 'gh auth login' in Terminal; later builds won't ask)"
+        else:
+            saved = "Stay signed in on this Mac (the token is saved in your Keychain; later builds won't ask)"
+        choice = self._ask_choice(
+            "Do you want to stay signed in?",
+            [saved, "Sign in for this build only (nothing is saved)"],
+        )
+        return None if choice is None else choice == 1
+
+
+    def _sign_in_with_gh(self, gh: str, save: bool) -> "str | None":
+        """
+        Sign in through the GitHub CLI's browser login, then read its token.
+
+        save=False signs in to a temporary gh config directory, with the token stored in that
+        directory instead of the Keychain, and deletes the directory once the token is read,
+        so the user's own gh login is left as it was.
         """
         rich.print("[cyan]Signing in with the GitHub CLI. Follow the steps it shows.[/cyan]")
-        result = subprocess.run(
-            [gh, "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"],
-            check=False,
-        )
-        if result.returncode != 0:
-            rich.print("[yellow]The GitHub CLI sign-in did not finish.[/yellow]")
-            return None
-        return self._gh_cli_token()
+        command = [gh, "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"]
+        # A token in these variables would take the place of the new login (gh refuses to log in
+        # while GH_TOKEN is set). It was already found invalid, or we wouldn't be here.
+        env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        config_dir = None
+        if not save:
+            config_dir = tempfile.mkdtemp(prefix="bridgepatcher-gh-")
+            env["GH_CONFIG_DIR"] = config_dir
+            command.append("--insecure-storage")
+        try:
+            result = subprocess.run(command, env=env, check=False)
+            if result.returncode != 0:
+                rich.print("[yellow]The GitHub CLI sign-in did not finish.[/yellow]")
+                return None
+            result = subprocess.run([gh, "auth", "token"], env=env, capture_output=True, text=True, timeout=30, check=False)
+            token = result.stdout.strip()
+            return token if result.returncode == 0 and token else None
+        finally:
+            if config_dir is not None:
+                shutil.rmtree(config_dir, ignore_errors=True)
 
 
     def _sign_in_with_token(self) -> "str | None":
@@ -150,18 +248,24 @@ class GitHubLogin:
         if sys.platform == "darwin":
             subprocess.run(["/usr/bin/open", TOKEN_SETTINGS_URL], check=False)
         try:
-            token = getpass.getpass("Paste the token (not shown, not saved), or press Enter to go back: ").strip()
+            token = getpass.getpass("Paste the token (not shown), or press Enter to go back: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return None
         return token or None
 
 
-    def _sign_in(self) -> "str | None":
-        gh = shutil.which("gh")
+    def _sign_in(self) -> "tuple[str | None, bool]":
+        """
+        (token or None, whether a pasted token still has to be saved in the Keychain)
+        """
+        gh = find_gh()
+        save = self._ask_save(gh)
+        if save is None:
+            return None, False
         if gh is not None:
-            return self._sign_in_with_gh(gh)
-        return self._sign_in_with_token()
+            return self._sign_in_with_gh(gh, save), False
+        return self._sign_in_with_token(), save
 
 
     def _check_token(self, token: str) -> "tuple[str, str | None] | None":
@@ -269,6 +373,7 @@ class GitHubLogin:
             ("GITHUB_TOKEN", lambda: os.environ.get("GITHUB_TOKEN")),
             ("GH_TOKEN",     lambda: os.environ.get("GH_TOKEN")),
             ("GitHub CLI",   self._gh_cli_token),
+            ("Keychain",     self._keychain_token),
         ]
         rejected = False
         for source, read in sources:
@@ -281,11 +386,13 @@ class GitHubLogin:
             rejected = True
 
         while self.interactive and self._ask_sign_in_or_abort(rejected):
-            token = self._sign_in()
+            token, save_to_keychain = self._sign_in()
             if not token:
                 continue
             account = self._try("sign-in", token)
             if account is not None:
+                if save_to_keychain:
+                    self._save_to_keychain(token)
                 return account
             rejected = True
 

@@ -48,39 +48,14 @@ To get started, you need to ensure you meet the minimum requirements:
 13. Double click on Install Certificates.command to install the certificates
 <img width="2064" height="1096" alt="image" src="https://github.com/user-attachments/assets/70a463e9-43a4-4318-afd9-b547c250c928" />
 
-
-
-## 2. Install MacPorts
-1. Go to https://guide.macports.org/
-2. Under macOS Package Installer, select the version of macOS that you're currently running
-<img width="3104" height="1812" alt="image" src="https://github.com/user-attachments/assets/b7460abb-d9b0-48d6-8cbc-2d2bf01005de" />
-3. Open the installer
-4. Click Continue / Fortfahren
-<img width="1464" height="1120" alt="image" src="https://github.com/user-attachments/assets/27d9c7db-a86e-4540-9ac9-a3215a0169ca" />
-5. Click Continue / Fortfahren
-<img width="1464" height="1120" alt="image" src="https://github.com/user-attachments/assets/fc797e09-b9e0-4f50-b3b1-e4fd47acac09" />
-6. Click Continue / Fortfahren
-<img width="1464" height="1120" alt="image" src="https://github.com/user-attachments/assets/8f8f4ac0-c34a-4902-8e47-853ebe6fca07" />
-7. Accept the license agreement by clicking Akzeptieren / Accept
-<img width="1464" height="1120" alt="image" src="https://github.com/user-attachments/assets/3b923d51-8fd5-4388-9483-aa2a8acc5477" />
-8. Click on Installieren / Install
-<img width="1464" height="1120" alt="image" src="https://github.com/user-attachments/assets/1666d69c-d31e-437b-bade-6b9bb8bef2a0" />
-9. Once done, click on Close / Schließen
-<img width="1578" height="1120" alt="image" src="https://github.com/user-attachments/assets/a83dd6ac-2807-4d8b-b735-7f7cccfad45e" />
-
-## 3. Clone the BridgePatcher repo to your computer
+## 2. Clone the BridgePatcher repo to your computer
 1. Open the Terminal and write the following command: git clone https://github.com/bridgepatcher/BridgePatcher
 
-## 4. Install all necessary dependencies
-All required dependencies, except OpenSSL, will be installed like this. OpenSSL will be installed during the build process.
-1. Write in the Terminal the following command: cd /Users/[yourusername]/BridgePatcher, but replace [yourusername] with your own user folder name
-2. Write in the Terminal the following command afterwards: pip3 install -r requirements.txt
-
-## 5. Create a self signed certificate if you don't use an Apple Developer Certificate (recommended) unless you're going to build a Debug version
+## 3. Create a self signed certificate if you don't use an Apple Developer Certificate (recommended) unless you're going to build a Debug version
 1. Write the following command and hit Enter: /Users/[yourusername]/BridgePatcher/ci_tooling/privileged_helper_tool/create-signing-certificate.sh, but replace [yourusername] with your user folder name
 2. Follow the on-screen instructions
 
-## 6. Build the patcher
+## 4. Build the patcher
 The build needs an internet connection and a GitHub account: it refuses to start unless GitHub accepts your login at that moment (suspended accounts and expired tokens are refused). It uses the GITHUB_TOKEN or GH_TOKEN environment variable or the GitHub CLI login (`gh auth login`). If none of these works, it asks whether you want to sign in to GitHub or abort the build. Signing in opens GitHub in your browser: with the GitHub CLI installed, through its browser login; otherwise on the page for creating a token (https://github.com/settings/personal-access-tokens/new), which needs no permissions and which you paste back into the Terminal. The pasted token is not saved.
 
 After signing in, the build checks your account against the typosquatting tracker issue: if you own a repository the typosquat watch or the impersonation watch lists there as a typosquat or impersonation of BridgePatcher, the build stops. Rename that repository and change its description so it no longer presents itself as BridgePatcher (or delete it), and build again once the next watch run, which runs once a day, has marked it as renamed or handled. If you think it's a mistake, reply on the tracker issue.

@@ -21,6 +21,10 @@ from ..datasets import (
 )
 
 _T2_MODELS = set(model_array.T2Macs)
+_T2_DGPU_MODELS = frozenset((
+    "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
+    "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
+))
 
 
 
@@ -619,16 +623,34 @@ class BuildMiscellaneous:
             builder = support.BuildSupport(self.model, self.constants, self.config)
             self.config.setdefault("Kernel", {}).setdefault("Patch", [])
 
+            # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
+            # only enable WhateverGreen / agdpmod on T2 Macs when OpenCore will actually spoof
+            # SMBIOS on a Sonoma+ host without AGDP-Override.kext, or when an iGPU-only T2 Mac
+            # needs WhateverGreen's -igfxvesa installer workaround. Authentic-SMBIOS T2 Macs
+            # run stock macOS Intel/AMD drivers natively, and WhateverGreen + igfxonln=1 caused
+            # TB3 dock secondary-display freezes on MacBookPro15,1 (#1037).
+            will_spoof_smbios = (
+                self.constants.serial_settings != "None"
+                and (self.constants.allow_oc_everywhere is False or self.constants.allow_native_spoofs is True)
+                and self.constants.detected_os >= os_data.os_data.sonoma
+            )
+            has_agdp_override = any(
+                k.get("BundlePath") == "AGDP-Override.kext" and k.get("Enabled") is True
+                for k in self.config.get("Kernel", {}).get("Add", [])
+            )
+            needs_igfxvesa_workaround = (
+                self.constants.t2_installer_workaround is True
+                and self.model not in _T2_DGPU_MODELS
+            )
+
             # Prerequisite kext checks
             # CryptexFixup is intentionally not forced here: it is only needed for CPUs without AVX2
             # (Ivy Bridge and older) and is already handled by firmware.py. Every T2 Mac has AVX2.
-            for kext, ver, path in [
-                ("WhateverGreen.kext", self.constants.whatevergreen_version, self.constants.whatevergreen_path),
-            ]:
-                obj = builder.get_kext_by_bundle_path(kext)
+            if (will_spoof_smbios and not has_agdp_override) or needs_igfxvesa_workaround:
+                obj = builder.get_kext_by_bundle_path("WhateverGreen.kext")
                 if not obj or obj.get("Enabled") is not True:
-                    logging.info(f"- Enabling {kext}")
-                    builder.enable_kext(kext, ver, path)
+                    logging.info("- Enabling WhateverGreen.kext")
+                    builder.enable_kext("WhateverGreen.kext", self.constants.whatevergreen_version, self.constants.whatevergreen_path)
 
             # T2TahoeFixup only ever comes from the bundled release (constants.t2tahoefixup_path),
             # never from an older zip or a stale extracted kext. It replaces SpoofVMM.
@@ -693,20 +715,7 @@ class BuildMiscellaneous:
                 # - TSC_sync_margin=0: Hackintosh/VM workaround; genuine T2 hardware syncs TSC natively.
                 # - forceRenderStandby=0: disables Intel iGPU RC6 render standby, raising idle heat/power.
                 # - ipc_control_port_options=0: weakens Mach control-port hardening; unneeded on T2 Tahoe.
-                t2_boot_args = "-v igfxonln=1 -no_compat_check"
-                # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
-                # only add agdpmod when OpenCore will actually spoof SMBIOS on a Sonoma+ host and
-                # AGDP-Override.kext is not already handling policy (e.g. spoofed iMacPro1,1,
-                # where agdpmod=vit9696 would kill AGDP and defeat AGDP-Override.kext).
-                will_spoof_smbios = (
-                    self.constants.serial_settings != "None"
-                    and (self.constants.allow_oc_everywhere is False or self.constants.allow_native_spoofs is True)
-                    and self.constants.detected_os >= os_data.os_data.sonoma
-                )
-                has_agdp_override = any(
-                    k.get("BundlePath") == "AGDP-Override.kext" and k.get("Enabled") is True
-                    for k in self.config.get("Kernel", {}).get("Add", [])
-                )
+                t2_boot_args = "-v -no_compat_check"
                 if will_spoof_smbios and not has_agdp_override:
                     # External builds have no probed target GPU, so check the target model's stock GPUs
                     # instead of leaking the build host's dGPU into the generated EFI.
@@ -759,76 +768,6 @@ class BuildMiscellaneous:
                 sys.exit(3)
 
             # Allows booting macOS 26 Tahoe's installer via OpenCore on T2 Macs
-            self.config.setdefault('Kernel', {}).setdefault('Patch', [])
-            kernel_patches = self.config['Kernel']['Patch']
-
-
-            # --- Patch 2: Force FileVault on Broken Seal ---
-            if not any(p.get("Comment") == "Force FileVault on Broken Seal" for p in kernel_patches):
-                new_patch = {
-                    "Arch": "x86_64",
-                    "Identifier": "com.apple.filesystems.apfs",
-                    "Base": "_apfs_filevault_allowed",
-                    "Comment": "Force FileVault on Broken Seal",
-                    "Count": 0,
-                    "Enabled": True,
-                    "MinKernel": "20.4.0",
-                    "MaxKernel": "",
-                    "Find": b"",
-                    "Replace": binascii.unhexlify("B801000000C3"),
-                    "Mask": b"",
-                    "ReplaceMask": b"",
-                    "Limit": 0,
-                    "Skip": 0
-                }
-                if self._validate_patch(new_patch):
-                    logging.info("- Injecting Force FileVault on Broken Seal patch")
-                    kernel_patches.append(new_patch)
-
-            # --- Patch 3: Disable Library Validation Enforcement ---
-            if not any(p.get("Comment") == "Disable Library Validation Enforcement" for p in kernel_patches):
-                new_patch = {
-                    "Arch": "x86_64",
-                    "Identifier": "kernel",
-                    "Base": "_cs_require_lv",
-                    "Comment": "Disable Library Validation Enforcement",
-                    "Count": 0,
-                    "Enabled": True,
-                    "MinKernel": "20.0.0",
-                    "MaxKernel": "",
-                    "Find": b"",
-                    "Replace": binascii.unhexlify("B800000000C3"),
-                    "Mask": b"",
-                    "ReplaceMask": b"",
-                    "Limit": 0,
-                    "Skip": 0
-                }
-                if self._validate_patch(new_patch):
-                    logging.info("- Injecting Disable Library Validation Enforcement patch")
-                    kernel_patches.append(new_patch)
-
-            # --- Patch 4: Disable _csr_check() in _vnode_check_signature ---
-            if not any(p.get("Comment") == "Disable _csr_check() in _vnode_check_signature" for p in kernel_patches):
-                new_patch = {
-                    "Arch": "x86_64",
-                    "Identifier": "com.apple.driver.AppleMobileFileIntegrity",
-                    "Base": "__ZL22_vnode_check_signatureP5vnodeP5labeliP7cs_blobPjS5_ijPPcPm",
-                    "Comment": "Disable _csr_check() in _vnode_check_signature",
-                    "Count": 1,
-                    "Enabled": True,
-                    "MinKernel": "22.0.0",
-                    "MaxKernel": "",
-                    "Find": binascii.unhexlify("01000000E80000000085C075"),
-                    "Replace": binascii.unhexlify("01000000B80100000085C075"),
-                    "Mask": binascii.unhexlify("FFFFFFFFFF00000000FFFFFF"),
-                    "ReplaceMask": b"",
-                    "Limit": 0,
-                    "Skip": 0
-                }
-                if self._validate_patch(new_patch):
-                    logging.info("- Injecting Disable _csr_check() in _vnode_check_signature patch")
-                    kernel_patches.append(new_patch)
-
             # Keep IAS_ENV_SKIP_ATTESTATION NVRAM variable; -oas_skip_attestation was removed
             # from boot-args because Tahoe kernel/boot.efi/OSInstaller do not read it.
             try:

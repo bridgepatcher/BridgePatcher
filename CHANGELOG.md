@@ -1,6 +1,87 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
-## 4.0.0.2003000 - 4.0.0 beta 3
+## 4.0.0.2005000 - 4.0.0 beta 5
+This release removes dead code and patches from misc.py, plus fixes a critical vulnerability:
 
+    # --- Patch 2: Force FileVault on Broken Seal ---
+                if not any(p.get("Comment") == "Force FileVault on Broken Seal" for p in kernel_patches):
+                    new_patch = {
+                        "Arch": "x86_64",
+                        "Identifier": "com.apple.filesystems.apfs",
+                        "Base": "_apfs_filevault_allowed",
+                        "Comment": "Force FileVault on Broken Seal",
+                        "Count": 0,
+                        "Enabled": True,
+                        "MinKernel": "20.4.0",
+                        "MaxKernel": "",
+                        "Find": b"",
+                        "Replace": binascii.unhexlify("B801000000C3"),
+                        "Mask": b"",
+                        "ReplaceMask": b"",
+                        "Limit": 0,
+                        "Skip": 0
+                    }
+                    if self._validate_patch(new_patch):
+                        logging.info("- Injecting Force FileVault on Broken Seal patch")
+                        kernel_patches.append(new_patch)
+    
+                # --- Patch 3: Disable Library Validation Enforcement ---
+                if not any(p.get("Comment") == "Disable Library Validation Enforcement" for p in kernel_patches):
+                    new_patch = {
+                        "Arch": "x86_64",
+                        "Identifier": "kernel",
+                        "Base": "_cs_require_lv",
+                        "Comment": "Disable Library Validation Enforcement",
+                        "Count": 0,
+                        "Enabled": True,
+                        "MinKernel": "20.0.0",
+                        "MaxKernel": "",
+                        "Find": b"",
+                        "Replace": binascii.unhexlify("B800000000C3"),
+                        "Mask": b"",
+                        "ReplaceMask": b"",
+                        "Limit": 0,
+                        "Skip": 0
+                    }
+                    if self._validate_patch(new_patch):
+                        logging.info("- Injecting Disable Library Validation Enforcement patch")
+                        kernel_patches.append(new_patch)
+    
+                # --- Patch 4: Disable _csr_check() in _vnode_check_signature ---
+                if not any(p.get("Comment") == "Disable _csr_check() in _vnode_check_signature" for p in kernel_patches):
+                    new_patch = {
+                        "Arch": "x86_64",
+                        "Identifier": "com.apple.driver.AppleMobileFileIntegrity",
+                        "Base": "__ZL22_vnode_check_signatureP5vnodeP5labeliP7cs_blobPjS5_ijPPcPm",
+                        "Comment": "Disable _csr_check() in _vnode_check_signature",
+                        "Count": 1,
+                        "Enabled": True,
+                        "MinKernel": "22.0.0",
+                        "MaxKernel": "",
+                        "Find": binascii.unhexlify("01000000E80000000085C075"),
+                        "Replace": binascii.unhexlify("01000000B80100000085C075"),
+                        "Mask": binascii.unhexlify("FFFFFFFFFF00000000FFFFFF"),
+                        "ReplaceMask": b"",
+                        "Limit": 0,
+                        "Skip": 0
+                    }
+                    if self._validate_patch(new_patch):
+                        logging.info("- Injecting Disable _csr_check() in _vnode_check_signature patch")
+                        kernel_patches.append(new_patch)
+
+These patches are never injected since a couple of releases. At worst, an attacker may be able to exploit this vulnerability to intentionally disable Library Validation Enforcement and execute malware. 
+Impact: an attacker may bypass the if not any(p.get("Comment") == "Disable _csr_check() in _vnode_check_signature" for p in kernel_patches) condition to turn dead code into a backdoor for disabling Library Validation Enforcement without the user ever to ask for disabling this security feautre and deliver malware.
+Thx devedee for sharing this vulnerability! 
+
+## 4.0.0.2004000 - 4.0.0 beta 4
+This release:
+- now when building the patcher, you can now also save your login instead of logging into GitHub every single time you build the patcher
+- when building the patcher, now it is no longer necessary to hunt for dependencies - instead, the builder installs them automatically. And installing MacPorts is no longer needed.
+- no longer adds WhateverGreen.kext and the igfxonln=1 boot-arg on T2 Macs that keep their own SMBIOS. These Macs run macOS's own Intel and AMD graphics drivers natively, and WhateverGreen with igfxonln=1 made a second display connected through a Thunderbolt 3 dock freeze on the MacBook Pro 15" 2018 and 2019 (MacBookPro15,1). WhateverGreen is now only added on T2 Macs when OpenCore spoofs the SMBIOS on macOS 14 Sonoma or newer and agdpmod is needed (so not when AGDP-Override.kext is used), or when the T2 Installer Workaround needs -igfxvesa on a T2 Mac with only Intel graphics. BridgePatcher's T2 graphics check now catches both mistakes on all 16 T2 Macs. Fix by [cook0001](https://github.com/cook0001) ([#1037](https://github.com/bridgepatcher/BridgePatcher/issues/1037), [#1038](https://github.com/bridgepatcher/BridgePatcher/pull/1038))
+- fixes a bug where in the About menu the patcher's logo is not properly displayed and [!CAUTION] was displayed as plain text:
+<img width="1600" height="900" alt="Bildschirmfoto 2026-12-14 um 18 16 25" src="https://github.com/user-attachments/assets/11303ba3-d839-491b-92ec-4b76d317e2fb" />
+
+
+## 4.0.0.2003000 - 4.0.0 beta 3
 > [!WARNING]
 > **If your EFI was built with BridgePatcher 4.0.0 pre-beta RC 1 to 4.0.0 beta 2 (4.0.0.2000100 to 4.0.0.2002000), don't install the Safari 27.2 update on macOS 26 Tahoe until you've rebuilt OpenCore with this release.**
 > T2TahoeFixup 1.1.7 and 1.1.8, which these versions use, mishandle the Safari Cryptex that Safari 27.2 (Safari27.2TahoeAuto.pkg) installs. The Mac then kernel panics on the next restart (`BORD: 13` / `ignite() returned 80` in the panic log). Pause automatic updates in System Settings until you've installed OpenCore from this release. If your Mac already panics, replace `EFI/OC/Kexts/T2TahoeFixup.kext` with [T2TahoeFixup 1.1.9](https://github.com/cook0001/T2TahoeFixup/releases/tag/v1.1.9) (for example from macOS Recovery or another Mac) to get it booting again without erasing anything.

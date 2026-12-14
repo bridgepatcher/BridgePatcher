@@ -185,7 +185,7 @@ class BuildSecurity:
                 #  - -disable_sidecar_mac: FeatureUnlock arg, but FeatureUnlock is only injected
                 #    for models with Max OS Supported < Sonoma, i.e. never on a T2 Mac.
                 #  - -disable_media_analysis: not read by FeatureUnlock or the kernel.
-                #  - igfxonln=1: misc.py _t2_handling() currently adds it.
+                #  - igfxonln=1: WhateverGreen override omitted on authentic-SMBIOS T2 builds.
                 #  - forceRenderStandby=0, nvme_shutdown_timestamp=0, ipc_control_port_options=0:
                 #    removed (dead or counterproductive on genuine T2 Macs).
                 #  - agdpmod=vit9696: authentic-SMBIOS T2 Macs keep native AppleGraphicsDevicePolicy

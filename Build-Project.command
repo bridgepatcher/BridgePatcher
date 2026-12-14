@@ -83,16 +83,94 @@ import os
 import re
 import sys
 import time
+import shlex
 import shutil
 import argparse
 import traceback
 import subprocess
 import threading
+import importlib.metadata
+
+
+# The build dependencies (requirements.txt) come with the committed .bridgepatcher-venv. Both
+# checks below run before the first of them is imported ('import rich'), with the standard
+# library only, so a Python without them gets them installed instead of failing.
+BUILD_DIR = os.path.dirname(os.path.realpath(__file__))
+BUILD_VENV_PYTHON = os.path.join(BUILD_DIR, ".bridgepatcher-venv", "bin", "python")
+REQUIREMENTS_FILE = os.path.join(BUILD_DIR, "requirements.txt")
+
+
+def _use_build_venv() -> None:
+    """
+    Started with another Python (e.g. 'python3 Build-Project.command', as the build guide
+    says), restart in .bridgepatcher-venv when it works: the venv the start script and the
+    release workflow use, with every build dependency already in it.
+    """
+    if sys.prefix != sys.base_prefix or not os.access(BUILD_VENV_PYTHON, os.X_OK):
+        return
+    if subprocess.run([BUILD_VENV_PYTHON, "-c", ""], capture_output=True, check=False).returncode != 0:
+        return
+    print("Restarting in the build environment (.bridgepatcher-venv)", flush=True)
+    os.execv(BUILD_VENV_PYTHON, [BUILD_VENV_PYTHON, os.path.realpath(__file__), *sys.argv[1:]])
+
+
+def _missing_requirements() -> list:
+    """
+    'name==version' of every requirement that isn't installed in exactly that version
+    """
+    missing = []
+    with open(REQUIREMENTS_FILE, encoding="utf-8") as file:
+        for line in file:
+            requirement = line.split("#", 1)[0].split()
+            if not requirement or requirement[0].startswith("-"):
+                continue
+            name, _, version = requirement[0].partition("==")
+            try:
+                installed = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                installed = None
+            if installed is None or (version and installed != version):
+                missing.append(requirement[0])
+    return missing
+
+
+def _install_requirements() -> None:
+    """
+    Install requirements.txt into the running Python when anything in it is missing.
+
+    Done by ci_tooling/build_modules/universal2.py, which installs them with pip and then
+    replaces single architecture packages (e.g. wxPython) with universal2 ones, so
+    .bridgepatcher-venv stays usable on Intel and Apple Silicon Macs.
+    """
+    missing = _missing_requirements()
+    if not missing:
+        return
+    print(f"Build dependencies missing from {sys.prefix}: {', '.join(missing)}", flush=True)
+    print("Installing them from requirements.txt...", flush=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "ci_tooling.build_modules.universal2", "--requirements", REQUIREMENTS_FILE],
+        cwd=BUILD_DIR, check=False,
+    )
+    still_missing = _missing_requirements()
+    if result.returncode != 0 or still_missing:
+        print(f"Error: installing the build dependencies failed{': ' + ', '.join(still_missing) if still_missing else ''}.", file=sys.stderr)
+        print(f"       Run '{sys.executable} -m ci_tooling.build_modules.universal2 --requirements requirements.txt'", file=sys.stderr)
+        print("       in this folder to see why, then build again.", file=sys.stderr)
+        sys.exit(3)
+    # Modules imported later in this process must see the new packages
+    importlib.invalidate_caches()
+
+
+if __name__ == "__main__" and not any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+    _use_build_venv()
+    _install_requirements()
+
+
+from pathlib import Path
 
 import rich
 from rich.live import Live
 from rich.spinner import Spinner
-from pathlib import Path
 
 # Fix: Force the execution directory immediately before importing local modules.
 # This guarantees that 'ci_tooling' looks for assets in the right relative path.
@@ -135,14 +213,36 @@ def _first_valid_prefix(prefixes: list) -> "Path | None":
     return None
 
 
+def _run_as_root(install: list, label: str) -> subprocess.CompletedProcess:
+    """
+    Run an install command as root. 'label' is what the admin password dialog says is being installed.
+
+    The order is: already root -> run directly; cached sudo credentials -> 'sudo -n'; otherwise
+    ask for the admin password through a macOS authentication dialog. An interactive sudo password
+    prompt is avoided on purpose: the rich Live spinner in the main thread would draw over it.
+    Every argument is quoted for the dialog's shell, so arguments may contain spaces, but none
+    may contain a double quote or backslash (they would end the AppleScript string).
+    """
+    if any(('"' in arg or "\\" in arg) for arg in install + [label]):
+        raise ValueError("refusing to run a command with a double quote or backslash through osascript")
+
+    if os.geteuid() == 0:
+        result = subprocess.run(install, capture_output=True, text=True)
+    else:
+        result = subprocess.run(["/usr/bin/sudo", "-n", *install], capture_output=True, text=True)
+        if result.returncode != 0 and "password" in (result.stderr or "").lower():
+            shell_command = " ".join(shlex.quote(arg) for arg in install)
+            result = subprocess.run(
+                ["/usr/bin/osascript", "-e",
+                 f'do shell script "{shell_command}" with prompt "BridgePatcher needs to install {label}." with administrator privileges'],
+                capture_output=True, text=True,
+            )
+    return result
+
+
 def _install_openssl3_macports() -> Path:
     """
     Install MacPorts' openssl3 port
-
-    MacPorts has to install as root. The order is:
-    already root -> run directly; cached sudo credentials -> 'sudo -n'; otherwise ask for the
-    admin password through a macOS authentication dialog. An interactive sudo password prompt
-    is avoided on purpose: the rich Live spinner in the main thread would draw over it.
     """
     port = _find_port()
     if port is None:
@@ -151,20 +251,7 @@ def _install_openssl3_macports() -> Path:
         sys.exit(3)
 
     rich.print("[yellow]OpenSSL 3 not found, installing openssl3 via MacPorts...[/yellow]")
-    install = [port, "-N", "install", "openssl3"]
-
-    if os.geteuid() == 0:
-        result = subprocess.run(install, capture_output=True, text=True)
-    else:
-        result = subprocess.run(["/usr/bin/sudo", "-n", *install], capture_output=True, text=True)
-        if result.returncode != 0 and "password" in (result.stderr or "").lower():
-            shell_command = " ".join(install)
-            result = subprocess.run(
-                ["/usr/bin/osascript", "-e",
-                 f'do shell script "{shell_command}" with prompt "BridgePatcher needs to install OpenSSL 3 via MacPorts." with administrator privileges'],
-                capture_output=True, text=True,
-            )
-
+    result = _run_as_root([port, "-N", "install", "openssl3"], "OpenSSL 3 via MacPorts")
     if result.returncode != 0:
         _print_failed_install("port install openssl3", result)
         rich.print("[yellow]      Run 'sudo port install openssl3' manually, then build again.[/yellow]")
@@ -175,6 +262,104 @@ def _install_openssl3_macports() -> Path:
         rich.print("[red]Error: openssl3 was installed, but libssl.3.dylib/libcrypto.3.dylib were not found under /opt/local.[/red]")
         sys.exit(3)
     return prefix
+
+
+# softwareupdate only lists the Command Line Tools while this file exists. The name is fixed by
+# Apple (it is what the "Install Command Line Tools" dialog creates); Homebrew's installer uses
+# the same file to install them without the dialog.
+CLT_IN_PROGRESS_FLAG = "/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress"
+CLT_PATH = "/Library/Developer/CommandLineTools"
+# "* Label: Command Line Tools for Xcode-16.2" (macOS 10.15+) or
+# "* Command Line Tools (macOS High Sierra version 10.13) for Xcode-10.1" (older)
+CLT_LABEL_RE = re.compile(r"^\*\s*(?:Label:\s*)?(Command Line Tools[A-Za-z0-9 .()_-]*)$")
+
+
+def _command_line_tools_installed() -> bool:
+    # xcrun is only run once xcode-select names a developer folder: without one, the xcrun
+    # shim opens the "Install Command Line Tools" dialog instead of answering.
+    if subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, check=False).returncode != 0:
+        return False
+    return subprocess.run(["/usr/bin/xcrun", "--find", "clang"], capture_output=True, check=False).returncode == 0
+
+
+def _newest_command_line_tools_label() -> "str | None":
+    result = subprocess.run(["/usr/sbin/softwareupdate", "--list"], capture_output=True, text=True, check=False)
+    labels = [match.group(1).strip() for line in result.stdout.splitlines() if (match := CLT_LABEL_RE.match(line.strip()))]
+    if not labels:
+        return None
+    # The version after "Xcode-", compared as numbers (16.10 is newer than 16.9)
+    return max(labels, key=lambda label: [int(part) for part in re.findall(r"\d+", label.rpartition("Xcode")[2])])
+
+
+def ensure_command_line_tools() -> None:
+    """
+    Install the Xcode Command Line Tools when they are missing: the Privileged Helper Tool is
+    built with make and clang, which on a Mac without them are only stubs that fail.
+
+    Installed through Software Update without its dialog, as root (see _run_as_root).
+    Exits when they can't be installed.
+    """
+    if sys.platform != "darwin" or _command_line_tools_installed():
+        return
+
+    rich.print("[yellow]Xcode Command Line Tools not found (the build needs make and clang), installing them via Software Update...[/yellow]")
+    rich.print("[yellow]This can take several minutes.[/yellow]")
+    created_flag = False
+    try:
+        # O_EXCL | O_NOFOLLOW: never write through a file or symlink someone else put there
+        os.close(os.open(CLT_IN_PROGRESS_FLAG, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644))
+        created_flag = True
+    except FileExistsError:
+        pass
+    try:
+        label = _newest_command_line_tools_label()
+        if label is None:
+            rich.print("[red]Error: Software Update doesn't offer the Command Line Tools for this Mac.[/red]")
+            rich.print("[yellow]      Run 'xcode-select --install' (or install Xcode), then build again.[/yellow]")
+            sys.exit(3)
+        rich.print(f"[cyan]Installing {label}[/cyan]")
+        result = _run_as_root(["/usr/sbin/softwareupdate", "--install", label], "the Xcode Command Line Tools")
+    finally:
+        if created_flag:
+            Path(CLT_IN_PROGRESS_FLAG).unlink(missing_ok=True)
+
+    if result.returncode == 0 and _command_line_tools_installed() is False and Path(CLT_PATH).is_dir():
+        # Installed, but xcode-select still points somewhere else (e.g. a deleted Xcode)
+        result = _run_as_root(["/usr/bin/xcode-select", "--switch", CLT_PATH], "the Xcode Command Line Tools")
+    if result.returncode != 0 or _command_line_tools_installed() is False:
+        if result.returncode != 0:
+            _print_failed_install(f"softwareupdate --install '{label}'", result)
+        else:
+            rich.print(f"[red]Error: Software Update installed {label}, but make and clang still can't be found.[/red]")
+        rich.print("[yellow]      Run 'xcode-select --install' (or install Xcode), then build again.[/yellow]")
+        sys.exit(3)
+    rich.print("[green]Installed the Xcode Command Line Tools[/green]")
+
+
+def ensure_github_cli() -> None:
+    """
+    Install the GitHub CLI (MacPorts port gh) when it is missing, so a local build that has to
+    sign in to GitHub can do it in the browser and keep the login like 'gh auth login' would.
+
+    Only for local builds on macOS with a terminal: GitHub Actions builds use the workflow's
+    GITHUB_TOKEN. A failed install doesn't stop the build; the sign-in then asks for a token instead.
+    """
+    if sys.platform != "darwin" or os.environ.get("GITHUB_ACTIONS") == "true" or sys.stdin.isatty() is False:
+        return
+    from ci_tooling.build_modules import github_login
+    if github_login.find_gh() is not None:
+        return
+    port = _find_port()
+    if port is None:
+        rich.print("[yellow]The GitHub CLI is not installed and MacPorts isn't either, so signing in to GitHub will ask for a token.[/yellow]")
+        return
+    rich.print("[yellow]GitHub CLI not found, installing gh via MacPorts...[/yellow]")
+    result = _run_as_root([port, "-N", "install", "gh"], "the GitHub CLI via MacPorts")
+    if result.returncode != 0 or github_login.find_gh() is None:
+        _print_failed_install("port install gh", result)
+        rich.print("[yellow]      Signing in to GitHub will ask for a token instead.[/yellow]")
+        return
+    rich.print("[green]Installed the GitHub CLI[/green]")
 
 
 def ensure_openssl3(allow_install: bool = True) -> "Path | None":
@@ -665,6 +850,9 @@ if __name__ == '__main__':
     # Every build needs a GitHub login that GitHub accepts right now (see github_login.py).
     # Checked here, before the rich Live spinner starts, so the token prompt is not drawn over.
     if not any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        # Missing tools are installed before anything else, so the build doesn't stop halfway.
+        ensure_command_line_tools()
+        ensure_github_cli()
         from ci_tooling.build_modules import github_login
         github_login.GitHubLogin().check()
 

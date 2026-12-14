@@ -25,8 +25,6 @@ cd ~/Developer
 git clone https://github.com/bridgepatcher/BridgePatcher
 # Move into Project directory
 cd ./BridgePatcher
-# Install Python dependencies used by the project
-pip3 install -r requirements.txt
 ```
 
 If you have any installation errors, see the following troubleshooting options:

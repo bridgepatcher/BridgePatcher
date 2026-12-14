@@ -29,6 +29,11 @@ the builder's own model lists is still caught):
                         Intel framebuffer drivers handle natively
   agdp-override         no agdpmod in boot-args or DeviceProperties on authentic-SMBIOS
                         T2 builds (breaks native Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)
+  igfxonln              no igfxonln=1 in T2 boot-args (WhateverGreen connector override
+                        unneeded on genuine Macs; causes TB3 display freezes on MacBookPro15,1)
+  native-whatevergreen  no WhateverGreen.kext on authentic-SMBIOS T2 builds unless
+                        T2 Installer Workaround needs -igfxvesa on an iGPU-only T2 model
+                        (and enabled there so -igfxvesa works)
   igfxvesa-no-igpu      no -igfxvesa on T2 Macs with no Intel iGPU (use -wegoff)
   workaround-leftover   without the workaround: no -igfxvesa / -wegoff /
                         -t2tahoeforce (they turn acceleration off or force hooks on)
@@ -211,6 +216,27 @@ def _worker(root: str, case: str, out_path: str) -> None:
                         f"DeviceProperties set agdpmod={props['agdpmod']} at {path} with authentic T2 SMBIOS, "
                         "overriding native AppleGraphicsDevicePolicy",
                         rule="agdp-override"))
+
+            if "igfxonln=1" in boot_args:
+                problems.append(_problem(case, subject,
+                    "boot-args set igfxonln=1 (WhateverGreen connector override unneeded on genuine T2 Macs; "
+                    "causes TB3 dock secondary-display freezes on MacBookPro15,1)",
+                    rule="igfxonln"))
+
+            weg_enabled = any(
+                k.get("BundlePath") == "WhateverGreen.kext" and k.get("Enabled") is True
+                for k in config.get("Kernel", {}).get("Add", [])
+            )
+            needs_weg = workaround and model not in DGPU_MODELS
+            if weg_enabled and not needs_weg:
+                problems.append(_problem(case, subject,
+                    "WhateverGreen.kext is enabled on an authentic-SMBIOS T2 build without needing -igfxvesa "
+                    "(causes TB3 dock secondary-display freezes on MacBookPro15,1, #1037)",
+                    rule="native-whatevergreen"))
+            if needs_weg and not weg_enabled:
+                problems.append(_problem(case, subject,
+                    "T2 Installer Workaround sets -igfxvesa on an iGPU-only T2 model, but WhateverGreen.kext is not enabled",
+                    rule="native-whatevergreen"))
 
             if model in NO_IGPU_MODELS and "-igfxvesa" in boot_args:
                 problems.append(_problem(case, subject,
