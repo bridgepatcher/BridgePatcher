@@ -2,18 +2,22 @@ name: CI - Validation (External)
 
 # Runs BridgePatcher's --validate mode on forks, so contributors can check their branch
 # before opening a pull request. bridgepatcher/BridgePatcher itself uses validate.yml;
-# both run the steps in .github/actions/validate.
+# both run the steps in .github/actions/validate. Failures are reported in an issue in the
+# fork by validate-report.yml (if the fork has issues turned on).
 #
 # Differences to the upstream workflow this is based on:
+#   - Runs on pull requests inside the fork too, with a read-only token (see validate.yml).
+#   - Opens an issue when validation fails (see validate-report.yml).
 #   - No `pip install -r requirements.txt` into the runner's Python: the committed venv is
 #     used, so nothing is downloaded from PyPI during the run.
 #   - Read-only token, no stored git credentials, a job timeout and actions pinned to
 #     full commit SHAs.
 #   - Python version from .python-version instead of a hard-coded older one.
-#   - Only on manual runs and pushes, not on releases: a fork's release is not a
-#     BridgePatcher release and doesn't need this run.
+#   - Not on releases: a fork's release is not a BridgePatcher release.
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     paths-ignore:
       - "docs/**"
@@ -26,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-external-${{ github.ref }}
+  group: validate-external-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -43,3 +47,5 @@ jobs:
 
       - name: Validate
         uses: ./.github/actions/validate
+        with:
+          arch: arm64

@@ -1,0 +1,302 @@
+name: Report validation result
+
+# Opens an issue when "CI - Validation" or "CI - Validation (External)" fails, keeps it
+# updated on every later run and closes it automatically once validation passes again.
+# The issue lists every problem found in the log and explains what it means for users and
+# where to fix it (.github/scripts/explain_validation.py), with the end of the log below.
+# A run that exits 0 but whose log shows an error (e.g. a crash during the root patch
+# checks that support/validation.py only logs) counts as failing here.
+#
+#   - Pull requests: a comment on the PR, updated in place, that says whether main
+#     already fails validation (with a link to main's issue), which problems are already
+#     on main and so not caused by the PR, and which are new. Only new problems get the
+#     PR's own issue: one per PR ("Validation fails on pull request #N"). It is
+#     closed when a later push to the PR has no new problems, or - on the next report of any run -
+#     once the PR has been closed or merged. (No pull_request_target trigger for that:
+#     it would only be needed for this clean-up.)
+#   - main, releases and manual runs on main: one tracking issue ("Validation fails on
+#     main"). A failing release is marked in the issue.
+#   - Other branches: nothing is reported, the failed run is enough.
+#
+# The validation runs on `pull_request` with a read-only token because it executes the
+# PR's code. This workflow runs afterwards via workflow_run, from the default branch, with
+# permission to write issues - and it never checks out or runs anything from the PR. The
+# artifact was produced by PR code, so it is untrusted data: the PR is looked up through
+# the API, the issue title holds no text from the PR, and the log is only shown inside a
+# code block (no mentions, links or HTML there).
+#
+# In a fork this reports into the fork's own issues; if the fork has issues turned off,
+# it only logs that it couldn't.
+
+on:
+  workflow_run:
+    workflows: ["CI - Validation", "CI - Validation (External)"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: validate-report-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+      # writing the PR comment needs this as well as issues: write
+      pull-requests: write
+    steps:
+      - name: Download results (untrusted data)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: validate-result-*
+          path: ${{ runner.temp }}/result
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # The explainer comes from the default branch (workflow_run always runs there), never
+      # from the PR, so a PR can't change what is reported. Only .github/scripts is needed.
+      - name: Checkout the explainer (default branch)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          path: trusted
+
+      - name: Open, update or close the issue and comment on the PR
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const MAX_LINES = 150;
+
+            // Only our own issues - anybody can paste a marker into an issue
+            async function findIssue(marker) {
+              const issues = await github.paginate(github.rest.issues.listForRepo,
+                { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+              const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(marker));
+              return ours.find(i => i.state === 'open') || ours[0];
+            }
+
+            async function closeIssue(issue, text) {
+              if (!issue || issue.state !== 'open') return;
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: text });
+              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'completed' });
+            }
+
+            // --- Close issues of PRs that were closed or merged since ---
+            const allOurs = await github.paginate(github.rest.issues.listForRepo,
+              { owner, repo, state: 'open', creator: 'github-actions[bot]', per_page: 100 });
+            for (const i of allOurs) {
+              const m = !i.pull_request && i.body && i.body.match(/<!-- validate-report:pr-(\d+) -->/);
+              if (!m) continue;
+              let pr;
+              try { ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: Number(m[1]) })); }
+              catch (e) { if (e.status === 404) continue; throw e; }
+              if (pr.state === 'open') continue;
+              await closeIssue(i,
+                `Pull request #${pr.number} was ${pr.merged ? 'merged' : 'closed'}. Closing.\n\n` +
+                `Pull Request #${pr.number} wurde ${pr.merged ? 'gemergt' : 'geschlossen'}. Wird geschlossen.`);
+            }
+
+            const run = context.payload.workflow_run;
+            const headSha = run.head_sha, short = headSha.slice(0, 7);
+            const defaultBranch = context.payload.repository.default_branch;
+
+            // --- What was validated? ---
+            let marker, title, where, isRelease = false, prNumber = null;
+            if (run.event === 'pull_request') {
+              // Find the PR through the API, never from the artifact
+              const repoId = context.payload.repository.id;
+              for (const p of run.pull_requests || []) {
+                if (p.base && p.base.repo && p.base.repo.id === repoId && p.head && p.head.sha === headSha) prNumber = p.number;
+              }
+              if (!prNumber && run.head_repository) {
+                const pulls = await github.paginate(github.rest.pulls.list, {
+                  owner, repo, state: 'open', per_page: 100,
+                  head: `${run.head_repository.owner.login}:${run.head_branch}` });
+                const match = pulls.find(p => p.head.sha === headSha);
+                if (match) prNumber = match.number;
+              }
+              if (!prNumber) { core.info(`No open PR at ${headSha} - nothing to report`); return; }
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              if (pr.state !== 'open' || pr.head.sha !== headSha) {
+                core.info(`PR #${prNumber} has moved on from ${short} - the newer run will report`);
+                return;
+              }
+              marker = `<!-- validate-report:pr-${prNumber} -->`;
+              title = `Validation fails on pull request #${prNumber}`;
+              where = `pull request #${prNumber} (at ${short})`;
+            } else if (run.event === 'release') {
+              isRelease = true;
+              marker = '<!-- validate-report:main -->';
+              title = 'Validation fails on main';
+              where = `a release (${short})`;
+            } else if ((run.event === 'push' || run.event === 'workflow_dispatch') && run.head_branch === defaultBranch) {
+              marker = '<!-- validate-report:main -->';
+              title = 'Validation fails on main';
+              where = `\`${defaultBranch}\` (at ${short})`;
+            } else {
+              core.info(`${run.event} on ${run.head_branch} - not reported`);
+              return;
+            }
+
+            // --- Main's current problems (from main's report issue, written by this workflow) ---
+            const tmp = process.env.RUNNER_TEMP;
+            const mainIssue = prNumber ? await findIssue('<!-- validate-report:main -->') : null;
+            const mainOpen = mainIssue && mainIssue.state === 'open' ? mainIssue : null;
+            let knownMap = {};
+            if (mainOpen) {
+              const m = mainOpen.body.match(/<!-- validate-known:([A-Za-z0-9+/=]*) -->/);
+              try { if (m) knownMap = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8')); } catch { knownMap = {}; }
+            }
+            fs.writeFileSync(`${tmp}/known.json`, JSON.stringify(knownMap));
+
+            // --- Explain the results (untrusted data; the log is only read as text) ---
+            fs.mkdirSync(`${tmp}/result`, { recursive: true });
+            require('child_process').execFileSync('python3', ['-I',
+              `${process.env.GITHUB_WORKSPACE}/trusted/.github/scripts/explain_validation.py`, `${tmp}/result`,
+              '--json', `${tmp}/explained.json`, '--markdown', `${tmp}/explained.md`,
+              '--known', `${tmp}/known.json`, '--known-ref', mainOpen ? `#${mainOpen.number}` : 'main'],
+              { stdio: 'inherit' });
+            const explained = JSON.parse(fs.readFileSync(`${tmp}/explained.json`, 'utf8'));
+            const problems = fs.readFileSync(`${tmp}/explained.md`, 'utf8');
+            const archs = explained.archs;
+            const found = explained.problems;
+            // A run that failed without any result (timeout, setup error, no artifact)
+            // is still a failure.
+            const noResult = run.conclusion !== 'success' && archs.length === 0;
+            const issue = await findIssue(marker);
+            // On a PR, only problems main doesn't have need the PR's own issue; the ones
+            // main has are tracked in main's issue and named in the PR comment.
+            const needsIssue = noResult || (prNumber ? explained.new_failing : explained.failing);
+
+            // Code block that the log can't break out of: longer fence than any backtick
+            // run in it. Nothing inside is rendered (no mentions, links or HTML).
+            const fence = text => {
+              const longest = Math.max(2, ...(text.match(/`+/g) || []).map(s => s.length));
+              const f = '`'.repeat(longest + 1);
+              return `${f}text\n${text}\n${f}`;
+            };
+            const clean = lines => lines
+              .map(l => String(l).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').slice(0, 300))
+              .join('\n');
+            const logTail = arch => {
+              try {
+                const r = JSON.parse(fs.readFileSync(path.join(tmp, 'result', `validate-result-${arch}`, 'result.json'), 'utf8'));
+                return Array.isArray(r.log_tail) ? r.log_tail.slice(-MAX_LINES) : [];
+              } catch { return []; }
+            };
+
+            // --- The PR's own issue, or main's tracking issue ---
+            let reportIssue = null;
+            if (!needsIssue) {
+              const why = prNumber && explained.failing
+                ? `Only problems that already fail on main remain (#${mainOpen ? mainOpen.number : '?'}) - this pull request adds none. Closing.\n\n` +
+                  `Nur noch Probleme, die auch auf main bestehen - dieser Pull Request fügt keine hinzu. Wird geschlossen.`
+                : `✅ Validation passes again on ${where} ([run](${run.html_url})). Closing.\n\n` +
+                  `✅ Die Validierung besteht wieder auf ${where}. Wird geschlossen.`;
+              await closeIssue(issue, why);
+            } else {
+              const status = a => a.passed
+                ? (a.findings.some(f => f.severity === 'error') ? '❌ problems found (exit code 0)' : '✅ passed')
+                : '❌ failed';
+              // main's issue carries its problems for later PR runs to compare against
+              const known = prNumber ? '' : `<!-- validate-known:${Buffer.from(JSON.stringify(explained.known_map)).toString('base64')} -->\n`;
+              let body = `${marker}\n${known}` +
+                (isRelease ? `> [!CAUTION]\n> **A release is affected.** Validation fails on the released commit.\n\n` : '') +
+                `Automatic report: \`--validate\` fails on ${where} ([run](${run.html_url})). ` +
+                `Updated on every run, closed automatically once validation passes` +
+                (prNumber ? ' (apart from problems main already has) or the pull request is closed.' : '.') + `\n\n` +
+                `<details><summary>Deutsch</summary>\n\n` +
+                `Automatischer Bericht: \`--validate\` schlägt auf ${where} fehl. Unten steht jedes gefundene Problem mit ` +
+                `Erklärung, was es bedeutet und wo es zu beheben ist. Wird bei jedem Lauf aktualisiert und automatisch ` +
+                `geschlossen, sobald die Validierung besteht` +
+                (prNumber ? ' (abgesehen von Problemen, die main schon hat) oder der Pull Request geschlossen wird.' : '.') +
+                `\n</details>\n\n` +
+                (archs.length
+                  ? `| Architecture | Result | Exit code | Problems |\n|---|---|---|---|\n` +
+                    archs.map(a => `| ${a.arch} | ${status(a)} | ${a.exit_code ?? '?'} | ${a.findings.filter(f => f.severity === 'error').length} |`).join('\n') + `\n\n`
+                  : '');
+              if (noResult) {
+                body += `## ❌ No result\n\nThe run ended with \`${run.conclusion}\` before it could report a result ` +
+                        `(timeout, setup error or a crash before validation started). See the [run log](${run.html_url}).\n\n`;
+              }
+              body += problems + '\n';
+              for (const a of archs.filter(a => !a.passed || a.findings.length)) {
+                const tail = logTail(a.arch);
+                if (tail.length) {
+                  body += `<details><summary>${a.arch}: last ${tail.length} log lines</summary>\n\n${fence(clean(tail))}\n\n</details>\n\n`;
+                }
+              }
+              if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${run.html_url}).`;
+
+              try {
+                if (issue) {
+                  await github.rest.issues.update({ owner, repo, issue_number: issue.number, title, body, state: 'open' });
+                  if (issue.state === 'closed' || isRelease) {
+                    await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body:
+                      `⚠️ ${isRelease ? 'A release is affected' : 'Failing again'} (${short}, [run](${run.html_url})) - see the updated description.` });
+                  }
+                  reportIssue = issue.number;
+                } else {
+                  ({ data: { number: reportIssue } } = await github.rest.issues.create({ owner, repo, title, body }));
+                }
+              } catch (e) {
+                // Forks often have issues turned off (410).
+                if (e.status === 410) { core.warning('Issues are turned off in this repository - nothing reported'); return; }
+                throw e;
+              }
+            }
+            if (!prNumber) return;
+
+            // --- PR comment: which problems main already has, which are new here ---
+            // One comment per PR, updated in place. Written when main or the PR has a
+            // problem, and kept up to date once it exists.
+            const COMMENT_MARKER = '<!-- validate-report:pr-comment -->';
+            const comments = await github.paginate(github.rest.issues.listComments,
+              { owner, repo, issue_number: prNumber, per_page: 100 });
+            const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body && c.body.includes(COMMENT_MARKER));
+            if (!mainOpen && !needsIssue && !existing) return;
+
+            const errs = found.filter(f => f.severity === 'error');
+            const onMain = errs.filter(f => f.known);
+            const fresh = errs.filter(f => !f.known);
+            const mainProblems = Object.keys(knownMap).length;
+            const line = f => `- ${f.title}`;
+            let comment = `${COMMENT_MARKER}\n### Validation (\`--validate\`) at ${short}\n\n`;
+            if (mainOpen) {
+              comment += `> [!WARNING]\n> **\`main\` already fails validation** - see #${mainOpen.number}` +
+                (mainProblems ? ` (${mainProblems} known problem(s))` : '') + `. Those failures are not caused by this pull request.\n\n`;
+            }
+            if (onMain.length) {
+              comment += `**Already on main, not caused by this PR (${onMain.length}):**\n\n${onMain.map(line).join('\n')}\n\n`;
+            }
+            if (fresh.length || noResult) {
+              comment += `**❌ New in this PR (${fresh.length || 'no result'}):** explained in ` +
+                (reportIssue ? `#${reportIssue}` : `the [run](${run.html_url})`) + `\n\n${fresh.map(line).join('\n')}\n\n`;
+            } else if (mainOpen && !explained.failing && mainProblems) {
+              comment += `✅ **This PR passes** - it seems to fix the problems from #${mainOpen.number}.\n\n`;
+            } else {
+              comment += `✅ **This PR adds no validation problems.**\n\n`;
+            }
+            comment += `<sub>Updated automatically on every run ([latest run](${run.html_url})).</sub>\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              (mainOpen ? `\`main\` schlägt bei der Validierung bereits fehl (#${mainOpen.number}); diese Fehler stammen nicht aus diesem Pull Request. ` : '') +
+              (fresh.length || noResult ? `Neue Probleme aus diesem Pull Request stehen in ${reportIssue ? `#${reportIssue}` : 'dem Lauf'}.` : 'Dieser Pull Request fügt keine Validierungsprobleme hinzu.') +
+              `\n</details>`;
+
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: comment });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: comment });
+            }
