@@ -147,6 +147,7 @@ jobs:
                 `- \`cryptex-unpack-alias\`: a tool that unpacks Safari Cryptex packages gets BuildManifest paths aliased to another model.\n` +
                 `- \`unreviewed-spoof\`: a process gets the spoofed BORD only because its name starts like an entry of the kext's list. Check it and add it to \`.github/t2tahoefixup-spoof-reviewed.txt\`, or get the list fixed.\n` +
                 `- \`policy-gate-fail-open\`: with an unreadable AppleSecureBootPolicy, \`-t2tahoeforce\` still turns the BORD spoof on, although AppleImage4 only relaxes the BORD check under No Security.\n` +
+                `- \`msu-source-manifest-patched\`: the kext patches the installed system's BuildManifest.plist that incremental macOS updates hash-check, so updates fail with MSU_ERR_CONTENT_HASHES (21) (\"SHA-256 mismatch for …/source/boot/BuildManifest.plist\").\n` +
                 `- \`source-version\` / \`source-binary-mismatch\` / \`no-cryptex-found\`: the check couldn't test what ships, so its other results can't be trusted.`;
             }
             if (fixed.length) body += `\n\n<details><summary>🎉 Fixed by this PR - ${fixed.length} risk(s) that are on <code>main</code></summary>\n\n${rows(fixed)}\n</details>`;

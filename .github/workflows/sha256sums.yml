@@ -5,7 +5,8 @@ name: Publish SHA256SUMS
 #
 # GitHub fires no event when an asset is uploaded, only when the release itself is
 # published or edited. So this runs on these paths:
-#   1. when "CI - Build BridgePatcher" (build-release.yml) finishes a release build.
+#   1. when "CI - Build BridgePatcher" (build-release.yml) finishes a release build
+#      that uploaded its packages, also through the x64 fallback (see build-uploaded).
 #      That build is started by the same "published" event and uploads the packages,
 #      so the release events themselves fire long before the packages exist (the build
 #      waits for its gate and a macOS runner first) and aren't used for publishing.
@@ -69,15 +70,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # After a release build: did it upload its packages? The run's conclusion can't tell.
+  # When the arm64 build is cancelled (or fails) and the x64 fallback builds and uploads
+  # everything, the run still ends as "failure" or "cancelled", because only a failure
+  # of the arm64 job is ignored (continue-on-error), not a cancellation. So the jobs of
+  # that run attempt are checked: a build job whose "Upload packages to Release" step
+  # succeeded means the packages are on the release. A successful run also counts (the
+  # build may have been skipped because the release already had its packages).
+  build-uploaded:
+    name: Check if the release build uploaded its packages
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read   # list the jobs of the build run
+    outputs:
+      uploaded: ${{ steps.check.outputs.uploaded }}
+    steps:
+      - name: Check the build run's jobs
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          if [ "$CONCLUSION" = "success" ]; then
+            echo "Build run $RUN_ID succeeded."
+            echo "uploaded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          UPLOADED_BY="$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(any(.steps[]?; .name == "Upload packages to Release" and .conclusion == "success")) | .name')"
+          if [ -n "$UPLOADED_BY" ]; then
+            echo "Build run $RUN_ID ended as $CONCLUSION, but its packages were uploaded by: $UPLOADED_BY"
+            echo "uploaded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Build run $RUN_ID ended as $CONCLUSION and no job uploaded packages - nothing to hash."
+            echo "uploaded=false" >> "$GITHUB_OUTPUT"
+          fi
+
   sha256sums:
     # On push only the all-releases job runs (no downloads needed). After a build, only
-    # a successful release build has uploaded packages to hash; a failed one takes the
-    # release down (build-release.yml).
+    # a release build that uploaded its packages has something to hash (see
+    # build-uploaded above); a build that didn't takes the release down (build-release.yml).
+    needs: build-uploaded
     if: >-
-      github.event_name != 'push' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'release' &&
-        github.event.workflow_run.conclusion == 'success'))
+      always() && github.event_name != 'push' &&
+      (github.event_name != 'workflow_run' || needs.build-uploaded.outputs.uploaded == 'true')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

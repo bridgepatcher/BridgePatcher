@@ -22,6 +22,16 @@ Checks, each turned on by its own option:
                             Workaround). AppleImage4 only relaxes the BORD check
                             under "No Security", so a spoofed BORD under an
                             unknown policy can fail Cryptex/Image4 checks.
+    msu-source-manifest-patched
+                            incremental (delta) macOS updates check the SHA-256
+                            of the installed system's BuildManifest.plist (the
+                            copy under softwareupdate.*/source/) before they
+                            apply. The kext patches BuildManifest.plist for
+                            UpdateBrainService, so ensureManifestPatched() must
+                            skip these paths through isHashVerifiedManifestPath()
+                            (src/t2_manifest.cpp, tested with
+                            t2tahoefixup_hashguard.cpp). Otherwise the update
+                            fails with MSU_ERR_CONTENT_HASHES (21).
 
   --scan DIR ...  (a macOS installation, on a macOS runner)
     The kext's process matching (src/t2_manifest.cpp, compiled with
@@ -140,6 +150,17 @@ RISKY_BOOT_ARGS = {
     "-t2acmfallback": "replaces the T2's hardware SEP/credential handling in AppleCredentialManager with a software fallback "
                       "(off by default so the real SEP stays active)",
 }
+
+# BuildManifest.plist copies that MobileSoftwareUpdate hash-checks before an
+# incremental update. The first one is from a failed 25G342 -> 25G429 update on a
+# Macmini8,1 ("SHA-256 mismatch for <path>", MSU_ERR_CONTENT_HASHES (21)); the
+# second is the Recovery mount form used in T2TahoeFixup's tests/test_manifest.cpp.
+HASH_VERIFIED_MANIFEST_PATHS = [
+    "/System/Volumes/Update/softwareupdate.4007.wtDvSK/source/boot/BuildManifest.plist",
+    "/Volumes/Update/softwareupdate.304/source/boot/BuildManifest.plist",
+]
+HASH_GUARD = "isHashVerifiedManifestPath"
+ENSURE_PATCHED_RE = re.compile(r"\bbool\s+ensureManifestPatched\s*\([^)]*\)\s*\{")
 
 # Unpack Safari Cryptex (downlevel) packages. Aliasing a BuildManifest path to
 # the spoof target while they run puts the wrong model's files in place.
@@ -297,10 +318,52 @@ class TreeCheck:
                         "and the EFI builder writes -t2tahoeforce (T2 Installer Workaround). AppleImage4 only relaxes the BORD check "
                         "under No Security (0x00), so with an unknown policy the spoofed BORD can fail Cryptex/Image4 checks")
 
+        self.check_hash_verified_manifest()
+
         for arg, why in RISKY_BOOT_ARGS.items():
             places = builder_writes_boot_arg(self.root, arg)
             if places:
                 self.report("risky-boot-arg", arg, f"the EFI builder writes it ({', '.join(places)}): it {why}")
+
+    def check_hash_verified_manifest(self) -> None:
+        vfs = self.source / "src" / "t2_vfs.cpp"
+        text = vfs.read_text(encoding="utf-8") if vfs.is_file() else ""
+        match = ENSURE_PATCHED_RE.search(text)
+        if not match:
+            self.notes.append("ensureManifestPatched() not found in src/t2_vfs.cpp - msu-source-manifest-patched wasn't checked")
+            return
+        body = text[match.end():]
+        end = body.find("\n}")
+        body = re.sub(r"//[^\n]*", "", body[:end] if end >= 0 else body)
+        guard, patch = re.search(rf"\b{HASH_GUARD}\s*\(", body), body.find("autoPatchBuildManifest(")
+        if not guard or (patch >= 0 and guard.start() > patch):
+            self.report("msu-source-manifest-patched", f"{self.subject} ensureManifestPatched",
+                        "the kext patches every BuildManifest.plist UpdateBrainService opens, including the installed system's "
+                        "copy under softwareupdate.*/source/ that incremental macOS updates hash-check, so they fail with "
+                        "MSU_ERR_CONTENT_HASHES (21) (\"SHA-256 mismatch for .../source/boot/BuildManifest.plist\"). "
+                        f"It has to call {HASH_GUARD}(targetPath) before autoPatchBuildManifest() and skip those paths")
+            return
+
+        harness = self.workdir / "hashguard"
+        build = subprocess.run(
+            [compiler(), "-std=c++17", "-O1", "-Wall", "-Wextra", f"-I{self.source / 'src'}",
+             str(self.source / "src" / "t2_manifest.cpp"), str(Path(__file__).resolve().parent / "t2tahoefixup_hashguard.cpp"),
+             "-o", str(harness)],
+            capture_output=True, text=True, timeout=300, check=False,
+        )
+        if build.returncode != 0:
+            self.report("msu-source-manifest-patched", f"{self.subject} {HASH_GUARD}",
+                        "must be declared in t2_manifest.hpp and defined in t2_manifest.cpp so it can be tested; "
+                        f"building it failed: {tail(build.stderr)}")
+            return
+        output = subprocess.run([str(harness)], input="\n".join(HASH_VERIFIED_MANIFEST_PATHS) + "\n",
+                                capture_output=True, text=True, check=True, timeout=300).stdout
+        skipped = {line.split("\t", 1)[1] for line in output.splitlines() if line.startswith("1\t")}
+        for path in HASH_VERIFIED_MANIFEST_PATHS:
+            if path not in skipped:
+                self.report("msu-source-manifest-patched", path,
+                            f"{HASH_GUARD}() returns false, so the kext patches a BuildManifest.plist that incremental "
+                            "macOS updates hash-check")
 
     # --- --scan -----------------------------------------------------------
     def check_processes(self, scanned: dict, scan_requested: bool) -> None:

@@ -57,6 +57,7 @@ on:
       - ".github/t2tahoefixup-spoof-reviewed.txt"
       - ".github/scripts/check_t2tahoefixup_panics.py"
       - ".github/scripts/t2tahoefixup_procmatch.cpp"
+      - ".github/scripts/t2tahoefixup_hashguard.cpp"
       - ".github/workflows/t2tahoefixup-panic-check.yml"
   push:
     branches: [main]
@@ -68,6 +69,7 @@ on:
       - ".github/t2tahoefixup-spoof-reviewed.txt"
       - ".github/scripts/check_t2tahoefixup_panics.py"
       - ".github/scripts/t2tahoefixup_procmatch.cpp"
+      - ".github/scripts/t2tahoefixup_hashguard.cpp"
       - ".github/workflows/t2tahoefixup-panic-check.yml"
   release:
     types: [published]
