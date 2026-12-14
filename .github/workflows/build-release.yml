@@ -10,6 +10,16 @@ on:
 permissions:
   contents: write
 
+# macOS runners are limited and GitHub has no job priority, so a pile of nightly builds
+# could keep a release build waiting for hours. Nightlies (push, manual run) therefore
+# replace each other per branch: a newer push cancels the older nightly of the same
+# branch. Release builds get a group per tag and are never cancelled; when one starts,
+# the make-room job below also cancels every other nightly that is still waiting or
+# running, so the release gets the next free macOS runner.
+concurrency:
+  group: build-${{ github.event_name == 'release' && format('release-{0}', github.event.release.tag_name) || format('nightly-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
 jobs:
   # Nothing is built, signed or uploaded while a license or attribution violation or
   # malware is present (see build-gate.yml). The gate opens again once it is fixed.
@@ -20,13 +30,68 @@ jobs:
       contents: read
       issues: read
 
+  # Release builds only: cancel the nightly builds of this workflow that are still queued
+  # or running, so they don't hold the macOS runners while the release waits. Never fails
+  # the release; if a nightly can't be cancelled, it's only logged.
+  make-room:
+    name: Cancel nightly builds for the release
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # cancel workflow runs
+    steps:
+      - name: Cancel waiting and running nightly builds
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            let workflowId;
+            try {
+              const run = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: context.runId });
+              workflowId = run.data.workflow_id;
+            } catch (e) {
+              core.warning(`Couldn't look up this workflow, no nightly builds cancelled: ${e.message}`);
+              return;
+            }
+
+            const cancelled = [];
+            for (const status of ['requested', 'waiting', 'pending', 'queued', 'in_progress']) {
+              let runs = [];
+              try {
+                runs = await github.paginate(github.rest.actions.listWorkflowRuns,
+                  { owner, repo, workflow_id: workflowId, status, per_page: 100 });
+              } catch (e) {
+                core.warning(`Couldn't list ${status} runs: ${e.message}`);
+                continue;
+              }
+              for (const r of runs) {
+                // Other release builds keep running; only nightlies (push, manual run) go.
+                if (r.id === context.runId || r.event === 'release') continue;
+                try {
+                  await github.rest.actions.cancelWorkflowRun({ owner, repo, run_id: r.id });
+                  cancelled.push(`- [#${r.run_number}](${r.html_url}) (${r.event}, ${status}, ${r.head_branch || r.head_sha.slice(0, 7)})`);
+                } catch (e) {
+                  core.warning(`Couldn't cancel nightly run ${r.id}: ${e.message}`);
+                }
+              }
+            }
+
+            core.info(`Cancelled ${cancelled.length} nightly build(s).`);
+            if (cancelled.length) {
+              await core.summary.addRaw(['### Nightly builds cancelled for this release', '',
+                ...cancelled].join('\n')).write();
+            }
+
   # Builds on the arm64 runner first. If that fails (and the gate passed, so there are no
   # violations), build-x64 below retries the same steps on the Intel runner of the same
   # macOS version. Keep both runs-on labels on the same macOS version when bumping it.
   # The committed .bridgepatcher-venv is universal2, so it runs on both architectures.
   build:
     name: Build BridgePatcher
-    needs: gate
+    # make-room is skipped for nightlies, so only the gate decides whether to build.
+    needs: [gate, make-room]
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
     runs-on: macos-15
     permissions: &build-permissions
       contents: write      # upload the packages to the release
