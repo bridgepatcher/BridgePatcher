@@ -122,16 +122,25 @@ class PatcherValidation:
             else:
                 logging.info(f"Validation succeeded for model: {self.constants.computer.real_model}")
 
-    def _validate_root_patch_files(self, major_kernel: int, minor_kernel: int) -> None:
-        patch_type_merge_exempt = ["MechanismPlugins", "ModulePlugins"]
-        patchset = HardwarePatchsetDetection(self.constants, xnu_major=major_kernel, xnu_minor=minor_kernel, validation=True).patches
+    def _root_patch_matrix(self) -> list:
+        """
+        (major, minor) kernel versions the root patch files are checked against
+        Also used by .github/scripts/patchset_references.py
+        """
+        # Full loop coverage 0-10 for every supported OS version
+        return [
+            (supported_os, i)
+            for supported_os in [os_data.os_data.big_sur, os_data.os_data.monterey, os_data.os_data.ventura, os_data.os_data.sonoma, os_data.os_data.sequoia, os_data.os_data.tahoe]
+            for i in range(0, 11)
+        ]
 
+    def _root_patch_source_files(self, patchset: dict):
+        """
+        Yields (install_type, install_directory, install_file, source_file) for every
+        PatcherSupportPkg file a patchset installs
+        Also used by .github/scripts/patchset_references.py
+        """
         for patch_core in patchset:
-            for install_type in patchset[patch_core]:
-                if install_type not in PatchType:
-                    logging.error(f"Unknown PatchType: {install_type}")
-                    sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, den Unknown PatchType-Fehler zu umgehen
-
             for install_type in [PatchType.OVERWRITE_SYSTEM_VOLUME, PatchType.OVERWRITE_DATA_VOLUME, PatchType.MERGE_SYSTEM_VOLUME, PatchType.MERGE_DATA_VOLUME]:
                 if install_type in patchset[patch_core]:
                     for install_directory in patchset[patch_core][install_type]:
@@ -144,28 +153,41 @@ class PatcherValidation:
 
                             # SECURITY: Use pathlib to resolve paths correctly
                             source_file = Path(self.constants.payload_local_binaries_root_path) / patchset[patch_core][install_type][install_directory][install_file] / install_directory.lstrip("/") / install_file
-                            if not source_file.exists():
-                                logging.error(f"Failed to find source file: {source_file}")
-                                sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, dieses Fehler zu umgehen, um Kernel Panics auszulösen beziehungsweise DoS-Angriffe zu starten
+                            yield install_type, install_directory, install_file, source_file
 
-                            if install_type in [PatchType.OVERWRITE_SYSTEM_VOLUME, PatchType.OVERWRITE_DATA_VOLUME]:
-                                if install_file.endswith(".framework"):
-                                    logging.error(f"{install_file} used with {install_type} - framework overwrite is prohibited.")
-                                    sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, dieses Fehler zu umgehen, um der Framework zu überschreiben trotz dieses Fehler, um DoS-Angriffe zu starten
-                            elif install_type in [PatchType.MERGE_SYSTEM_VOLUME, PatchType.MERGE_DATA_VOLUME]:
-                                # A version folder of a framework (e.g. OpenCL.framework/Versions/A) may be merged too,
-                                # but only a real folder, never a single file or a symlink
-                                framework_version_folder = (
-                                    install_directory.rstrip("/").endswith(".framework/Versions")
-                                    and source_file.is_dir()
-                                    and not source_file.is_symlink()
-                                )
-                                if not install_file.endswith(".framework") and install_file not in patch_type_merge_exempt and not framework_version_folder:
-                                    logging.error(f"{install_file} used with {install_type} - non-framework merge is prohibited.")
-                                    sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, nicht-Framework merges zu machen und dieses Fehler zu umgehen
+    def _validate_root_patch_files(self, major_kernel: int, minor_kernel: int) -> None:
+        patch_type_merge_exempt = ["MechanismPlugins", "ModulePlugins"]
+        patchset = HardwarePatchsetDetection(self.constants, xnu_major=major_kernel, xnu_minor=minor_kernel, validation=True).patches
 
-                            if self.verify_unused_files and str(source_file) not in self.active_patchset_files:
-                                self.active_patchset_files.append(str(source_file))
+        for patch_core in patchset:
+            for install_type in patchset[patch_core]:
+                if install_type not in PatchType:
+                    logging.error(f"Unknown PatchType: {install_type}")
+                    sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, den Unknown PatchType-Fehler zu umgehen
+
+        for install_type, install_directory, install_file, source_file in self._root_patch_source_files(patchset):
+            if not source_file.exists():
+                logging.error(f"Failed to find source file: {source_file}")
+                sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, dieses Fehler zu umgehen, um Kernel Panics auszulösen beziehungsweise DoS-Angriffe zu starten
+
+            if install_type in [PatchType.OVERWRITE_SYSTEM_VOLUME, PatchType.OVERWRITE_DATA_VOLUME]:
+                if install_file.endswith(".framework"):
+                    logging.error(f"{install_file} used with {install_type} - framework overwrite is prohibited.")
+                    sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, dieses Fehler zu umgehen, um der Framework zu überschreiben trotz dieses Fehler, um DoS-Angriffe zu starten
+            elif install_type in [PatchType.MERGE_SYSTEM_VOLUME, PatchType.MERGE_DATA_VOLUME]:
+                # A version folder of a framework (e.g. OpenCL.framework/Versions/A) may be merged too,
+                # but only a real folder, never a single file or a symlink
+                framework_version_folder = (
+                    install_directory.rstrip("/").endswith(".framework/Versions")
+                    and source_file.is_dir()
+                    and not source_file.is_symlink()
+                )
+                if not install_file.endswith(".framework") and install_file not in patch_type_merge_exempt and not framework_version_folder:
+                    logging.error(f"{install_file} used with {install_type} - non-framework merge is prohibited.")
+                    sys.exit(3) # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, nicht-Framework merges zu machen und dieses Fehler zu umgehen
+
+            if self.verify_unused_files and str(source_file) not in self.active_patchset_files:
+                self.active_patchset_files.append(str(source_file))
 
         logging.info(f"Validating against Darwin {major_kernel}.{minor_kernel}")
         plist_name = f"{Path(constants.ROOT_PATCH_MANIFEST_NAME).stem}-{major_kernel}.{minor_kernel}.plist"
@@ -227,10 +249,8 @@ class PatcherValidation:
             logging.error("Failed to mount Universal-Binaries.dmg") # <- behebt eine Sicherheitslücke, die erlaubt Angreifern, dieses Fehler zu umgehen
             sys.exit(3)
         try:
-            # Full loop coverage 0-10 for every supported OS version
-            for supported_os in [os_data.os_data.big_sur, os_data.os_data.monterey, os_data.os_data.ventura, os_data.os_data.sonoma, os_data.os_data.sequoia, os_data.os_data.tahoe]:
-                for i in range(0, 11):
-                    self._validate_root_patch_files(supported_os, i)
+            for major_kernel, minor_kernel in self._root_patch_matrix():
+                self._validate_root_patch_files(major_kernel, minor_kernel)
 
             logging.info("Validating SNB Board ID patcher")
             self.constants.computer.reported_board_id = "Mac-7BA5B2DFE22DDD8C"
