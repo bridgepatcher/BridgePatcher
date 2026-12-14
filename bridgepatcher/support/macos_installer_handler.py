@@ -8,6 +8,7 @@ import plistlib
 import tempfile
 import subprocess
 import re
+import os
 
 from pathlib import Path
 
@@ -195,8 +196,47 @@ class InstallerCreation():
         if erase_command is None:
             return False
 
-        additional_args = ""
         script_location = Path(tmp_location) / Path("Installer.sh")
+
+        prepared = self._prepare_createinstallmedia(installer_path)
+        if prepared is None:
+            return False
+        createinstallmedia_path, extra_args = prepared
+
+        additional_args = ""
+        if extra_args:
+            additional_args = f" --applicationpath '{extra_args[1]}'"
+
+        if script_location.exists():
+            script_location.unlink()
+        script_location.touch()
+
+        with script_location.open("w") as script:
+            script.write(f'''#!/bin/bash
+erase_disk='{erase_command}'
+if $erase_disk; then
+    "{createinstallmedia_path}" --volume /Volumes/BridgePatcher-Installer --nointeraction{additional_args}
+fi
+            ''')
+        if Path(script_location).exists():
+            return True
+        return False
+
+
+    def _prepare_createinstallmedia(self, installer_path: str):
+        """
+        Copy the installer into our temp directory and verify createinstallmedia
+
+        Shared by USB installer creation (Installer.sh) and installer image (ISO) creation
+
+        Parameters:
+            installer_path (str): Path to 'Install macOS *.app'
+
+        Returns:
+            tuple: (path to createinstallmedia, list of extra createinstallmedia arguments), None on failure
+        """
+
+        extra_args = []
 
         # Due to a bug in createinstallmedia, running from '/Applications' may sometimes error:
         #   'Failed to extract AssetData/boot/Firmware/Manifests/InstallerBoot/*'
@@ -221,7 +261,7 @@ class InstallerCreation():
             if space_available < space_needed:
                 logging.info("Not enough free space to create installer.sh")
                 logging.info(f"{utilities.human_fmt(space_available)} available, {utilities.human_fmt(space_needed)} required")
-                return False
+                return None
 
         subprocess.run(generate_copy_arguments(installer_path, ia_tmp))
 
@@ -229,13 +269,13 @@ class InstallerCreation():
         installer_path = Path(ia_tmp) / Path(Path(installer_path).name)
         if not Path(installer_path).exists():
             logging.info(f"Failed to copy installer to {ia_tmp}")
-            return False
+            return None
 
         # Verify code signature before executing
         createinstallmedia_path = str(Path(installer_path) / Path("Contents/Resources/createinstallmedia"))
         if subprocess.run(["/usr/bin/codesign", "-v", "-R=anchor apple", createinstallmedia_path]).returncode != 0:
             logging.info("Installer has broken code signature")
-            return False
+            return None
 
         plist_path = str(Path(installer_path) / Path("Contents/Info.plist"))
         if Path(plist_path).exists():
@@ -245,22 +285,9 @@ class InstallerCreation():
                 platform_version = platform_version.split(".")[0]
                 if platform_version[0] == "10":
                     if int(platform_version[1]) < 13:
-                        additional_args = f" --applicationpath '{installer_path}'"
+                        extra_args = ["--applicationpath", str(installer_path)]
 
-        if script_location.exists():
-            script_location.unlink()
-        script_location.touch()
-
-        with script_location.open("w") as script:
-            script.write(f'''#!/bin/bash
-erase_disk='{erase_command}'
-if $erase_disk; then
-    "{createinstallmedia_path}" --volume /Volumes/BridgePatcher-Installer --nointeraction{additional_args}
-fi
-            ''')
-        if Path(script_location).exists():
-            return True
-        return False
+        return createinstallmedia_path, extra_args
 
 
     def _generate_erase_command(self, disk: str, partition: dict = None):
@@ -398,6 +425,253 @@ fi
             })
 
         return list_disks
+
+
+class InstallerImageCreation:
+    """
+    Create a macOS installer image (.iso) instead of flashing a USB drive
+
+    Steps:
+    - Create and attach an empty sparse disk image (GPT, HFS+), no root needed
+    - Run createinstallmedia on the attached volume (root)
+    - Caller may add extra packages (AutoPkg, KDK, Metallib) while it is attached
+    - Detach, shrink and convert to a raw disk image (UDTO), saved as .iso
+
+    The resulting .iso is a raw GPT disk image (what 'hdiutil convert -format UDTO' writes),
+    not an ISO 9660 / El Torito image. Virtual machines boot it and it can be written to a USB drive.
+
+    No disk of the user is ever erased: createinstallmedia only touches the attached image.
+    """
+
+    # Extra room on top of the createinstallmedia minimum for AutoPkg, KDK and Metallib
+    EXTRA_IMAGE_SIZE: int = 3 * 1024 * 1024 * 1024  # 3 GiB
+
+    def __init__(self, installer: dict, output_path: str) -> None:
+        self.installer: dict = installer
+        self.output_path: Path = Path(output_path)
+
+        self.work_dir:     Path = None
+        self.sparse_image: Path = None
+        self.whole_disk:   str  = None   # ex. disk6
+        self.partition:    str  = None   # ex. disk6s1, volume createinstallmedia writes to
+        self.mount_point:  str  = None
+
+        self.error_msg: str = ""
+
+
+    @staticmethod
+    def default_file_name(installer: dict) -> str:
+        """
+        File name for the installer image, ex. 'Install macOS Tahoe 26.1 (25B78).iso'
+        Only keeps characters that are safe in a file name
+        """
+        name = f"{installer['Short Name']} {installer['Version']} ({installer['Build']})"
+        name = re.sub(r"[^A-Za-z0-9 ._()-]", "", name).strip(" .")
+        if not re.search(r"[A-Za-z0-9]", name):
+            name = "macOS Installer"
+        return name + ".iso"
+
+
+    def image_size(self) -> int:
+        min_size, _ = min_installer_size(self.installer["OS"])
+        return min_size + self.EXTRA_IMAGE_SIZE
+
+
+    def space_needed(self) -> int:
+        """
+        Free space needed next to the output file:
+        the filled sparse image while building, plus the shrunk .iso next to it
+        Both are roughly the size of the installer plus the extra packages
+        """
+        installer_size = 0
+        try:
+            for file in Path(self.installer["Path"]).rglob("*"):
+                if file.is_file() and not file.is_symlink():
+                    installer_size += file.stat().st_size
+        except OSError as e:
+            logging.warning(f"Could not determine installer size, assuming the maximum image size: {e}")
+            installer_size = 0
+
+        if installer_size == 0:
+            return self.image_size() * 2
+        return min(installer_size + self.EXTRA_IMAGE_SIZE, self.image_size()) * 2
+
+
+    def has_enough_space(self) -> bool:
+        space_available = utilities.get_free_space(str(self.output_path.parent))
+        if space_available < self.space_needed():
+            self.error_msg = f"Not enough free space at '{self.output_path.parent}': {utilities.human_fmt(space_available)} available, {utilities.human_fmt(self.space_needed())} required"
+            logging.error(self.error_msg)
+            return False
+        return True
+
+
+    def create_and_attach(self) -> bool:
+        """
+        Create an empty sparse image next to the output file and attach it
+
+        Returns:
+            bool: True if successful, False otherwise
+        """
+        if not self.has_enough_space():
+            return False
+
+        # Same volume as the output, so the final conversion doesn't cross volumes
+        self.work_dir = Path(tempfile.mkdtemp(prefix=".BridgePatcher-ISO-", dir=str(self.output_path.parent)))
+        self.sparse_image = self.work_dir / "Installer.sparseimage"
+
+        size_mb = self.image_size() // (1024 * 1024)
+        logging.info(f"Creating {size_mb} MB sparse image at {self.sparse_image}")
+        result = subprocess.run(
+            [
+                "/usr/bin/hdiutil", "create",
+                "-size", f"{size_mb}m",
+                "-type", "SPARSE",
+                "-fs", "HFS+J",
+                "-layout", "GPTSPUD",
+                "-volname", "BridgePatcher-Installer",
+                str(self.sparse_image)
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False
+        )
+        if result.returncode != 0:
+            self.error_msg = "Failed to create disk image"
+            logging.error(self.error_msg)
+            subprocess_wrapper.log(result)
+            return False
+
+        logging.info("Attaching disk image")
+        result = subprocess.run(
+            ["/usr/bin/hdiutil", "attach", str(self.sparse_image), "-nobrowse", "-noverify", "-noautoopen", "-owners", "off", "-plist"],
+            capture_output=True, check=False
+        )
+        if result.returncode != 0:
+            self.error_msg = "Failed to attach disk image"
+            logging.error(self.error_msg)
+            subprocess_wrapper.log(result)
+            return False
+
+        try:
+            entities = plistlib.loads(result.stdout)["system-entities"]
+        except (plistlib.InvalidFileException, KeyError, ValueError) as e:
+            self.error_msg = f"Failed to parse hdiutil attach output: {e}"
+            logging.error(self.error_msg)
+            return False
+
+        return self._parse_attached_entities(entities)
+
+
+    def _parse_attached_entities(self, entities: list) -> bool:
+        """
+        Find the whole disk and the mounted HFS+ partition of the attached image
+        """
+        for entity in entities:
+            dev_entry = entity.get("dev-entry", "")
+            match = re.fullmatch(r"/dev/(disk[0-9]+)", dev_entry)
+            if match:
+                self.whole_disk = match.group(1)
+            match = re.fullmatch(r"/dev/(disk[0-9]+s[0-9]+)", dev_entry)
+            if match and entity.get("mount-point"):
+                self.partition = match.group(1)
+                self.mount_point = entity["mount-point"]
+
+        if self.whole_disk is None or self.partition is None or not self.partition.startswith(self.whole_disk + "s"):
+            self.error_msg = "Could not find the attached disk image volume"
+            logging.error(self.error_msg)
+            return False
+
+        logging.info(f"Disk image attached as {self.whole_disk}, volume {self.partition} at {self.mount_point}")
+        return True
+
+
+    def run_createinstallmedia(self) -> tuple:
+        """
+        Run createinstallmedia on the attached image volume
+
+        Returns:
+            tuple: (success, output)
+        """
+        prepared = InstallerCreation()._prepare_createinstallmedia(self.installer["Path"])
+        if prepared is None:
+            self.error_msg = "Failed to prepare the macOS installer (copy or code signature check failed)"
+            return False, ""
+        createinstallmedia_path, extra_args = prepared
+
+        args = [createinstallmedia_path, "--volume", self.mount_point, "--nointeraction"] + extra_args
+        logging.info(f"Running createinstallmedia on {self.mount_point}")
+        result = subprocess_wrapper.run_as_root(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        output = result.stdout if isinstance(result.stdout, str) else (result.stdout or b"").decode("utf-8", errors="replace")
+
+        if "Install media now available at" not in output:
+            self.error_msg = "createinstallmedia failed"
+            logging.error(self.error_msg)
+            logging.error(output)
+            return False, output
+
+        logging.info("Install media created in disk image")
+        return True, output
+
+
+    def detach(self) -> bool:
+        if self.whole_disk is None:
+            return True
+        for args in (["/usr/bin/hdiutil", "detach", f"/dev/{self.whole_disk}"], ["/usr/bin/hdiutil", "detach", f"/dev/{self.whole_disk}", "-force"]):
+            result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+            if result.returncode == 0:
+                self.whole_disk = None
+                return True
+            logging.warning(f"Failed to detach {self.whole_disk}")
+            subprocess_wrapper.log(result)
+        self.error_msg = f"Failed to detach disk image ({self.whole_disk})"
+        return False
+
+
+    def finalize(self) -> bool:
+        """
+        Detach, shrink and convert the sparse image into the output .iso
+        """
+        if not self.detach():
+            return False
+
+        # Shrinking is optional, the image is only larger without it
+        logging.info("Shrinking disk image")
+        result = subprocess.run(["/usr/bin/hdiutil", "resize", "-sectors", "min", str(self.sparse_image)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        if result.returncode != 0:
+            logging.warning("Failed to shrink disk image, continuing with full size image")
+            subprocess_wrapper.log(result)
+
+        cdr_path = self.work_dir / "Installer.cdr"
+        logging.info("Converting disk image to .iso")
+        result = subprocess.run(
+            ["/usr/bin/hdiutil", "convert", str(self.sparse_image), "-format", "UDTO", "-o", str(cdr_path)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False
+        )
+        if result.returncode != 0 or not cdr_path.exists():
+            self.error_msg = "Failed to convert disk image"
+            logging.error(self.error_msg)
+            subprocess_wrapper.log(result)
+            return False
+
+        os.replace(cdr_path, self.output_path)
+        os.chmod(self.output_path, 0o644)
+        logging.info(f"Installer image saved to {self.output_path}")
+        return True
+
+
+    def cleanup(self) -> None:
+        """
+        Detach (if still attached) and remove the working directory
+        Safe to call on both success and failure
+        """
+        if self.whole_disk is not None:
+            self.detach()
+        if self.work_dir is not None and self.work_dir.exists():
+            try:
+                shutil.rmtree(self.work_dir)
+            except OSError as e:
+                logging.warning(f"Failed to remove {self.work_dir}: {e}")
+                return
+            self.work_dir = None
 
 
 class LocalInstallerCatalog:

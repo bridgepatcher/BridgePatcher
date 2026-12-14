@@ -19,7 +19,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from typosquat_watch import (copied_commit, describe_copy, fingerprints, fold, get,
+from typosquat_watch import (copied_commit, describe_copy, fingerprints, fold, fork_of_own_repo, get,
                              NOT_AFFILIATED, request, shared_history, summary)  # noqa: E402
 from typosquat_sites import DOWNLOAD_EXT, UA, fetch, rdap  # noqa: E402
 
@@ -130,6 +130,11 @@ def scan_repos(owner, root, shas, tracked):
             source = (cand.get("source") or {}).get("full_name", "")
             if cand.get("fork") and source.lower() == root:
                 continue  # a normal fork of this project
+            own_fork = fork_of_own_repo(cand, {owner.lower()})
+            if own_fork:
+                # A fork of another of our repositories (e.g. the website): named like the project as a fork
+                harmless[key] = f"a fork of {own_fork}, one of this project's own repositories"
+                continue
             in_meta = mentions(f"{cand['name']} {cand.get('description') or ''}")
             text = readme(full)
             in_readme = mentions(text)

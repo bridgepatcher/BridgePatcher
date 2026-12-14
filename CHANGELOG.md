@@ -1,4 +1,27 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2003000 - 4.0.0 beta 3
+
+> [!WARNING]
+> **If your EFI was built with BridgePatcher 4.0.0 pre-beta RC 1 to 4.0.0 beta 2 (4.0.0.2000100 to 4.0.0.2002000), don't install the Safari 27.2 update on macOS 26 Tahoe until you've rebuilt OpenCore with this release.**
+> T2TahoeFixup 1.1.7 and 1.1.8, which these versions use, mishandle the Safari Cryptex that Safari 27.2 (Safari27.2TahoeAuto.pkg) installs. The Mac then kernel panics on the next restart (`BORD: 13` / `ignite() returned 80` in the panic log). Pause automatic updates in System Settings until you've installed OpenCore from this release. If your Mac already panics, replace `EFI/OC/Kexts/T2TahoeFixup.kext` with [T2TahoeFixup 1.1.9](https://github.com/cook0001/T2TahoeFixup/releases/tag/v1.1.9) (for example from macOS Recovery or another Mac) to get it booting again without erasing anything.
+
+This release fixes the kernel panic after installing Safari 27.2 on T2 Macs, adds a window for setting up Wi-Fi firmware on the MacBook Air 2018 and 2019, lets you create a macOS installer as an ISO image, and removes boot-args T2 Macs don't need. The T2 fixes are by [cook0001](https://github.com/cook0001).
+
+This release:
+- updates T2TahoeFixup, T2WLANInjector and T2WLANHashstore to 1.1.9 ([#1059](https://github.com/bridgepatcher/BridgePatcher/pull/1059)). T2TahoeFixup 1.1.9:
+  - fixes the kernel panic on the next restart after installing Safari 27.2. It now only shows the Mac's board identity to the specific calls that check Cryptexes at boot
+  - refuses to spoof anything when it can't read the Mac's Secure Boot policy, even with -t2tahoeforce
+  - matches fewer processes, so unrelated macOS update daemons and diagnostic tools no longer get the spoofed board identity
+
+  Tested on real hardware on the Mac mini 2018 (Macmini8,1) and MacBook Air 2019 (MacBookAir8,2) with macOS 26.7.3. Update by [cook0001](https://github.com/cook0001)
+- adds a "Stage T2 Wi-Fi Firmware" button for the MacBook Air 2018 and 2019 (MacBookAir8,1 and MacBookAir8,2), so you no longer need the `--stage_t2_wifi_firmware` command line option. It checks your Mac's own Apple Wi-Fi firmware and copies it to /usr/local/share/firmware/wifi without touching the system volume, and the root patching screen shows whether it's already set up. Fix by [cook0001](https://github.com/cook0001) ([#1052](https://github.com/bridgepatcher/BridgePatcher/pull/1052))
+- adds a "Create ISO Image Instead" button to Create macOS Installer. BridgePatcher then creates the installer as an .iso file, with the same root patching packages and checks as on a USB drive, so no disk has to be erased, for example for virtual machines ([#1057](https://github.com/bridgepatcher/BridgePatcher/pull/1057))
+- removes nine boot-args from T2 Macs that Tahoe no longer reads, already uses by default, or that do harm: rddelay=10, -disable_ext_panics, nvme_shutdown_timestamp=0, -oas_skip_attestation, acm_panic_on_sep_response_timeout=0, TSC_sync_margin=0, forceRenderStandby=0 (kept Intel graphics from saving power when idle), ipc_control_port_options=0 (weakened a macOS security protection) and -amfipassbeta. AMFIPass.kext is no longer added on T2 Macs either, since they don't get root patches on Tahoe. The default T2 boot-args shrink from 240 to 53 characters, so kernel panic screens show them in full again. Fix by [cook0001](https://github.com/cook0001) ([#1046](https://github.com/bridgepatcher/BridgePatcher/pull/1046))
+- makes sure boot-args always fit into the 1024 characters macOS accepts: if they're ever too long, whole arguments are dropped from the end and logged instead of being cut off in the middle. No current build is affected
+- installs the Metal 3802 and Metal 31001 root patches together on Macs that have GPUs needing each on macOS 15 Sequoia and newer, instead of leaving out the 3802 GPU. Ported from Dortania's OpenCore Legacy Patcher, by [Jazzzny](https://github.com/Jazzzny)
+- updates PatcherSupportPkg to 2.0.10, the same version Dortania's OpenCore Legacy Patcher uses, with an updated GeForce plugin for Nvidia Kepler GPUs ([#1043](https://github.com/bridgepatcher/BridgePatcher/pull/1043))
+- fixes typos in the README, thx @Lowyk ([#1047](https://github.com/bridgepatcher/BridgePatcher/pull/1047))
+
 ## 4.0.0.2002000 - 4.0.0 beta 2
 This version:
 - fixes an issue where it doesn't ask for permissions for notifications upon startup and asked for them instead when it sent one, thx @cook0001

@@ -1,0 +1,61 @@
+name: CI - Validation
+
+# Runs BridgePatcher's --validate mode on bridgepatcher/BridgePatcher (forks use
+# validate-external.yml). The steps live in .github/actions/validate so both files run the
+# same thing.
+#
+# Differences to the upstream workflow this is based on:
+#   - GitHub-hosted runners instead of a self-hosted one. A self-hosted runner keeps state
+#     between jobs, so one malicious run could leave something behind for the next build.
+#   - Validated on arm64 and Intel (the same macOS version build-release.yml uses for its
+#     two runners), since the committed venv and ocvalidate are universal.
+#   - Read-only token, no secrets, no stored git credentials, a job timeout and the
+#     committed venv instead of installing packages during the run (see the action).
+#   - Actions pinned to full commit SHAs, so a moved tag can't change what runs here.
+#
+# No pull_request trigger: opencore-check.yml already builds and validates every PR's EFI.
+# This workflow covers the rest of --validate (root patch files) after a push or release.
+
+on:
+  push:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "licenses/**"
+      - ".github/ISSUE_TEMPLATE/**"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes an older run pointless. Release runs are never
+# cancelled.
+concurrency:
+  group: validate-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.arch }})
+    if: github.repository_owner == 'bridgepatcher'
+    # Keep both labels on the same macOS version as build-release.yml.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    steps:
+      - name: Checkout BridgePatcher
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Validate
+        uses: ./.github/actions/validate

@@ -20,7 +20,8 @@ from ..support import install
 from ..wx_gui import (
     gui_main_menu,
     gui_support,
-    gui_sys_patch_display
+    gui_sys_patch_display,
+    gui_t2_wifi,
 )
 
 class InstallOCFrame(wx.Frame):
@@ -384,6 +385,7 @@ class InstallOCFrame(wx.Frame):
                         subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
                     except (OSError, subprocess.TimeoutExpired) as error:
                         logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
+                gui_t2_wifi.prompt_if_t2_wifi_unstaged(self, self.constants)
                 gui_support.RestartHost(self).restart(message="OpenCore has finished installing to disk.\n\nYou will need to restart and hold the Option key and select OpenCore/Boot EFI's option.\n\nWould you like to restart?")
             else:
                 popup_message = wx.MessageDialog(

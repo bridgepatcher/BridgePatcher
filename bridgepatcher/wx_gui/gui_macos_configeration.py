@@ -13,7 +13,8 @@ from ..sys_patch import sys_patch
 
 from ..wx_gui import (
     gui_support,
-    gui_sys_patch_display
+    gui_sys_patch_display,
+    gui_t2_wifi,
 )
 
 from ..datasets import (
@@ -23,6 +24,7 @@ from ..datasets import (
 from ..support import (
     global_settings,
     subprocess_wrapper,
+    t2_wifi_firmware,
 )
 
 
@@ -68,6 +70,16 @@ class MacosConfigFrame(wx.Frame):
 
         sizer.Add(notebook, 1, wx.EXPAND | wx.ALL, 10)
 
+
+        if t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None:
+            t2_wifi_button = wx.Button(frame, label="Stage T2 Wi-Fi Firmware", pos=(-1, -1), size=(190, 30))
+            t2_wifi_button.Bind(wx.EVT_BUTTON, self.on_stage_t2_wifi_firmware)
+            t2_wifi_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+            t2_wifi_button.SetToolTip(
+                "Verify and stage user-owned Apple Broadcom Wi-Fi firmware into "
+                "/usr/local/share/firmware/wifi/ without modifying /System (SSV-safe)."
+            )
+            sizer.Add(t2_wifi_button, 0, wx.ALIGN_CENTER | wx.BOTTOM, 4)
 
         # Add root patch frame button
         root_patch_button = wx.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
@@ -398,6 +410,9 @@ class MacosConfigFrame(wx.Frame):
         gui_support.end_window_modal(self.frame_modal)
         self.frame_modal.Hide()
         wx.CallAfter(self.frame_modal.Destroy)
+
+    def on_stage_t2_wifi_firmware(self, event):
+        gui_t2_wifi.open_t2_wifi_staging_dialog(self.frame_modal, self.constants, offer_restart=True)
 
     def on_root_patch(self, event):
         # Ends this sheet before the root patch sheet gets attached to the same parent:

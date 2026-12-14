@@ -9,6 +9,7 @@ Legacy Patcher) renamed to "BridgePatcher" or "OpenCore-Legacy-Patcher-T2".
 Real forks of this repository are never flagged for their name: every one of them (forks of forks too)
 is checked for malware and for releases or a README that mislead people (malicious_forks.py), and only
 malicious ones are listed in the tracker issue, without contacting anyone.
+Forks of this project's other repositories (e.g. its website) aren't flagged for their name either.
 
 Copies of this project's history also get a license violation issue, whether they
 look suspicious or not (once): unintentional ones are asked to rename, suspicious ones to
@@ -215,6 +216,25 @@ def contains_name(candidate, names):
     flat = lambda s: re.sub(r"[^a-z0-9]", "", fold(s))
     c = flat(candidate)
     return any(flat(n) and flat(n) in c for n in names)
+
+
+# Status of an entry listed before that turned out to be a fork of one of this project's own repositories
+OWN_FORK_STATUS = "✅ handled: a fork of {}, not a typosquat"
+
+
+def fork_of_own_repo(repo, owners):
+    """The repository (owner/name) of one of owners that repo is a GitHub fork of, or None. Forks of
+    this project's other repositories (e.g. its website bridgepatcher/bridgepatcher.github.io) carry
+    the project's name because they are forks, and GitHub shows what they were forked from, so like
+    forks of this repository they aren't typosquats. repo needs the full repository data (get()), as
+    search results leave out parent and source."""
+    if not repo.get("fork"):
+        return None
+    for k in ("parent", "source"):
+        r = repo.get(k) or {}
+        if (r.get("owner") or {}).get("login", "").lower() in owners:
+            return r.get("full_name")
+    return None
 
 
 def variants(name):
@@ -1627,6 +1647,14 @@ def main():
         if cand.get("fork") and (cand.get("source") or {}).get("full_name", "").lower() == root:
             continue  # inside our fork network, so it's a legitimate fork (see track_malicious_forks())
         prior = tracker.entry("repos", full)
+        own_fork = fork_of_own_repo(cand, {owner.lower()})
+        if own_fork:
+            # A fork of another of our repositories (e.g. the website): one listed before drops off the list
+            seen.add(full.lower())
+            if prior and not DRY_RUN:
+                tracker.upsert("repos", full, {"status": OWN_FORK_STATUS.format(own_fork),
+                                               "what": f"fork of {own_fork}, one of this project's own repositories"})
+            continue
         sha, own = shared_history(full)
         if not sha:
             sha, own = copied_commit(full, shas), None

@@ -52,6 +52,25 @@ def get_model_wifi_spec(model: str) -> tuple[str, str, bool] | None:
     return None
 
 
+def get_verified_host_wifi_spec(computer) -> tuple[str, str, str] | None:
+    """
+    Returns (model, chip_name, firmware_subdir) only when the running Mac is a
+    hardware-verified dropped-Wi-Fi T2 model with the matching Broadcom PCI card.
+    Returns None on all other Macs.
+    """
+    if computer is None or not getattr(computer, "real_model", None):
+        return None
+    model = computer.real_model
+    spec = get_model_wifi_spec(model)
+    if spec is None or not spec[2]:
+        return None
+    chip, subdir, _ = spec
+    hardware_ok, _ = check_host_hardware(model, computer)
+    if not hardware_ok:
+        return None
+    return model, chip, subdir
+
+
 def check_host_hardware(model: str, computer) -> tuple[bool, str]:
     """
     Confirm the running Mac is the hardware the dropped T2 Wi-Fi support is meant for:
@@ -206,9 +225,15 @@ def resolve_target_root(target_root: Path) -> Path:
 
     sibling_data = resolved.parent / f"{resolved.name} - Data"
     is_system_vol = (resolved / "System/Library/CoreServices/SystemVersion.plist").is_file()
-    if is_system_vol and sibling_data.is_dir():
-        logging.info(f"- Target {resolved} is a sealed System volume; targeting Data volume {sibling_data}")
-        return sibling_data.resolve()
+    if is_system_vol:
+        if sibling_data.is_dir():
+            logging.info(f"- Target {resolved} is a sealed System volume; targeting Data volume {sibling_data}")
+            return sibling_data.resolve()
+        if not os.access(resolved, os.W_OK):
+            raise ValueError(
+                f"{resolved} is a read-only macOS System volume and its Data volume "
+                f"({sibling_data.name}) is not mounted. Mount or select the Data volume directly."
+            )
 
     return resolved
 
@@ -375,10 +400,13 @@ def stage_firmware(
     if not hardware_ok:
         return False, f"Refusing to stage {chip} firmware: {hardware_message}"
 
-    resolved_target = resolve_target_root(target_root)
-    dest_root = resolved_target / LOCAL_WIFI_FIRMWARE_ROOT
-    dest_dir = dest_root / subdir
-    _validate_dest_parent(resolved_target, dest_dir)
+    try:
+        resolved_target = resolve_target_root(target_root)
+        dest_root = resolved_target / LOCAL_WIFI_FIRMWARE_ROOT
+        dest_dir = dest_root / subdir
+        _validate_dest_parent(resolved_target, dest_dir)
+    except (ValueError, OSError) as exc:
+        return False, str(exc)
 
     if explicit_source is None and dest_dir.is_dir():
         existing = verify_firmware_dir(subdir, dest_dir)
@@ -399,43 +427,52 @@ def stage_firmware(
     if donor_dir.resolve(strict=True) == (dest_dir.resolve() if dest_dir.exists() else dest_dir):
         return True, f"Verified {chip} firmware is already staged at {dest_dir}."
 
-    with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-wifi-") as tmp_str:
-        staging_dir = Path(tmp_str) / subdir
-        count = _write_verified_staging_tree(subdir, donor_dir, staging_dir)
+    try:
+        with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-wifi-") as tmp_str:
+            staging_dir = Path(tmp_str) / subdir
+            count = _write_verified_staging_tree(subdir, donor_dir, staging_dir)
 
-        need_privilege = use_root and os.geteuid() != 0
-        if not need_privilege:
-            dest_root.mkdir(mode=0o755, parents=True, exist_ok=True)
-            if dest_dir.exists():
-                shutil.rmtree(dest_dir)
-            shutil.copytree(staging_dir, dest_dir, symlinks=False)
-            for item in dest_dir.iterdir():
-                if item.is_file():
-                    os.chmod(item, 0o644)
-        else:
-            commands = [
-                ["/bin/mkdir", "-p", str(dest_root)],
-                ["/bin/chmod", "0755", str(dest_root)],
-                ["/bin/rm", "-rf", str(dest_dir)],
-                ["/usr/bin/ditto", str(staging_dir), str(dest_dir)],
-                ["/usr/sbin/chown", "-R", "root:wheel", str(dest_dir)],
-                ["/bin/chmod", "0755", str(dest_dir)],
-            ]
-            for cmd in commands:
-                res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                if res.returncode != 0:
-                    subprocess_wrapper.log(res)
-                    return False, f"Failed while staging {subdir} into {dest_dir} (command: {cmd[0]})."
-
-            for filename in t2_wifi_data.T2_WIFI_VERIFIED_MANIFESTS[subdir]:
-                res = subprocess_wrapper.run_as_root(
-                    ["/bin/chmod", "0644", str(dest_dir / filename)],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                )
-                if res.returncode != 0:
-                    subprocess_wrapper.log(res)
-                    return False, f"Failed setting permissions on {dest_dir / filename}."
+            need_privilege = use_root and os.geteuid() != 0
+            if not need_privilege:
+                dest_root.mkdir(mode=0o755, parents=True, exist_ok=True)
+                if dest_dir.exists() or dest_dir.is_symlink():
+                    if dest_dir.is_symlink() or dest_dir.is_file():
+                        dest_dir.unlink()
+                    else:
+                        shutil.rmtree(dest_dir)
+                shutil.copytree(staging_dir, dest_dir, symlinks=False)
+                for item in dest_dir.iterdir():
+                    if item.is_file():
+                        os.chmod(item, 0o644)
+            else:
+                # Use only tools in the Privileged Helper Tool allowlist (/bin/mkdir,
+                # /bin/chmod, /bin/rm, /bin/cp, /usr/sbin/chown) and batch file chmods
+                # into a single invocation so fallback authorization prompts stay minimal.
+                manifest_files = [str(dest_dir / filename) for filename in sorted(t2_wifi_data.T2_WIFI_VERIFIED_MANIFESTS[subdir])]
+                commands: list[list[str]] = []
+                if not dest_root.is_dir():
+                    commands.append(["/bin/mkdir", "-p", str(dest_root)])
+                    commands.append(["/bin/chmod", "0755", str(dest_root)])
+                if dest_dir.exists() or dest_dir.is_symlink():
+                    commands.append(["/bin/rm", "-rf", str(dest_dir)])
+                commands.extend([
+                    ["/bin/cp", "-R", str(staging_dir), str(dest_dir)],
+                    ["/usr/sbin/chown", "-R", "root:wheel", str(dest_dir)],
+                    ["/bin/chmod", "0755", str(dest_dir)],
+                    ["/bin/chmod", "0644", *manifest_files],
+                ])
+                for cmd in commands:
+                    res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    if res.returncode != 0:
+                        subprocess_wrapper.log(res)
+                        raw_out = res.stdout
+                        if isinstance(raw_out, bytes):
+                            raw_out = raw_out.decode(errors="replace")
+                        if raw_out and "User canceled" in raw_out:
+                            return False, "Administrator authorization was canceled; firmware was not staged."
+                        return False, f"Failed while staging {subdir} into {dest_dir} (command: {cmd[0]})."
+    except (ValueError, OSError) as exc:
+        return False, f"Failed while staging {subdir} into {dest_dir}: {exc}"
 
     post_dest = verify_firmware_dir(subdir, dest_dir)
     if not post_dest.ok:

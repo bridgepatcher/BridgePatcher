@@ -1,0 +1,45 @@
+name: CI - Validation (External)
+
+# Runs BridgePatcher's --validate mode on forks, so contributors can check their branch
+# before opening a pull request. bridgepatcher/BridgePatcher itself uses validate.yml;
+# both run the steps in .github/actions/validate.
+#
+# Differences to the upstream workflow this is based on:
+#   - No `pip install -r requirements.txt` into the runner's Python: the committed venv is
+#     used, so nothing is downloaded from PyPI during the run.
+#   - Read-only token, no stored git credentials, a job timeout and actions pinned to
+#     full commit SHAs.
+#   - Python version from .python-version instead of a hard-coded older one.
+#   - Only on manual runs and pushes, not on releases: a fork's release is not a
+#     BridgePatcher release and doesn't need this run.
+
+on:
+  push:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "licenses/**"
+      - ".github/ISSUE_TEMPLATE/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-external-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate
+    if: github.repository_owner != 'bridgepatcher'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout BridgePatcher
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Validate
+        uses: ./.github/actions/validate

@@ -210,8 +210,13 @@ class macOSInstallerFlashFrame(wx.Frame):
             disk_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_BOLD))
             disk_button.Centre(wx.HORIZONTAL)
 
+        # Create an installer image (.iso) instead, no disk needed
+        iso_button = wx.Button(self.frame_modal, label="Create ISO Image Instead", pos=(-1, disk_button.GetPosition()[1] + disk_button.GetSize()[1]), size=(200, 30))
+        iso_button.Bind(wx.EVT_BUTTON, lambda event, temp=installer: self.on_create_iso(temp))
+        iso_button.Centre(wx.HORIZONTAL)
+
         # Search for disks again
-        search_button = wx.Button(self.frame_modal, label="Search for disks again", pos=(-1, disk_button.GetPosition()[1] + disk_button.GetSize()[1]), size=(150, 30))
+        search_button = wx.Button(self.frame_modal, label="Search for disks again", pos=(-1, iso_button.GetPosition()[1] + iso_button.GetSize()[1] - 10), size=(150, 30))
         search_button.Bind(wx.EVT_BUTTON, lambda event, temp=installer: self.on_select(temp))
         search_button.Centre(wx.HORIZONTAL)
 
@@ -448,6 +453,133 @@ class macOSInstallerFlashFrame(wx.Frame):
             install=True
         )
         self.Destroy()
+
+
+    def on_create_iso(self, installer: dict) -> None:
+        """
+        Ask where to save the installer image, then create it
+        """
+        # wx.FileDialog(wx.FD_SAVE) asserts on macOS with a single wildcard pair
+        # (see gui_oc_settings.on_save), so pick the folder and name the file ourselves
+        with wx.DirDialog(self.frame_modal, "Select where to save the macOS installer image", style=wx.DD_DEFAULT_STYLE | wx.DD_NEW_DIR_BUTTON) as dirDialog:
+            if dirDialog.ShowModal() == wx.ID_CANCEL:
+                return
+            output_path = Path(dirDialog.GetPath()) / macos_installer_handler.InstallerImageCreation.default_file_name(installer)
+
+        if output_path.is_dir():
+            wx.MessageBox(f"'{output_path}' is a folder, please choose another location.", "Error", wx.OK | wx.ICON_ERROR)
+            return
+        if output_path.exists() or output_path.is_symlink():
+            answer = wx.MessageBox(f"'{output_path.name}' already exists in this folder.\nDo you want to replace it?", "Replace Existing Image?", wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION)
+            if answer != wx.YES:
+                return
+
+        image = macos_installer_handler.InstallerImageCreation(installer, str(output_path))
+        if image.has_enough_space() is False:
+            wx.MessageBox(image.error_msg, "Not Enough Free Space", wx.OK | wx.ICON_ERROR)
+            return
+
+        logging.info(f"Creating installer image of {installer['Short Name']} at {output_path}")
+        self._start_iso(installer, image)
+
+
+    def _start_iso(self, installer: dict, image: macos_installer_handler.InstallerImageCreation) -> None:
+        self.frame_modal.Destroy()
+
+        for child in self.GetChildren():
+            child.Destroy()
+
+        self.SetSize((450, -1))
+
+        # Title: Creating Installer Image: {installer_name}
+        title_label = wx.StaticText(self, label=f"Creating Installer Image: {installer['Short Name']}", pos=(-1,1))
+        title_label.SetFont(gui_support.font_factory(19, wx.FONTWEIGHT_BOLD))
+        title_label.Centre(wx.HORIZONTAL)
+
+        # Label: Creating installer images can take 30min+.
+        warning_label = wx.StaticText(self, label="Creating installer images can take 30min+.", pos=(-1, title_label.GetPosition()[1] + title_label.GetSize()[1] + 5))
+        warning_label.SetFont(gui_support.font_factory(11, wx.FONTWEIGHT_NORMAL))
+        warning_label.Centre(wx.HORIZONTAL)
+
+        # Label: We will notify you when the image is ready.
+        warning_label = wx.StaticText(self, label="We will notify you when the image is ready.", pos=(-1, warning_label.GetPosition()[1] + warning_label.GetSize()[1] + 5))
+        warning_label.SetFont(gui_support.font_factory(11, wx.FONTWEIGHT_NORMAL))
+        warning_label.Centre(wx.HORIZONTAL)
+
+        # Label: current step
+        status_label = wx.StaticText(self, label="Creating disk image...", pos=(-1, warning_label.GetPosition()[1] + warning_label.GetSize()[1] + 5))
+        status_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+        status_label.Centre(wx.HORIZONTAL)
+
+        # Progress bar
+        progress_bar = wx.Gauge(self, range=100, pos=(-1, status_label.GetPosition()[1] + status_label.GetSize()[1] + 5), size=(300, 30))
+        progress_bar.Centre(wx.HORIZONTAL)
+
+        progress_bar_animation = gui_support.GaugePulseCallback(self.constants, progress_bar)
+        progress_bar_animation.start_pulse()
+
+        # Set size of frame
+        self.SetSize((-1, progress_bar.GetPosition()[1] + progress_bar.GetSize()[1] + 40))
+        self.Show()
+
+        def _set_status(label: str) -> None:
+            status_label.SetLabel(label)
+            status_label.Centre(wx.HORIZONTAL)
+
+        def _run_step(target) -> object:
+            result = None
+            def _step():
+                nonlocal result
+                result = target()
+            thread = threading.Thread(target=_step)
+            thread.start()
+            gui_support.wait_for_thread(thread)
+            return result
+
+        error_message = ""
+        utilities.disable_sleep_while_running()
+        package_thread = threading.Thread(target=self._auto_package_handler)
+        package_thread.start()
+        try:
+            if _run_step(image.create_and_attach) is False:
+                error_message = image.error_msg
+                return
+
+            _set_status("Running createinstallmedia...")
+            success, output = _run_step(image.run_createinstallmedia)
+            if success is False:
+                error_message = f"{image.error_msg}\n\nOutput: {output}"
+                return
+
+            _set_status("Adding Root Patcher packages...")
+            gui_support.wait_for_thread(package_thread)
+            _run_step(lambda: self._install_installer_pkg(image.partition))
+
+            _set_status("Validating Installer Integrity...")
+            validation_error = self._validate_installer_pkg(image.partition)
+            if validation_error != "":
+                error_message = f"Failed to validate installer image.\n\n{validation_error}"
+                return
+
+            _set_status("Converting to .iso...")
+            if _run_step(image.finalize) is False:
+                error_message = image.error_msg
+                return
+        finally:
+            gui_support.wait_for_thread(package_thread)
+            _run_step(image.cleanup)
+            utilities.enable_sleep_after_running()
+            progress_bar_animation.stop_pulse()
+
+            if error_message != "":
+                logging.error(f"Failed to create installer image: {error_message}")
+                progress_bar.SetValue(0)
+                wx.MessageBox(f"Failed to create installer image.\n\n{error_message}", "Error", wx.OK | wx.ICON_ERROR)
+                self.on_return_to_main_menu()
+
+        progress_bar.SetValue(100)
+        wx.MessageBox(f"Installer image created successfully:\n{image.output_path}\n\nYou can boot it in a virtual machine or write it to a USB drive.", "Successfully created the macOS installer image!", wx.OK | wx.ICON_INFORMATION)
+        self.on_return_to_main_menu()
 
 
     def _prepare_resources(self, installer_path: str, disk: str, partition: dict = None) -> None:

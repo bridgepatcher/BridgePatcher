@@ -2,6 +2,8 @@
 gui_sys_patch_display.py: Display root patching menu
 """
 
+from __future__ import annotations
+
 import wx
 import logging
 import threading
@@ -20,9 +22,10 @@ from ..wx_gui import (
     gui_main_menu,
     gui_support,
     gui_sys_patch_start,
+    gui_t2_wifi,
 )
 
-from ..support import global_settings, utilities
+from ..support import global_settings, t2_wifi_firmware, utilities
 
 
 class SysPatchDisplayFrame(wx.Frame):
@@ -71,11 +74,16 @@ class SysPatchDisplayFrame(wx.Frame):
         self.root_volume_patched: bool = False
 
         self.frame_modal = wx.Dialog(self.frame, title=title, size=(360, 200))
+        self.t2_wifi_spec: tuple | None = t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer)
+        self.t2_wifi_status_label: wx.StaticText | None = None
 
         self._generate_elements_display_patches(self.frame_modal)
 
         if self.constants.update_stage != gui_support.AutoUpdateStages.INACTIVE:
             if self.available_patches is False:
+                if self.t2_wifi_spec is not None and not t2_wifi_firmware.is_firmware_staged(self.t2_wifi_spec[0]):
+                    if gui_t2_wifi.prompt_if_t2_wifi_unstaged(self.frame_modal or self.frame, self.constants):
+                        self._update_t2_wifi_status_label()
                 gui_support.RestartHost(self.frame).restart(message="No root patch updates needed!\n\nWould you like to reboot to apply the new OpenCore build?")
 
 
@@ -357,6 +365,25 @@ class SysPatchDisplayFrame(wx.Frame):
             patch_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
             patch_label.Centre(wx.HORIZONTAL)
 
+        t2_wifi_staged: bool = False
+        if self.t2_wifi_spec is not None:
+            t2_model, t2_chip, _ = self.t2_wifi_spec
+            t2_wifi_staged = t2_wifi_firmware.is_firmware_staged(t2_model)
+            status_text = (
+                f"T2 Wi-Fi ({t2_chip}): Firmware staged (SSV-safe)"
+                if t2_wifi_staged
+                else f"T2 Wi-Fi ({t2_chip}): Firmware not staged (SSV-safe)"
+            )
+            patch_label = wx.StaticText(
+                frame,
+                label=status_text,
+                pos=(-1, patch_label.GetPosition().y + 25),
+                style=wx.ALIGN_CENTER_HORIZONTAL,
+            )
+            patch_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
+            patch_label.Centre(wx.HORIZONTAL)
+            self.t2_wifi_status_label = patch_label
+
         # Button: Start Root Patching
         start_button = wx.Button(frame, label="Start Root Patching", pos=(10, patch_label.GetPosition().y + patch_label.GetSize().height + 10), size=(170, 30))
         start_button.Bind(wx.EVT_BUTTON, lambda event: self.on_start_root_patching(patches))
@@ -377,8 +404,22 @@ class SysPatchDisplayFrame(wx.Frame):
         revert_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         revert_button.Centre(wx.HORIZONTAL)
 
+        last_action_button = revert_button
+        t2_wifi_button: wx.Button | None = None
+        if self.t2_wifi_spec is not None:
+            t2_wifi_button = wx.Button(
+                frame,
+                label="Stage T2 Wi-Fi Firmware",
+                pos=(10, revert_button.GetPosition().y + revert_button.GetSize().height - 5),
+                size=(180, 30),
+            )
+            t2_wifi_button.Bind(wx.EVT_BUTTON, self.on_stage_t2_wifi_firmware)
+            t2_wifi_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+            t2_wifi_button.Centre(wx.HORIZONTAL)
+            last_action_button = t2_wifi_button
+
         # Button: Return to Main Menu
-        return_button = wx.Button(frame, label="Return to Main Menu", pos=(10, revert_button.GetPosition().y + revert_button.GetSize().height), size=(150, 30))
+        return_button = wx.Button(frame, label="Return to Main Menu", pos=(10, last_action_button.GetPosition().y + last_action_button.GetSize().height), size=(150, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return_dismiss if self.init_with_parent else self.on_return_to_main_menu)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         return_button.Centre(wx.HORIZONTAL)
@@ -387,6 +428,8 @@ class SysPatchDisplayFrame(wx.Frame):
         # Disable buttons if unsupported
         if not patches:
             start_button.Disable()
+            if t2_wifi_button is not None and not t2_wifi_staged:
+                t2_wifi_button.SetDefault()
         else:
             self.available_patches = True
             if patches[HardwarePatchsetValidation.PATCHING_NOT_POSSIBLE] is True:
@@ -635,6 +678,26 @@ by creating a new APFS snapshot.
         if old_modal:
             wx.CallAfter(old_modal.Destroy)
         wx.CallAfter(old_frame.Destroy)
+
+
+    def _update_t2_wifi_status_label(self) -> None:
+        if self.t2_wifi_spec is None or self.t2_wifi_status_label is None:
+            return
+        t2_model, t2_chip, _ = self.t2_wifi_spec
+        staged = t2_wifi_firmware.is_firmware_staged(t2_model)
+        self.t2_wifi_status_label.SetLabel(
+            f"T2 Wi-Fi ({t2_chip}): Firmware staged (SSV-safe)"
+            if staged
+            else f"T2 Wi-Fi ({t2_chip}): Firmware not staged (SSV-safe)"
+        )
+        self.t2_wifi_status_label.Centre(wx.HORIZONTAL)
+        if self.frame_modal:
+            self.frame_modal.Refresh()
+
+
+    def on_stage_t2_wifi_firmware(self, event: wx.Event = None) -> None:
+        if gui_t2_wifi.open_t2_wifi_staging_dialog(self.frame_modal or self.frame, self.constants, offer_restart=True):
+            self._update_t2_wifi_status_label()
 
 
     def on_revert_root_patching(self, patches: dict):

@@ -1,0 +1,40 @@
+name: Run BridgePatcher validation
+description: >-
+  Runs BridgePatcher's --validate mode (EFI builds for every supported model and the example
+  hardware dumps, ocvalidate on each config.plist, and the root patch file checks against
+  Universal-Binaries.dmg). Shared by validate.yml (bridgepatcher/BridgePatcher) and
+  validate-external.yml (forks), so both run exactly the same steps.
+  Expects the repository to be checked out already, with persist-credentials: false.
+
+runs:
+  using: composite
+  steps:
+    # .bridgepatcher-venv/bin/python3.13 links to python.org's framework build in
+    # /Library/Frameworks, which setup-python installs on macOS runners. The exact
+    # version is pinned in .python-version and updated by update-python.yml.
+    - name: Set up Python
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version-file: .python-version
+
+    # Use the committed universal2 venv, the same one build-release.yml builds with, instead
+    # of `pip install -r requirements.txt`: no packages are downloaded during the run, so a
+    # compromised or newly yanked PyPI release can't get into CI, and what is validated is
+    # what gets shipped.
+    - name: Check the build environment
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! .bridgepatcher-venv/bin/python -c "" ; then
+          echo "::error::.bridgepatcher-venv can't start on this runner ($(uname -m))."
+          exit 1
+        fi
+        .bridgepatcher-venv/bin/python --version
+
+    # stdin is /dev/null: the crash handler in BridgePatcher-GUI.command waits for ENTER,
+    # which would otherwise keep a crashed run waiting until the job timeout.
+    - name: Validate
+      shell: bash
+      run: |
+        set -euo pipefail
+        .bridgepatcher-venv/bin/python BridgePatcher-GUI.command --validate < /dev/null

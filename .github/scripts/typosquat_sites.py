@@ -26,8 +26,8 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bridgepatcher_tracker import Tracker  # noqa: E402
-from typosquat_watch import (MAX_DIST, contains_name, fold, get, lev, paginate, request,  # noqa: E402
-                             skeleton, summary, variants)
+from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
+                             paginate, request, skeleton, summary, variants)
 from user_agent import user_agent
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
@@ -590,8 +590,13 @@ def copycat_repos(original, our_owners=()):
             repos.setdefault(key, item)["in_network"] = True  # see deceives()
             if item.get("forks_count"):
                 todo.append(item["full_name"])
-    return {k: r for k, r in repos.items()
-            if r["owner"]["login"].lower() not in owners and k not in ALLOWLIST_REPOS}
+    repos = {k: r for k, r in repos.items()
+             if r["owner"]["login"].lower() not in owners and k not in ALLOWLIST_REPOS}
+    for r in repos.values():
+        # Forks of our other repositories (e.g. of the website) count as our own forks (see judged_as_fork())
+        if r.get("fork") and not r.get("in_network") and fork_of_own_repo(get(f"/repos/{r['full_name']}") or {}, owners):
+            r["in_network"] = True
+    return repos
 
 
 def copycat_sites(repos, site_host):
@@ -627,7 +632,8 @@ def copycat_sites(repos, site_host):
 
 def judged_as_fork(repo):
     """Is a copycat repository's website only listed when it deceives (see deceives())? So it is for
-    this project's own forks, and for forks of other repositories not named after this project
+    this project's own forks (forks of its other repositories, e.g. the website, too, see
+    copycat_repos()), and for forks of other repositories not named after this project
     (found for a mention in their description or README): GitHub shows what they were forked from.
     Forks of other repositories named after it (e.g. a fork of Dortania's repository renamed
     "BridgePatcher") are typosquats, whose website is listed whatever it shows."""

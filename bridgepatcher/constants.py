@@ -86,7 +86,7 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2002000"
+        self.patcher_version:                 str = "4.0.0.2003000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
@@ -153,9 +153,9 @@ class Constants:
 
         ## T2TahoeFixup (open-source clean-room implementation)
         ## https://github.com/cook0001/T2TahoeFixup
-        self.t2tahoefixup_version:       str = "1.1.8"  #      T2TahoeFixup
-        self.t2wlaninjector_version:     str = "1.1.8"  #      T2WLANInjector (SSV-safe T2 Wi-Fi PCI injector)
-        self.t2wlanhashstore_version:    str = "1.1.8"  #      T2WLANHashstore (SSV-safe T2 Wi-Fi SHA-256 hashstore)
+        self.t2tahoefixup_version:       str = "1.1.9"  #      T2TahoeFixup
+        self.t2wlaninjector_version:     str = "1.1.9"  #      T2WLANInjector (SSV-safe T2 Wi-Fi PCI injector)
+        self.t2wlanhashstore_version:    str = "1.1.9"  #      T2WLANHashstore (SSV-safe T2 Wi-Fi SHA-256 hashstore)
 
         ## laobamac
         ## https://github.com/laobamac/SimpleHDA
