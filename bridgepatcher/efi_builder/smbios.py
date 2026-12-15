@@ -60,7 +60,7 @@ class BuildSMBIOS:
                 support.BuildSupport(self.model, self.constants, self.config).get_item_by_kv(self.config["Kernel"]["Patch"], "Identifier", "com.apple.driver.AppleSMC")["Enabled"] = True
                 support.BuildSupport(self.model, self.constants, self.config).enable_kext("SMC-Spoof.kext", self.constants.smcspoof_version, self.constants.smcspoof_path)
 
-        if self.constants.serial_settings in ["Moderate", "Advanced"]:
+        if support.smbios_spoof_active(self.model, self.constants) and self.constants.serial_settings in ["Moderate", "Advanced"]:
             logging.info("- Enabling USB Rename Patches")
             support.BuildSupport(self.model, self.constants, self.config).get_item_by_kv(self.config["ACPI"]["Patch"], "Comment", "XHC1 to SHC1")["Enabled"] = True
             support.BuildSupport(self.model, self.constants, self.config).get_item_by_kv(self.config["ACPI"]["Patch"], "Comment", "EHC1 to EH01")["Enabled"] = True
@@ -204,7 +204,7 @@ class BuildSMBIOS:
                     map_path = self.constants.kexts_path / bundle_name / "Contents/Info.plist"
                     self._patch_usb_map(map_path, self.spoofed_model, self.constants.serial_settings)
 
-        if self.constants.allow_oc_everywhere is False and self.model not in model_array.NoCPUFriendData and self.constants.disallow_cpufriend is False and self.constants.serial_settings != "None":
+        if support.smbios_spoof_active(self.model, self.constants) and self.model not in model_array.NoCPUFriendData and self.constants.disallow_cpufriend is False:
             # Adjust CPU Friend Data to correct SMBIOS
             new_cpu_ls = Path(self.constants.pp_contents_folder) / Path("Info.plist")
             cpu_config = plistlib.load(Path(new_cpu_ls).open("rb"))
@@ -214,19 +214,24 @@ class BuildSMBIOS:
             cpu_config["IOKitPersonalities"]["CPUFriendDataProvider"]["cf-frequency-data"] = string_stuff
             plistlib.dump(cpu_config, Path(new_cpu_ls).open("wb"), sort_keys=True)
 
-        if self.constants.allow_oc_everywhere is False and self.constants.serial_settings != "None":
+        if support.smbios_spoof_active(self.model, self.constants):
             if self.model == "MacBookPro9,1":
+                amc_kext = support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AMC-Override.kext")
                 new_amc_ls = Path(self.constants.amc_contents_folder) / Path("Info.plist")
-                amc_config = plistlib.load(Path(new_amc_ls).open("rb"))
-                amc_config["IOKitPersonalities"]["AppleMuxControl"]["ConfigMap"][self.spoofed_board] = amc_config["IOKitPersonalities"]["AppleMuxControl"]["ConfigMap"].pop(self.model)
-                for entry in list(amc_config["IOKitPersonalities"]["AppleMuxControl"]["ConfigMap"]):
-                    if not entry.startswith(self.spoofed_board):
-                        amc_config["IOKitPersonalities"]["AppleMuxControl"]["ConfigMap"].pop(entry)
-                plistlib.dump(amc_config, Path(new_amc_ls).open("wb"), sort_keys=True)
+                if amc_kext.get("Enabled") is True and new_amc_ls.exists() and self.spoofed_board:
+                    with new_amc_ls.open("rb") as amc_file:
+                        amc_config = plistlib.load(amc_file)
+                    amc_map = amc_config["IOKitPersonalities"]["AppleMuxControl"]["ConfigMap"]
+                    amc_map[self.spoofed_board] = amc_map.pop(self.model)
+                    for entry in list(amc_map):
+                        if entry != self.spoofed_board:
+                            amc_map.pop(entry)
+                    with new_amc_ls.open("wb") as amc_file:
+                        plistlib.dump(amc_config, amc_file, sort_keys=True)
             if self.model not in model_array.NoAGPMSupport:
                 agpm_kext = support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AGPM-Override.kext")
                 new_agpm_ls = Path(self.constants.agpm_contents_folder) / Path("Info.plist")
-                if agpm_kext.get("Enabled") is True and new_agpm_ls.exists():
+                if agpm_kext.get("Enabled") is True and new_agpm_ls.exists() and self.spoofed_board:
                     with new_agpm_ls.open("rb") as agpm_file:
                         agpm_config = plistlib.load(agpm_file)
                     agpm_machines = agpm_config["IOKitPersonalities"]["AGPM"]["Machines"]
@@ -241,7 +246,7 @@ class BuildSMBIOS:
                                 agpm_machines[self.spoofed_board][gpu]["BoostTime"] = [2, 2, 2, 2]
 
                         for entry in list(agpm_machines):
-                            if not entry.startswith(self.spoofed_board):
+                            if entry != self.spoofed_board:
                                 agpm_machines.pop(entry)
 
                         with new_agpm_ls.open("wb") as agpm_file:
@@ -250,15 +255,18 @@ class BuildSMBIOS:
                         logging.info(f"- Disabling AGPM-Override.kext (no entry for {self.model})")
                         agpm_kext["Enabled"] = False
             if self.model in model_array.AGDPSupport:
+                agdp_kext = support.BuildSupport(self.model, self.constants, self.config).get_kext_by_bundle_path("AGDP-Override.kext")
                 new_agdp_ls = Path(self.constants.agdp_contents_folder) / Path("Info.plist")
-                agdp_config = plistlib.load(Path(new_agdp_ls).open("rb"))
-                agdp_config["IOKitPersonalities"]["AppleGraphicsDevicePolicy"]["ConfigMap"][self.spoofed_board] = agdp_config["IOKitPersonalities"]["AppleGraphicsDevicePolicy"]["ConfigMap"].pop(
-                    self.model
-                )
-                for entry in list(agdp_config["IOKitPersonalities"]["AppleGraphicsDevicePolicy"]["ConfigMap"]):
-                    if not entry.startswith(self.spoofed_board):
-                        agdp_config["IOKitPersonalities"]["AppleGraphicsDevicePolicy"]["ConfigMap"].pop(entry)
-                plistlib.dump(agdp_config, Path(new_agdp_ls).open("wb"), sort_keys=True)
+                if agdp_kext.get("Enabled") is True and new_agdp_ls.exists() and self.spoofed_board:
+                    with new_agdp_ls.open("rb") as agdp_file:
+                        agdp_config = plistlib.load(agdp_file)
+                    agdp_map = agdp_config["IOKitPersonalities"]["AppleGraphicsDevicePolicy"]["ConfigMap"]
+                    agdp_map[self.spoofed_board] = agdp_map.pop(self.model)
+                    for entry in list(agdp_map):
+                        if entry != self.spoofed_board:
+                            agdp_map.pop(entry)
+                    with new_agdp_ls.open("wb") as agdp_file:
+                        plistlib.dump(agdp_config, agdp_file, sort_keys=True)
 
 
     def _minimal_serial_patch(self) -> None:

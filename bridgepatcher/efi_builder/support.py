@@ -13,7 +13,22 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from .. import constants
+from ..datasets import model_array, os_data, smbios_data
 from ..support import network_handler
+
+
+def smbios_spoof_active(model: str, global_constants: constants.Constants) -> bool:
+    """
+    Return True when BuildSMBIOS.set_smbios() will apply SMBIOS spoofing
+    (Minimal, Moderate, or Advanced) for this build.
+    """
+    if global_constants.serial_settings == "None":
+        return False
+    if global_constants.allow_oc_everywhere is True and global_constants.allow_native_spoofs is False:
+        return False
+    if model in model_array.T2Macs and global_constants.detected_os < os_data.os_data.sonoma:
+        return False
+    return True
 
 
 # ACPI renames enabled by BuildSMBIOS._build() for Moderate/Advanced spoofing
@@ -495,6 +510,34 @@ class BuildSupport:
                 raise Exception(f"Found extra driver: {driver_file.name}")
 
         self._validate_malformed_kexts(self.constants.opencore_release_folder / Path("EFI/OC/Kexts"))
+        self._validate_override_kexts(config_plist)
+
+
+    def _validate_override_kexts(self, config_plist: dict) -> None:
+        """
+        Ensure enabled AGDP/AGPM/AMC override kexts were rewritten to Board IDs
+        rather than shipping raw template model-name keys.
+        """
+        override_maps = {
+            "AGDP-Override.kext": ("AppleGraphicsDevicePolicy", "ConfigMap"),
+            "AGPM-Override.kext": ("AGPM", "Machines"),
+            "AMC-Override.kext": ("AppleMuxControl", "ConfigMap"),
+        }
+        kexts_dir = Path(self.constants.opencore_release_folder / Path("EFI/OC/Kexts"))
+        for kext in config_plist.get("Kernel", {}).get("Add", []):
+            bundle = kext.get("BundlePath")
+            if kext.get("Enabled") is not True or bundle not in override_maps:
+                continue
+            plist_path = kexts_dir / bundle / kext.get("PlistPath", "Contents/Info.plist")
+            with plist_path.open("rb") as f:
+                kext_data = plistlib.load(f)
+            personality, map_key = override_maps[bundle]
+            mapping = kext_data.get("IOKitPersonalities", {}).get(personality, {}).get(map_key, {})
+            if not isinstance(mapping, dict) or not mapping:
+                raise Exception(f"{bundle} has an empty {personality}.{map_key}")
+            unrewritten = [k for k in mapping if k in smbios_data.smbios_dictionary]
+            if unrewritten:
+                raise Exception(f"{bundle} contains unrewritten model keys in {personality}.{map_key}: {', '.join(sorted(unrewritten)[:5])}")
 
 
     def _validate_malformed_kexts(self, directory: typing.Union[str, Path]) -> None:

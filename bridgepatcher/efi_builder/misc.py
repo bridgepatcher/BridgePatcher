@@ -292,7 +292,7 @@ class BuildMiscellaneous:
 
     def _cpu_friend_handling(self) -> None:
         """CPUFriend Handler."""
-        if self.constants.allow_oc_everywhere is False and self.model not in model_array.NoCPUFriendData and self.constants.disallow_cpufriend is False and self.constants.serial_settings != "None":
+        if support.smbios_spoof_active(self.model, self.constants) and self.model not in model_array.NoCPUFriendData and self.constants.disallow_cpufriend is False:
             support.BuildSupport(self.model, self.constants, self.config).enable_kext(
                 "CPUFriend.kext", self.constants.cpufriend_version, self.constants.cpufriend_path
             )
@@ -569,29 +569,6 @@ class BuildMiscellaneous:
                 logging.info("Please try again later.")
                 sys.exit(3)
 
-    def _validate_patch(self, patch_dict):
-        try:
-            find_bytes = patch_dict.get("Find", b"")
-            replace_bytes = patch_dict.get("Replace", b"")
-            base_sym = patch_dict.get("Base", "")
-
-            # When Base symbol is specified with empty Find, OpenCore writes Replace at Base entry
-            if base_sym and len(find_bytes) == 0 and len(replace_bytes) > 0:
-                return True
-
-            # Längenvergleich
-            if len(find_bytes) != len(replace_bytes):
-                logging.error(f"LÄNGENFEHLER in '{patch_dict.get('Comment')}': "
-                              f"Find={len(find_bytes)} Bytes, Replace={len(replace_bytes)} Bytes.")
-                logging.error(f"LENGTH ISSUE in '{patch_dict.get('Comment')}': "
-                              f"Find={len(find_bytes)} Bytes, Replace={len(replace_bytes)} Bytes.")
-                return False
-            return True
-        except Exception as e:
-            logging.error("Wir haben einen Problem, die Bytes-Länge zu vergleichen")
-            logging.error("We have an issue to compare the bytes length.")
-            sys.exit(3)
-
     def _cpu_topology_handling(self) -> None:
         """Apply CPU topology / thread pooling panic fixes on affected models."""
         # MacBookPro11,x (Haswell) must NOT get ProvideCurrentCpuInfo: on Intel CPUs the quirk patches
@@ -634,11 +611,7 @@ class BuildMiscellaneous:
             # needs WhateverGreen's -igfxvesa installer workaround. Authentic-SMBIOS T2 Macs
             # run stock macOS Intel/AMD drivers natively, and WhateverGreen + igfxonln=1 caused
             # TB3 dock secondary-display freezes on MacBookPro15,1 (#1037).
-            will_spoof_smbios = (
-                self.constants.serial_settings != "None"
-                and (self.constants.allow_oc_everywhere is False or self.constants.allow_native_spoofs is True)
-                and self.constants.detected_os >= os_data.os_data.sonoma
-            )
+            will_spoof_smbios = support.smbios_spoof_active(self.model, self.constants)
             has_agdp_override = any(
                 k.get("BundlePath") == "AGDP-Override.kext" and k.get("Enabled") is True
                 for k in self.config.get("Kernel", {}).get("Add", [])

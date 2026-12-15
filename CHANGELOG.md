@@ -1,4 +1,14 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2006000 - 4.0.0 beta 6
+This release fixes incremental Tahoe updates and kernel panic handling on T2 Macs, adds Wi-Fi support for three more T2 Macs and fixes the list of macOS installers you can download. All changes are by [cook0001](https://github.com/cook0001).
+
+This release:
+- updates T2TahoeFixup, T2WLANInjector and T2WLANHashstore to 1.2.0 ([#1091](https://github.com/bridgepatcher/BridgePatcher/pull/1091)). T2TahoeFixup 1.2.0 no longer patches the BuildManifest.plist that an incremental macOS update checks before it installs. Updates such as 25G342 to 25G429 failed with `MSU_ERR_CONTENT_HASHES` ("SHA-256 mismatch for …/source/boot/BuildManifest.plist") because of that
+- makes T2 Macs restart properly after a kernel panic ([#1090](https://github.com/bridgepatcher/BridgePatcher/pull/1090)). Since T2 Macs boot with lowered SIP, the `debug=` boot-arg BridgePatcher added made macOS stop after a panic instead of restarting. The Mac stayed stuck until you held the power button for 10 seconds, the panic report was lost, and the next boots could fail with T2 AppleKeyStore timeouts. BridgePatcher no longer adds `debug=` on T2 Macs (`keepsyms=1` stays, so panic reports still show readable backtraces). With "Power Button NMI" turned on, T2 Macs now get `debug=0x108104`, so the panic is saved and the Mac restarts. Macs without a T2 chip are unchanged
+- adds Wi-Fi support on macOS 26 Tahoe for the MacBook Pro 13" 2019 and 2020 with two Thunderbolt 3 ports (MacBookPro15,4 and MacBookPro16,3) and the MacBook Air 2020 with Intel (MacBookAir9,1). These Macs have the BCM4377b Wi-Fi chip, whose firmware Tahoe no longer includes. BridgePatcher now uses the Mac's own Apple Wi-Fi firmware from macOS 15.7.7 Sequoia (24G720). Tested on real hardware on the MacBook Air 2020 (MacBookAir9,1) ([#1054](https://github.com/bridgepatcher/BridgePatcher/pull/1054))
+- accepts the BCM4355 Wi-Fi firmware for the MacBook Air 2018 and 2019 (MacBookAir8,1 and MacBookAir8,2) from either macOS 14.6.1 Sonoma or macOS 12 Monterey. Each set of firmware files is still checked file by file, and a folder that mixes files from both is refused ([#1054](https://github.com/bridgepatcher/BridgePatcher/pull/1054))
+- fixes the list of macOS installers you can download. Since 4.0.0 alpha 20.5.5, BridgePatcher was missing the Big Sur entry it needs to build the address of Apple's software update catalog ([#1092](https://github.com/bridgepatcher/BridgePatcher/pull/1092))
+
 ## 4.0.0.2005100 - 4.0.0 beta 5
 This release removes dead code and patches from misc.py, plus fixes a critical vulnerability:
 

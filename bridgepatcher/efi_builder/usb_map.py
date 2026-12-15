@@ -32,7 +32,7 @@ class BuildUSBMap:
             return
 
         missing_since = next((release for release, models in usb_map_data.Missing_USB_Map.items() if self.model in models), None)
-        spoofing = self.constants.serial_settings in ["Moderate", "Advanced"]
+        spoofing = support.smbios_spoof_active(self.model, self.constants) and self.constants.serial_settings in ["Moderate", "Advanced"]
         if missing_since is None and spoofing is False:
             return
 

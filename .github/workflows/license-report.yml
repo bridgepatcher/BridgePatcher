@@ -1,0 +1,124 @@
+name: License & attribution reports
+
+# Handles reports of license or attribution violations, in issues and in Discussions
+# (.github/scripts/license_report.py):
+#   1. recognises the report (keywords, then the Gemini classifier; `/license-check` always counts)
+#   2. comments that it is VERIFYING the claims, before anything is checked or changed
+#   3. verifies them with the project's own checks - never with the AI's opinion:
+#        - about BridgePatcher itself: License compliance and kext license checks here, and the
+#          License Guard, Attribution guard and Credit guard audits on main (started and awaited;
+#          a run on main's current commit from the last REUSE_MINUTES is reused)
+#        - about another repository: is it a copy of BridgePatcher's history, and does it keep the
+#          license text, copyright notices, bundled license and acknowledgement (the same code the
+#          typosquat watch uses)
+#   4. when it's real, acts:
+#        - BridgePatcher: fixes what can be fixed mechanically (Dortania's license text, the README
+#          acknowledgement, THIRD-PARTY-NOTICES.txt) in one pull request for a human to review,
+#          starts Credit auto-fix for missing credits. A finding no built-in fix handles gets a fix
+#          recipe from .github/license-fix-recipes.json, or the bot learns a new one with Gemini (data:
+#          a regex for the finding and text edits in a few allowed files, never code or .github/),
+#          kept only if re-running the check proves it; new recipes go into the same PR for review and
+#          are used on their own once merged. The rest is labelled `needs-maintainer`
+#        - another repository: posts the license notice on it (needs TYPOSQUAT_PAT, once per copy)
+#   5. edits its comment into the result and labels the issue. A report the checks disprove is closed
+#      with that evidence (only when the thread is the report and every claim is one the checks cover);
+#      a closed one that `/license-check` later confirms is reopened
+#
+# Security: the job checks out main (never a pull request) and only runs main's scripts. Reported
+# repositories are only read through the API. Repositories the AI names are used only when the post
+# itself names them, and @mentions in quoted text are defused.
+# Secrets: GEMINI_API_KEY (without it, keywords alone decide), TYPOSQUAT_PAT (optional, to post
+# license notices on other repositories).
+
+on:
+  issues:
+    types: [opened, reopened]
+  issue_comment:
+    types: [created]
+  discussion:
+    types: [created]
+  discussion_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      report:
+        description: "Test report text (dry run: the result goes to the job summary, nothing is posted or changed)"
+        required: false
+        default: "Someone copied BridgePatcher and removed Dortania's copyright: https://github.com/owner/name"
+      issue:
+        description: "Optional: number of an existing issue to check for real (posts there, can open a fix PR)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write        # push the fix branch
+  pull-requests: write   # open the fix PR
+  issues: write          # comment and label
+  discussions: write     # comment in Discussions
+  actions: write         # start and read the audit workflows
+
+# One run per thread; a second report in the same thread waits for the first.
+concurrency:
+  group: license-report-${{ github.event.issue.number || github.event.discussion.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # No bots, no pull request comments (the guards already check every PR), not in forks
+    if: >-
+      !endsWith(github.actor, '[bot]') && !github.event.repository.fork &&
+      !(github.event_name == 'issue_comment' && github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Cheap prefilter
+        id: pre
+        env:
+          TEXT: ${{ github.event.comment.body || github.event.issue.body || github.event.discussion.body || inputs.report || inputs.issue }}
+          TITLE: ${{ github.event.issue.title || github.event.discussion.title }}
+        run: |
+          # Saves a checkout and Python setup on the many posts that aren't about licenses at all.
+          # license_report.py applies the full prefilter and the classifier afterwards.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || \
+             printf '%s\n%s' "$TITLE" "$TEXT" | grep -qiE 'licen[cs]|lizenz|copyright|urheberrecht|attribut|namensnennung|credit|acknowledg|gpl|bsd|dmca|authorship|/license-check'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not about licenses or attribution."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.pre.outputs.run == 'true'
+        with:
+          # main, never the event's ref: only trusted code runs here
+          ref: ${{ github.event.repository.default_branch }}
+          # The fix branch is pushed with an explicit header, so the token isn't left in .git/config
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        if: steps.pre.outputs.run == 'true'
+        with:
+          python-version: "3.13"
+
+      - name: Verify the report and act on it
+        if: steps.pre.outputs.run == 'true'
+        working-directory: ${{ github.workspace }}
+        env:
+          # This repository: comments, labels, audits, fix PR
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Gemini models, first available wins (the setting is shared with the T2 status bot's helpers)
+          T2_BOT_MODEL: gemini-flash-lite-latest,gemini-2.5-flash-lite,gemini-flash-latest
+          # Other repositories (typosquat_watch.py): the PAT can post license notices on them
+          GH_TOKEN: ${{ secrets.TYPOSQUAT_PAT || github.token }}
+          HAS_PAT: ${{ secrets.TYPOSQUAT_PAT != '' }}
+          ORIGINAL_REPO: ${{ github.repository }}
+          ALIASES: "OpenCore-Legacy-Patcher-T2 OCLP-T2"   # former names, as in typosquat-watch.yml
+          DRY_RUN: "false"
+          # Reuse an audit run on main's current commit from the last this many minutes
+          REUSE_MINUTES: "60"
+          AUDIT_TIMEOUT_MINUTES: "40"
+          FIX_BRANCH: automation/license-report-fix
+          # Space-separated GitHub logins asked to review the fix PR (empty: nobody is requested)
+          PR_REVIEWERS: ""
+        run: python3 .github/scripts/license_report.py
