@@ -47,6 +47,9 @@ the builder's own model lists is still caught):
                         -oas_skip_attestation, acm_panic_on_sep_response_timeout=0,
                         TSC_sync_margin=0, forceRenderStandby=0,
                         ipc_control_port_options=0, -amfipassbeta)
+  t2-panic-halt-debug   no non-zero debug= boot-arg without DB_REBOOT_ALWAYS (0x100000)
+                        on T2 Macs (sets _panicDebugging=1, skips AppleSMC kPEPanicEnd
+                        'LGPE', drops panic logs, and halts until forced power-off)
 
 Usage:
   check_t2_graphics.py --root DIR [--baseline DIR] --json OUT [--summary OUT.md]
@@ -185,6 +188,21 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 problems.append(_problem(case, subject,
                     f"boot-args include dead or unnecessary T2 flag(s): {' '.join(dead_args)}",
                     rule="dead-boot-arg"))
+
+            for arg in boot_args:
+                if arg.startswith("debug="):
+                    raw_val = arg.split("=", 1)[1]
+                    try:
+                        debug_val = int(raw_val, 0)
+                    except ValueError:
+                        debug_val = 1
+                    if debug_val != 0 and (debug_val & 0x100000) == 0:
+                        problems.append(_problem(case, subject,
+                            f"boot-args set {arg} without DB_REBOOT_ALWAYS (0x100000); "
+                            "on T2 Macs with lowered SIP this sets _panicDebugging=1, skips "
+                            "AppleSMC kPEPanicEnd ('LGPE'), drops panic reports, and halts "
+                            "until forced power-off",
+                            rule="t2-panic-halt-debug"))
 
             if "igfxfw=2" in boot_args:
                 problems.append(_problem(case, subject,

@@ -22,9 +22,9 @@ Contents:
   - RestrictEvents (AngleFix fork) 1.1.7 (BSD-3-Clause)
   - RSRHelper 1.0.2 (BSD-3-Clause)
   - SimpleMSR 1.0 (BSD-2-Clause)
-  - T2TahoeFixup 1.1.9 (BSD-3-Clause)
-  - T2WLANHashstore 1.1.9 (BSD-3-Clause)
-  - T2WLANInjector 1.1.9 (BSD-3-Clause)
+  - T2TahoeFixup 1.2.0 (BSD-3-Clause)
+  - T2WLANHashstore 1.2.0 (BSD-3-Clause)
+  - T2WLANInjector 1.2.0 (BSD-3-Clause)
   - WhateverGreen 1.7.1 (BSD-3-Clause)
 
 ------------------------------------------------------------------------------
@@ -1027,7 +1027,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-T2TahoeFixup 1.1.9
+T2TahoeFixup 1.2.0
 License: BSD-3-Clause
 Project: https://github.com/cook0001/T2TahoeFixup
 ------------------------------------------------------------------------------
@@ -1063,7 +1063,7 @@ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-T2WLANHashstore 1.1.9
+T2WLANHashstore 1.2.0
 License: BSD-3-Clause
 Project: https://github.com/cook0001/T2TahoeFixup
 ------------------------------------------------------------------------------
@@ -1096,7 +1096,7 @@ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-T2WLANInjector 1.1.9
+T2WLANInjector 1.2.0
 License: BSD-3-Clause
 Project: https://github.com/cook0001/T2TahoeFixup
 ------------------------------------------------------------------------------

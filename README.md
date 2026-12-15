@@ -194,8 +194,8 @@ reword them freely.
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
     * work on CI workflows and repository automation
     * work on kexts: AppleALC, T2TahoeFixup, T2WLANInjector, T2WLANHashstore
-    * work on model detection and hardware data
-    * work on macOS installer handling
+    * work on model detection and hardware data: T2: add verified BCM4377b (C-4377__s-B3) Wi-Fi manifest and enable models; T2: support multi-revision BCM4355 Wi-Fi firmware manifests (Sonoma + Monterey)
+    * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16)
 <!-- credit-autofix: new contributors are added above this line -->
 
 ### Dortania's OpenCore Legacy Patcher

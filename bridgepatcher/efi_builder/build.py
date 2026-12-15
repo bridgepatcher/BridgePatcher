@@ -227,10 +227,17 @@ class BuildOpenCore:
                 # RestrictEvents is not injected on T2 Macs, T2TahoeFixup does the VMM spoof.
                 # SpoofVMM args (-spoofvmmbid, -spoofvmmnobypass, ...) are dropped as well:
                 # SpoofVMM was replaced by T2TahoeFixup, which doesn't need any boot-args.
+                # Drop template debug= (config.plist ships debug=0x100): on T2 Macs with
+                # CSR_ALLOW_UNTRUSTED_KEXTS (0x0803), any non-zero debug= without
+                # DB_REBOOT_ALWAYS (0x100000) sets _panicDebugging=1, skips AppleSMC
+                # kPEPanicEnd ('LGPE'), discards panic reports, and halts indefinitely
+                # until a forced power-off. Opt-in Power Button NMI adds debug=0x108104
+                # later in misc._debug_handling().
                 scrubbed_args = " ".join([
                     arg for arg in raw_args.split()
                     if not arg.startswith("-lilu")
                     and not arg.startswith("-spoofvmm")
+                    and not arg.startswith("debug=")
                     and arg not in ["dart=0", "-revbeta", "-ibtcompatbeta", "AMFIPass=0x1",
                                     "-amfipassbeta", "-disable_sidecar_mac", "-disable_media_analysis",
                                     "nvme_shutdown_timestamp=0", "rddelay=10",

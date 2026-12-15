@@ -534,9 +534,9 @@ class OCSettingsFrame(wx.Frame):
                     "value": self.constants.power_button_nmi,
                     "variable": "power_button_nmi",
                     "description": [
-                        "Sets debug=0x8104: a short press on",
-                        "the power button during a boot hang",
-                        "triggers a panic with a backtrace.",
+                        "Sets debug=0x8104 (0x108104 on T2):",
+                        "a short press on the power button during",
+                        "a boot hang triggers a panic backtrace.",
                     ],
                 },
             },

@@ -470,8 +470,13 @@ class BuildMiscellaneous:
             self._update_nvram_string(APPLE_UUID, "boot-args", "-v")
 
         if self.constants.power_button_nmi is True:
-            logging.info("- Enabling power button NMI (debug=0x8104)")
-            self._update_nvram_string(APPLE_UUID, "boot-args", "debug=0x8104")
+            # On T2 Macs with lowered SIP (csr-active-config 0x0803), any non-zero debug=
+            # without DB_REBOOT_ALWAYS (0x100000) sets _panicDebugging=1, skips AppleSMC
+            # kPEPanicEnd ('LGPE'), discards the BridgeOS panic log, and spins forever.
+            # Include 0x100000 on T2 so the NMI panic flushes its backtrace and reboots cleanly.
+            debug_flags = "0x108104" if self._is_t2_mac() else "0x8104"
+            logging.info(f"- Enabling power button NMI (debug={debug_flags})")
+            self._update_nvram_string(APPLE_UUID, "boot-args", f"debug={debug_flags}")
 
         if self.constants.kext_debug is True:
             logging.info("- Enabling DEBUG Kexts")
@@ -728,17 +733,17 @@ class BuildMiscellaneous:
                     t2_boot_args += f" agdpmod={_agdpmod}"
                 self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", t2_boot_args)
 
-                # Debug/NMI boot-args for macOS 26 Tahoe on T2 Macs:
+                # Keep symbolicated backtraces (keepsyms=1) without injecting debug= by default:
                 # - T2TahoeFixup handles credential manager / identity adaptation in kernel.
                 #   aks-endpoint=0 must NOT be set on internal T2 SSD (AppleANS2Controller)
                 #   as it breaks APFS volume key decryption.
-                # - debug=0x104 keepsyms=1: no reboot on panic (0x100), symbolicated backtraces,
-                #   and an NMI drops into a panic (0x4), so a silent boot hang can be turned into
-                #   a backtrace of where the kernel is stuck. With "Power Button NMI" enabled this
-                #   stays debug=0x8104 (set in _debug_handling), so a short power button press also
-                #   triggers the NMI when the keyboard isn't up yet.
-                debug_flags = "0x8104" if self.constants.power_button_nmi is True else "0x104"
-                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"debug={debug_flags} keepsyms=1")
+                # - With csr-active-config 0x0803 (CSR_ALLOW_UNTRUSTED_KEXTS), any non-zero
+                #   debug= without DB_REBOOT_ALWAYS (0x100000) sets _panicDebugging=1 in XNU,
+                #   which skips _PEHaltRestart / AppleSMC kPEPanicEnd ('LGPE'), drops the panic
+                #   report, and halts until forced power-off (which can wedge T2 AppleKeyStore
+                #   sks). Omitting debug= restores stock T2 panic reboot and DiagnosticReports;
+                #   opt-in Power Button NMI sets debug=0x108104 in _debug_handling().
+                self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", "keepsyms=1")
             except Exception as e:
                 logging.error("Injecting T2 specific boot arguments failed due to the following error:")
                 logging.exception("Stack Trace:")
