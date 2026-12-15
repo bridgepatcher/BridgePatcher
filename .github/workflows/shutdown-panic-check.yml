@@ -1,0 +1,292 @@
+name: Check T2 EFI builds for forced power-off panics
+
+# Fails when a T2 EFI build leaves a Mac in a state where a forced power-off
+# ends in "AppleKeyStore: sks request timeout" on the next boot:
+#   - halt-on-panic: a debug= boot-arg without DB_REBOOT_ALWAYS (0x100000)
+#     makes every panic halt until a forced power-off, which wedges the
+#     keystore again (panic loop)
+#   - no-shutdown-fix: T2ShutdownFix.efi (cook0001/T2-Drivers) isn't loaded
+#     after OpenRuntime.efi, so Shut Down in the picker can't clear the wedged
+#     keystore and only an NVRAM reset helps (applekeystore-timeout-notice.yml)
+#   - shutdown-fix-*: bugs in T2ShutdownFix.efi itself (not a runtime driver,
+#     bad section alignment, stripped relocations, W+X sections) or in its
+#     Arguments (--dry-run, only some steps, unknown flags). The binary is
+#     checked in the built EFI and in the latest cook0001/T2-Drivers release,
+#     which is downloaded and verified (SHA256SUMS + build provenance) first.
+#   - t2tahoefixup-*: T2TahoeFixup.kext set up so it can get the keystore stuck
+#     or panic (-t2acmfallback, loading before Tahoe, versions with known panics)
+#
+# .github/scripts/check_shutdown_panics.py runs the real EFI builder for every
+# T2 model, with default settings, with all debug options on and with the T2
+# Installer Workaround on. It shares its stubs with check_secure_boot_model.py.
+#
+# Pull requests:
+#   Runs on `pull_request` with a read-only token, because the check imports
+#   and runs the PR's builder code. The check script always comes from the
+#   base branch, so a PR can't change what is checked. Problems that already
+#   exist on the base branch are listed in the job summary and don't fail.
+#
+# Outside pull requests (push to main, releases, weekly, manual):
+#   The result is kept in one tracking issue ("Forced power-off panic check:
+#   T2 builds that can panic after a forced power-off"), updated on every run
+#   and closed automatically once everything passes.
+#
+# There is no AI auto-fix job: the fix means shipping a UEFI driver, which
+# needs a human decision.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "bridgepatcher/**"
+      - "payloads/Config/**"
+      - "payloads/Drivers/**"
+      - "requirements.txt"
+      - ".github/scripts/check_shutdown_panics.py"
+      - ".github/scripts/check_secure_boot_model.py"
+      - ".github/workflows/shutdown-panic-check.yml"
+  push:
+    branches: [main]
+    paths:
+      - "bridgepatcher/**"
+      - "payloads/Config/**"
+      - "payloads/Drivers/**"
+      - "requirements.txt"
+      - ".github/scripts/check_shutdown_panics.py"
+      - ".github/scripts/check_secure_boot_model.py"
+      - ".github/workflows/shutdown-panic-check.yml"
+  release:
+    types: [published]
+  schedule:
+    - cron: "47 6 * * 1"   # Mondays 06:47 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: shutdown-panic-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/main' || github.ref_type == 'tag') && github.ref) || 'other-branches' }}
+  cancel-in-progress: true
+
+env:
+  # What the builder imports besides the macOS-only modules (pyobjc, wx, ...),
+  # which the script replaces with inert stubs on Linux.
+  CHECK_DEPS: "requests packaging py_sip_xnu markdown markdown2"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # Trusted copy: the base branch for PRs, otherwise the pushed/released commit.
+      # The check script is always taken from here.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: python3 -m pip install --quiet --disable-pip-version-check $CHECK_DEPS
+
+      # The latest T2-Drivers release, so bugs in T2ShutdownFix.efi show up
+      # before it is added. Only parsed by the check, never run.
+      - name: Download T2-Drivers release
+        id: upstream
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/t2-drivers"
+          mkdir -p "$dir"
+          tag=$(gh api repos/cook0001/T2-Drivers/releases --jq '[.[] | select(.draft | not)][0].tag_name // ""')
+          if ! [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]]; then
+            echo "::warning::No usable T2-Drivers release tag ('$tag')"
+            exit 1
+          fi
+          zip_name="T2-Drivers-${tag#v}-Release.zip"
+          gh release download "$tag" --repo cook0001/T2-Drivers --dir "$dir" --pattern "$zip_name" --pattern SHA256SUMS.txt
+          # The zip must be listed in SHA256SUMS.txt and match it...
+          awk -v f="$zip_name" '$2 == f && $1 ~ /^[0-9a-f]{64}$/' "$dir/SHA256SUMS.txt" > "$dir/expected.txt"
+          [ "$(wc -l < "$dir/expected.txt")" -eq 1 ]
+          (cd "$dir" && sha256sum --check --strict expected.txt)
+          # ...and have been built by T2-Drivers' own release workflow
+          gh attestation verify "$dir/$zip_name" --repo cook0001/T2-Drivers \
+            --signer-workflow cook0001/T2-Drivers/.github/workflows/release.yml
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "zip=$dir/$zip_name" >> "$GITHUB_OUTPUT"
+
+      - name: Check forced power-off panics
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          UPSTREAM_ZIP: ${{ steps.upstream.outputs.zip }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          set +e
+          out="$RUNNER_TEMP/shutdown-panic"
+          mkdir -p "$out"
+          script="trusted/.github/scripts/check_shutdown_panics.py"
+
+          if [ ! -f "$script" ]; then
+            # The base branch doesn't have the check yet (e.g. the PR that adds it)
+            echo "::notice::$script doesn't exist on the base branch yet - nothing to check"
+            echo "skipped" > "$out/skipped"
+            echo "rc=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          upstream=(--upstream-unavailable)
+          if [ -n "$UPSTREAM_ZIP" ]; then
+            upstream=(--upstream-zip "$UPSTREAM_ZIP" --upstream-tag "$UPSTREAM_TAG")
+          elif ! python3 "$script" --help | grep -q -- --upstream-zip; then
+            upstream=()   # base branch's check doesn't know the option yet
+          fi
+
+          if [ "$EVENT" = "pull_request" ]; then
+            python3 "$script" --root pr --baseline trusted --json "$out/result.json" --summary "$out/summary.md" "${upstream[@]}"
+          else
+            python3 "$script" --root trusted --json "$out/result.json" --summary "$out/summary.md" "${upstream[@]}"
+          fi
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          [ -f "$out/summary.md" ] && cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shutdown-panic-result
+          path: ${{ runner.temp }}/shutdown-panic/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Fail on problems
+        if: steps.check.outputs.rc != '0'
+        env:
+          CHECK_RC: ${{ steps.check.outputs.rc }}
+        run: |
+          if [ "$CHECK_RC" = "2" ]; then
+            echo "::error::The forced power-off panic check could not run - see the log above"
+          else
+            echo "::error::T2 builds that can panic after a forced power-off - see the summary"
+          fi
+          exit 1
+
+  # Outside PRs: keep the result in one tracking issue.
+  report:
+    needs: check
+    if: >-
+      always() && needs.check.result != 'skipped' && needs.check.result != 'cancelled' &&
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: shutdown-panic-result
+          path: ${{ runner.temp }}/result
+
+      - name: Update tracking issue
+        uses: actions/github-script@v8
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- shutdown-panic-main-report -->';
+            const TITLE = 'Forced power-off panic check: T2 builds that can panic after a forced power-off';
+            const MAX = 150;
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const short = context.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const isRelease = context.eventName === 'release';
+            const where = isRelease ? `release \`${context.payload.release.tag_name}\` (${short})` : `\`main\` (at ${short})`;
+
+            if (fs.existsSync(`${dir}/skipped`)) return;
+
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            const fatal = !result ? `no result was produced (check job: ${process.env.CHECK_RESULT})` : result.fatal;
+            const problems = result && Array.isArray(result.new) ? result.new : [];
+
+            const esc = s => String(s).replace(/[|`<>\[\]]/g, c => ({ '|': '\\|', '`': "'", '<': '&lt;', '>': '&gt;', '[': '\\[', ']': '\\]' }[c])).replace(/@/g, '@​').slice(0, 500);
+
+            // Only our own issue - anybody can paste the marker into an issue
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!fatal && !problems.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ ${where}: no T2 build can panic after a forced power-off anymore ([run](${runUrl})). Closing.\n\n` +
+                  `✅ ${where}: Kein T2-Build kann nach einem erzwungenen Ausschalten mehr in eine Kernel Panic laufen. Wird geschlossen.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            let body =
+              `${MARKER}\n` +
+              `Automatic report of the forced power-off panic check on ${where}, [run](${runUrl}). ` +
+              `Updated on every push to \`main\`, every release and every Monday; closed automatically once everything passes.\n\n` +
+              `**Why this matters:** a forced power-off leaves the T2's SEP keystore wedged, and the next boot panics with ` +
+              `\`AppleKeyStore: sks request timeout\`. A build is affected when a panic halts instead of rebooting (so users have ` +
+              `to force a power-off, which starts the loop again), or when \`T2ShutdownFix.efi\` isn't loaded, so Shut Down in ` +
+              `the picker can't clear the keystore and only an NVRAM reset helps. \`shutdown-fix-*\` rows are bugs in ` +
+              `\`T2ShutdownFix.efi\` itself or in its Arguments; rows for \`cook0001/T2-Drivers\` are about its latest ` +
+              `release and have to be fixed there. \`t2tahoefixup-*\` rows are T2TahoeFixup.kext setups that can get the ` +
+              `keystore stuck or panic the Mac.\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `Automatischer Bericht des Checks auf ${where}. Wird bei jedem Push auf \`main\`, jedem Release und jeden Montag ` +
+              `aktualisiert und automatisch geschlossen, sobald alles besteht.\n\n` +
+              `**Warum das wichtig ist:** Nach einem erzwungenen Ausschalten bleibt der SEP-Keystore des T2 hängen und der nächste ` +
+              `Start endet in \`AppleKeyStore: sks request timeout\`. Betroffen ist ein Build, wenn eine Panic anhält statt neu zu ` +
+              `starten, oder wenn \`T2ShutdownFix.efi\` fehlt - dann hilft nur ein NVRAM-Reset. \`shutdown-fix-*\`-Zeilen ` +
+              `sind Fehler in \`T2ShutdownFix.efi\` selbst oder in seinen Arguments; Zeilen zu \`cook0001/T2-Drivers\` ` +
+              `betreffen dessen neuestes Release und müssen dort behoben werden. \`t2tahoefixup-*\`-Zeilen sind ` +
+              `T2TahoeFixup-Einstellungen, die den Keystore hängen lassen oder eine Panic auslösen können.\n` +
+              `</details>\n\n`;
+
+            if (fatal) {
+              body += `## ❌ The check could not run\n\n\`${esc(fatal)}\`\n\nSee the [run log](${runUrl}).\n\n`;
+            }
+            if (problems.length) {
+              body += `## ❌ ${problems.length} problem(s)\n\n| Case | Model | Rule | Problem |\n|---|---|---|---|\n` +
+                      problems.slice(0, MAX).map(p => `| \`${esc(p.case)}\` | \`${esc(p.subject)}\` | \`${esc(p.rule)}\` | ${esc(p.message)} |`).join('\n') +
+                      (problems.length > MAX ? `\n\n…and ${problems.length - MAX} more - see the [run log](${runUrl}).` : '') + `\n`;
+            }
+            const upstreamErrors = result && Array.isArray(result.errors) ? result.errors.filter(e => e.case === 'upstream') : [];
+            if (upstreamErrors.length) {
+              body += `\n## ⚠️ Couldn't check the T2-Drivers release\n\n` +
+                      upstreamErrors.map(e => `- ${esc(e.subject)}: ${esc(e.message)}`).join('\n') + `\n`;
+            }
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [run log](${runUrl}).`;
+
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+              if (existing.state === 'closed' || isRelease) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `⚠️ ${isRelease ? 'This release is affected' : 'Back on main'} (${short}, [run](${runUrl})) - see the updated description.` });
+              }
+            } else {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            }

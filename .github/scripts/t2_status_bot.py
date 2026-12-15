@@ -319,7 +319,9 @@ def get_trigger():
     return None
 
 
-def already_answered(kind, target):
+def already_answered(kind, target, marker=None):
+    """Whether a comment with marker (default: this bot's) is already in the thread."""
+    marker = marker or MARKER
     if kind == "issue":
         bodies = [c.get("body") or "" for c in
                   rest_all(f"/repos/{REPO}/issues/{target['number']}/comments?per_page=100")]
@@ -331,7 +333,7 @@ def already_answered(kind, target):
         for c in d["comments"]["nodes"]:
             bodies.append(c["body"])
             bodies += [r["body"] for r in c["replies"]["nodes"]]
-    return any(MARKER in b for b in bodies)
+    return any(marker in b for b in bodies)
 
 
 def post(kind, target, body):

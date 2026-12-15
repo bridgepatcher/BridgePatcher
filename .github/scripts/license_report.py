@@ -78,6 +78,7 @@ LABEL_REPORT = "license-report"
 LABEL_CONFIRMED = "license-violation"
 LABEL_REJECTED = "not-confirmed"
 LABEL_HUMAN = "needs-maintainer"
+LABEL_INFO = "needs-info"
 
 # Audits started on main: (name, workflow file). Each fails when it finds a violation and keeps its
 # own issue about it.
@@ -162,7 +163,8 @@ def say(kind, target, body, handle=None):
     return {"id": data["addDiscussionComment"]["comment"]["id"]}
 
 
-LABEL_COLORS = {LABEL_REPORT: "c5def5", LABEL_CONFIRMED: "b60205", LABEL_REJECTED: "cfd3d7", LABEL_HUMAN: "fbca04"}
+LABEL_COLORS = {LABEL_REPORT: "c5def5", LABEL_CONFIRMED: "b60205", LABEL_REJECTED: "cfd3d7", LABEL_HUMAN: "fbca04",
+                LABEL_INFO: "d4c5f9"}
 
 
 def label(kind, target, names):
@@ -812,6 +814,54 @@ def set_state(kind, target, closed):
         print(f"::warning::{e}")
 
 
+NEED_DETAILS = f"""👋 **This looks like a license or attribution report, but I couldn't find a specific claim to check.**
+
+To verify it, I need:
+
+- **What** is violated: for example a missing copyright notice or license text, the missing Dortania acknowledgement, or someone's credit removed
+- **Where**: the file in BridgePatcher, or the link to the other repository (`https://github.com/owner/name`)
+
+Reply with those details and write `{COMMAND}` in the same comment, and I'll check them.
+
+<sub>🤖 Automatic check (`license-report.yml`).</sub>
+{MARKER}"""
+
+
+def skip(reason):
+    """Ends a run that does nothing, saying why in the run's summary (so a green run isn't a mystery)."""
+    print(f"::notice::{reason}")
+    summary(f"**Nothing was checked:** {reason}")
+
+
+def asked_before(kind, target):
+    """Whether the bot already commented in this thread (asked for details or checked it)."""
+    if not target.get("number"):
+        return False
+    try:
+        return bot.already_answered(kind, target, MARKER)
+    except RuntimeError as e:
+        print(f"::warning::{e}")
+        return False
+
+
+def thread_labels():
+    thread = bot.EVENT.get("issue") or bot.EVENT.get("discussion") or {}
+    return {lab.get("name") for lab in thread.get("labels") or []}
+
+
+def ask_for_details(kind, target, reason, thread_report):
+    """The thread itself is meant as a report but names no claim: ask for one instead of ending silently.
+    Only when the thread is the report (its opening post, or a comment in a thread whose title and text
+    are the report), once per thread; never for a passing mention in someone else's thread."""
+    opening = bot.EVENT_NAME in ("issues", "discussion")
+    if not (opening or thread_report) or asked_before(kind, target):
+        skip(reason)
+        return
+    say(kind, target, NEED_DETAILS)
+    label(kind, target, [LABEL_REPORT, LABEL_INFO])
+    skip(reason + "; asked the reporter for details")
+
+
 def thread_link(kind, target):
     return f"https://github.com/{REPO}/{'issues' if kind == 'issue' else 'discussions'}/{target['number']}"
 
@@ -832,22 +882,35 @@ def main():
     else:
         trigger = bot.get_trigger()
         if not trigger:
+            skip("not a post this bot handles (e.g. a comment on a pull request)")
             return
         kind, text, context, user, target = trigger
     if bot.is_bot(user) or MARKER in text:
+        skip("the post is from a bot")
         return
     forced = COMMAND in text.lower()
     if target.get("closed") and not forced:
-        print("thread is closed")
+        skip("the thread is closed (write /license-check to check it anyway)")
         return
     report = f"{context}\n\nLatest post:\n{text}".strip() if context else text
+    # A comment counts when it is about a violation itself, or when its thread is the report (title
+    # and text) and the bot hasn't handled the thread yet or is waiting for the details it asked for
+    thread_report = bool(context and TOPIC.search(context) and PROBLEM.search(context))
+    awaiting = LABEL_INFO in thread_labels()
     if not forced and not (TOPIC.search(text) and PROBLEM.search(text)):
-        print("prefilter: not a license/attribution report")
-        return
+        if not thread_report:
+            skip("the post isn't about a license or attribution violation")
+            return
+        if not awaiting and asked_before(kind, target):
+            skip(f"a comment in a report thread the bot already handled (write {COMMAND} to check it again)")
+            return
     is_report, direction, checkable, repos, claims = classify(report)
     if not (is_report or forced):
-        print("classifier: not a license/attribution report")
+        ask_for_details(kind, target, "the post mentions a license or attribution violation, but makes no "
+                                      "specific claim that can be checked", thread_report)
         return
+    if awaiting and kind == "issue" and not DRY_RUN:
+        try_api("DELETE", f"/repos/{REPO}/issues/{target['number']}/labels/{LABEL_INFO}")
     if direction == "unclear":
         direction = "copy" if [r for r in mentioned_repos(report, bare=False) if not is_ours(r)] else "bridgepatcher"
     if direction == "copy" and not repos:
@@ -875,7 +938,7 @@ def main():
         lines += ["", "The checks found nothing, but the report also claims something they don't cover."]
     # Only a thread that IS the report is closed, never an unrelated issue someone commented on
     closing = verdict == "rejected" and target.get("number") and not target.get("closed") and (
-        bot.EVENT_NAME in ("issues", "discussion") or bot.EVENT_NAME == "workflow_dispatch")
+        bot.EVENT_NAME in ("issues", "discussion", "workflow_dispatch") or thread_report)
     say(kind, target, result_comment(verdict, claims, lines, direction, closing), handle)
     if closing:
         set_state(kind, target, closed=True)
