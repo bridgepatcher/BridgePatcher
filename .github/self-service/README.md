@@ -9,6 +9,7 @@ run instead of one per notice.
 | --- | --- |
 | `unsupported-mac.js` | Closes new issues about Macs older than anything BridgePatcher supports |
 | `golden-gate.js` | Explains that macOS 27 and newer can't run on Intel/T2 Macs |
+| `pr-download.js` | Answers "how do I download / test this PR?" in pull requests, issues and discussions, and `/download [#PR]`, with a link to that PR's actual build |
 | `known-issues.js` | Answers everything listed in [`known-issues.json`](known-issues.json) |
 | `issue-title.js` | Asks for a descriptive title |
 | `ask-for-versions.js`, `ask-for-mac-model.js`, `ask-for-hackintosh-specs.js` | Ask for missing details and remove the request once they're added |
@@ -16,7 +17,20 @@ run instead of one per notice.
 | `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
 | `where.js` | Answers `/where <something>`, "where can I find ...?" and "how do I turn on ...?" questions with step-by-step instructions |
 
-The T2 status bot runs as a second job in the same workflow.
+The T2 status bot runs as a second job in the same workflow. Comments on pull
+requests only reach rules marked `pullRequests: true` (so far `pr-download.js`).
+
+## Downloading a PR build
+
+Test builds come from "CI - Build BridgePatcher" (`build-release.yml`), which
+runs on pushes to branches of this repository, not on pull requests. For a
+PR, the bot looks up the build of the PR's latest commit and answers with what
+is actually there: a direct link to `BridgePatcher.pkg` and until when it can
+be downloaded, or that the build is still running, failed, has expired (a
+maintainer can re-run it), that the PR comes from a fork (no builds), or, for
+a merged PR, the first build of `main` after the merge. In an issue or
+discussion it uses the PR number mentioned (`#123`, a PR link or
+`/download #123`); without one it explains where PR builds are.
 
 ## Adding a known issue or question
 

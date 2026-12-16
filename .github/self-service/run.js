@@ -14,6 +14,7 @@ const lib = require('./lib.js');
 const RULES = [
   'unsupported-mac',
   'golden-gate',
+  'pr-download',
   'known-issues',
   'issue-title',
   'ask-for-versions',
@@ -36,7 +37,6 @@ function readJson(file) {
 module.exports = async ({ github, context, core }) => {
   const event = `${context.eventName}.${context.payload.action}`;
   const thread = lib.makeThread({ github, context, core });
-  if (thread.isPullRequest) { core.info('Pull request - nothing to do'); return; }
 
   // Results of the Python checks that ran before this step
   const tmp = process.env.RUNNER_TEMP;
@@ -54,6 +54,8 @@ module.exports = async ({ github, context, core }) => {
   for (const name of RULES) {
     const rule = require(`./rules/${name}.js`);
     if (!rule.events.includes(event)) continue;
+    // Comments on pull requests only go to rules made for them
+    if (thread.isPullRequest && !rule.pullRequests) continue;
     core.startGroup(`${rule.name} (${name})`);
     try {
       await rule.run({ github, context, core, thread, facts, lib, event, state });
