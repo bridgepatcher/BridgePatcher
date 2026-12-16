@@ -721,8 +721,9 @@ def check_cli_args():
     parser.add_argument("--prepare_for_update", help="Prepares host for macOS update, ex. clean /Library/Extensions", action="store_true", required=False)
     parser.add_argument("--cache_os", help="Caches patcher files (ex. KDKs) for incoming OS in Preflight.plist", action="store_true", required=False)
     parser.add_argument("--stage_t2_wifi_firmware", help="Stage verified donor Broadcom Wi-Fi firmware into /usr/local/share/firmware/wifi/ (SSV-safe)", action="store_true", required=False)
-    parser.add_argument("--t2_wifi_source", action="store", help="Donor firmware folder or mounted pre-Tahoe macOS volume for --stage_t2_wifi_firmware", required=False)
+    parser.add_argument("--t2_wifi_source", action="store", help="Donor firmware folder, mounted pre-Tahoe macOS volume, or official macOS installer (.app/.pkg/.dmg/.zip) for --stage_t2_wifi_firmware", required=False)
     parser.add_argument("--t2_wifi_target", action="store", help="Target macOS volume mount point for --stage_t2_wifi_firmware (default: /)", required=False)
+    parser.add_argument("--t2_wifi_fetch_apple", help="Download only the required firmware slices (~60 MB) from Apple's official macOS update CDN when no local donor is available", action="store_true", required=False)
 
     # validation args
     parser.add_argument("--validate", help="Runs Validation Tests for CI", action="store_true", required=False)

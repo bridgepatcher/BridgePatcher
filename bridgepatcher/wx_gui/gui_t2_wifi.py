@@ -42,6 +42,7 @@ class T2WifiFirmwareDialog(wx.Dialog):
 
         self.model, self.chip, self.subdir = spec
         self.selected_source: Path | None = None
+        self.use_apple_download: bool = False
         self.target_root: Path = Path("/")
         self.staged_ok: bool = False
         self._staging_in_progress: bool = False
@@ -108,16 +109,26 @@ class T2WifiFirmwareDialog(wx.Dialog):
         self.source_status_label.SetFont(gui_support.font_factory(11, wx.FONTWEIGHT_NORMAL))
         source_sizer.Add(self.source_status_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
-        source_btn_row = wx.BoxSizer(wx.HORIZONTAL)
+        source_btn_row1 = wx.BoxSizer(wx.HORIZONTAL)
         self.choose_source_btn = wx.Button(source_box, label="Choose Donor Folder...")
         self.choose_source_btn.Bind(wx.EVT_BUTTON, self._on_choose_source)
-        source_btn_row.Add(self.choose_source_btn, 0, wx.RIGHT, 8)
+        source_btn_row1.Add(self.choose_source_btn, 0, wx.RIGHT, 8)
+
+        self.choose_installer_btn = wx.Button(source_box, label="Choose Installer...")
+        self.choose_installer_btn.Bind(wx.EVT_BUTTON, self._on_choose_installer)
+        source_btn_row1.Add(self.choose_installer_btn, 0)
+
+        source_btn_row2 = wx.BoxSizer(wx.HORIZONTAL)
+        self.fetch_apple_btn = wx.Button(source_box, label="Fetch from Apple (~60 MB)")
+        self.fetch_apple_btn.Bind(wx.EVT_BUTTON, self._on_use_apple_download)
+        source_btn_row2.Add(self.fetch_apple_btn, 0, wx.RIGHT, 8)
 
         self.auto_source_btn = wx.Button(source_box, label="Auto-Detect")
         self.auto_source_btn.Bind(wx.EVT_BUTTON, self._on_auto_source)
-        source_btn_row.Add(self.auto_source_btn, 0)
+        source_btn_row2.Add(self.auto_source_btn, 0)
 
-        source_sizer.Add(source_btn_row, 0, wx.ALL, 8)
+        source_sizer.Add(source_btn_row1, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        source_sizer.Add(source_btn_row2, 0, wx.ALL, 8)
         outer.Add(source_sizer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 14)
 
         # Progress bar (shown only while staging)
@@ -182,35 +193,64 @@ class T2WifiFirmwareDialog(wx.Dialog):
             self.model,
             explicit_source=self.selected_source,
         )
-        self.auto_source_btn.Enable(self.selected_source is not None)
+        installer_source: Path | None = None
+        if donor_dir is None:
+            if self.selected_source is not None and t2_wifi_firmware.is_installer_source(self.selected_source):
+                installer_source = self.selected_source
+            elif self.selected_source is None:
+                local_installers = t2_wifi_firmware.find_local_installer_sources(subdir=self.subdir)
+                if local_installers:
+                    installer_source = local_installers[0]
+
+        self._active_installer_source = installer_source
+        using_apple = self.use_apple_download and donor_dir is None and self.selected_source is None
+        self.fetch_apple_btn.Enable(donor_dir is None)
+        self.auto_source_btn.Enable(self.selected_source is not None or self.use_apple_download)
 
         if donor_dir is not None:
             prefix = "Selected donor (verified):" if self.selected_source is not None else "Auto-detected donor (verified):"
             source_text = f"{prefix} {donor_dir}"
+        elif using_apple:
+            hint = t2_wifi_firmware.installer_hint_for_subdir(self.subdir)
+            source_text = (
+                f"Selected source: Official Apple CDN ({hint}, downloads ~60 MB partial slices "
+                f"on stage and verifies every file by SHA-256)."
+            )
+        elif installer_source is not None:
+            prefix = (
+                "Selected macOS installer (extracts on stage):"
+                if self.selected_source is not None
+                else "Auto-detected macOS installer (extracts on stage):"
+            )
+            source_text = f"{prefix} {installer_source}"
         elif self.selected_source is not None:
             detail = checked[0].errors[0] if checked and checked[0].errors else "no matching firmware files found"
             source_text = f"No verified {self.subdir} firmware under {self.selected_source} ({detail})."
         elif checked and checked[0].errors:
+            hint = t2_wifi_firmware.installer_hint_for_subdir(self.subdir)
             source_text = (
                 f"Checked {checked[0].directory}, but verification failed ({checked[0].errors[0]}). "
-                f"Choose another macOS 12\u201315 volume or {self.subdir} folder."
+                f"Choose another macOS 12\u201315 volume, {self.subdir} folder, {hint}, or click Fetch from Apple (~60 MB)."
             )
         else:
+            hint = t2_wifi_firmware.installer_hint_for_subdir(self.subdir)
             source_text = (
-                f"No local {self.subdir} firmware found automatically. Mount a macOS 12\u201315 volume "
-                f"or choose a folder containing {self.subdir}."
+                f"No local {self.subdir} firmware found automatically. Click Fetch from Apple (~60 MB) "
+                f"to pull only the required files directly from Apple's update CDN, mount a macOS 12\u201315 "
+                f"volume, or choose a local {self.subdir} folder / {hint}."
             )
 
         self.source_status_label.SetLabel(source_text)
         self.source_status_label.Wrap(460)
 
+        has_source = donor_dir is not None or installer_source is not None or using_apple
         if not target_valid:
             self.stage_btn.SetLabel("Stage Firmware")
             self.stage_btn.Disable()
         elif already_staged:
             self.stage_btn.SetLabel("Already Staged")
             self.stage_btn.Disable()
-        elif donor_dir is None:
+        elif not has_source:
             self.stage_btn.SetLabel("Stage Firmware")
             self.stage_btn.Disable()
         else:
@@ -227,6 +267,8 @@ class T2WifiFirmwareDialog(wx.Dialog):
             self.change_target_btn,
             self.reset_target_btn,
             self.choose_source_btn,
+            self.choose_installer_btn,
+            self.fetch_apple_btn,
             self.auto_source_btn,
             self.stage_btn,
             self.close_btn,
@@ -234,7 +276,13 @@ class T2WifiFirmwareDialog(wx.Dialog):
             control.Enable(not busy)
 
         if busy:
-            self.target_status_label.SetLabel("Status: Verifying and staging firmware...")
+            if self.use_apple_download:
+                busy_label = "Status: Fetching firmware slices from Apple (~60 MB), verifying, and staging..."
+            elif getattr(self, "_active_installer_source", None) is not None:
+                busy_label = "Status: Extracting, verifying, and staging firmware..."
+            else:
+                busy_label = "Status: Verifying and staging firmware..."
+            self.target_status_label.SetLabel(busy_label)
             self.progress_bar.Show()
             self._pulse = gui_support.GaugePulseCallback(self.constants, self.progress_bar)
             self._pulse.start_pulse()
@@ -248,7 +296,7 @@ class T2WifiFirmwareDialog(wx.Dialog):
         self.Layout()
 
     def _on_choose_source(self, event: wx.Event) -> None:
-        default_dir = str(self.selected_source) if self.selected_source else "/Volumes"
+        default_dir = str(self.selected_source) if self.selected_source and self.selected_source.is_dir() else "/Volumes"
         with wx.DirDialog(
             self,
             f"Select a pre-Tahoe macOS volume or folder containing {self.subdir}",
@@ -256,11 +304,37 @@ class T2WifiFirmwareDialog(wx.Dialog):
             style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
         ) as dlg:
             if dlg.ShowModal() == wx.ID_OK:
+                self.use_apple_download = False
                 self.selected_source = Path(dlg.GetPath())
                 self._refresh_state()
 
+    def _on_choose_installer(self, event: wx.Event) -> None:
+        default_dir = (
+            str(self.selected_source.parent)
+            if self.selected_source and self.selected_source.parent.is_dir()
+            else "/Applications"
+        )
+        hint = t2_wifi_firmware.installer_hint_for_subdir(self.subdir)
+        with wx.FileDialog(
+            self,
+            f"Select {hint} (.app, InstallAssistant.pkg, SharedSupport.dmg, or .zip)",
+            defaultDir=default_dir,
+            wildcard="macOS Installers (*.app;*.pkg;*.dmg;*.zip)|*.app;*.pkg;*.dmg;*.zip|All files (*.*)|*.*",
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        ) as dlg:
+            if dlg.ShowModal() == wx.ID_OK:
+                self.use_apple_download = False
+                self.selected_source = Path(dlg.GetPath())
+                self._refresh_state()
+
+    def _on_use_apple_download(self, event: wx.Event) -> None:
+        self.selected_source = None
+        self.use_apple_download = True
+        self._refresh_state()
+
     def _on_auto_source(self, event: wx.Event) -> None:
         self.selected_source = None
+        self.use_apple_download = False
         self._refresh_state()
 
     def _on_choose_target(self, event: wx.Event) -> None:
@@ -293,6 +367,7 @@ class T2WifiFirmwareDialog(wx.Dialog):
                     self.constants.computer,
                     explicit_source=self.selected_source,
                     target_root=self.target_root,
+                    allow_apple_download=self.use_apple_download,
                 )
                 outcome["ok"] = ok
                 outcome["message"] = message

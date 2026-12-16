@@ -1,23 +1,39 @@
 """
 t2_wifi_firmware.py: SSV-safe donor Wi-Fi firmware verification and staging for dropped T2 Macs.
 
-Copies user-owned Apple Broadcom firmware from an existing local pre-Tahoe macOS volume
-(or explicit donor folder) into /usr/local/share/firmware/wifi/<subdir>/ after verifying
-every file's byte length and SHA-256 digest against the manifest in t2_wifi_data.py.
+Copies user-owned Apple Broadcom firmware from an existing local pre-Tahoe macOS volume,
+explicit donor folder, official Apple macOS installer (.app/.pkg/.dmg/.zip), or directly
+from Apple's official macOS update CDN (HTTP Range partial fetch of only the required
+firmware slices) into /usr/local/share/firmware/wifi/<subdir>/ after verifying every
+file's byte length and SHA-256 digest against the manifest in t2_wifi_data.py.
 
 Never modifies /System or /usr/share: APFS Signed System Volume (SSV) and SIP remain intact.
 """
 
 from __future__ import annotations
 
+import base64
+import concurrent.futures
 import hashlib
+import io
+import json
 import logging
+import lzma
 import os
+import re
 import shutil
+import struct
 import subprocess
 import tempfile
+import time
+import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator
+from urllib.parse import urlsplit
+
+import requests
 
 from ..datasets import t2_wifi_data
 from . import subprocess_wrapper, utilities
@@ -26,6 +42,28 @@ from . import subprocess_wrapper, utilities
 LOCAL_WIFI_FIRMWARE_ROOT = Path("usr/local/share/firmware/wifi")
 SYSTEM_WIFI_FIRMWARE_ROOT = Path("usr/share/firmware/wifi")
 BROADCOM_VENDOR_ID = 0x14E4
+
+_XAR_MAGIC = b"xar!"
+_XAR_MAX_TOC_COMPRESSED = 8 * 1024 * 1024
+_XAR_MAX_TOC_UNCOMPRESSED = 16 * 1024 * 1024
+_PBZX_MAGIC = b"pbzx"
+_XZ_MAGIC = b"\xfd7zXZ\x00"
+_AA_MAGIC_RE = re.compile(rb"(?:YAA1|AA01)")
+_AA_TYPES = frozenset(b"FDLHMBCPS")
+_PBZX_MAX_BLOCK = 256 * 1024 * 1024
+_AA_BIN = Path("/usr/bin/aa")
+_HDIUTIL_BIN = Path("/usr/bin/hdiutil")
+_CURL_BIN = Path("/usr/bin/curl")
+_INSTALLER_PKG_MIN_HEADROOM = 64 * 1024 * 1024
+_INSTALLER_PRIORITY_TOKENS = ("sequoia", "sonoma", "ventura", "monterey")
+_INSTALLER_SKIP_TOKENS = ("tahoe", "golden")
+_YAA_MAX_HDR_BYTES = 4096
+_PBZX_PROBE_READ_BYTES = 196_608
+_PBZX_PROBE_DECOMP_BYTES = 2 * 1024 * 1024
+_PALLAS_ASSETS_URL = "https://gdmf.apple.com/v2/assets"
+_PALLAS_PUBLIC_AUDIENCE = "60b55e25-a8ed-4f45-826c-c1495a4ccc65"
+_HTTP_TIMEOUT = 30
+_REMOTE_BATCH_SIZE = 4
 
 
 @dataclass(frozen=True)
@@ -340,6 +378,1045 @@ def _expand_source_candidates(subdir: str, explicit_source: Path | None) -> list
     return candidates
 
 
+def _installer_shared_support_dmg(path: Path) -> Path | None:
+    if path.is_dir() and path.suffix.lower() == ".app":
+        dmg = path / "Contents/SharedSupport/SharedSupport.dmg"
+        if dmg.is_file():
+            return dmg
+    return None
+
+
+def _parse_xar_shared_support(pkg_path: Path) -> tuple[int, int] | None:
+    """
+    Locate uncompressed SharedSupport.dmg inside an Apple InstallAssistant.pkg XAR archive.
+    Returns (file_offset, byte_length), or None if not present.
+    """
+    try:
+        pkg_size = pkg_path.stat().st_size
+        with pkg_path.open("rb") as fh:
+            hdr = fh.read(28)
+            if len(hdr) < 28:
+                return None
+            magic, hlen, _ver, toc_c, toc_u, _cksum = struct.unpack(">4sHHQQI", hdr)
+            if (
+                magic != _XAR_MAGIC
+                or hlen < 28
+                or toc_c == 0
+                or toc_c > _XAR_MAX_TOC_COMPRESSED
+                or toc_u > _XAR_MAX_TOC_UNCOMPRESSED
+                or hlen + toc_c > pkg_size
+            ):
+                return None
+            fh.seek(hlen)
+            raw_toc = fh.read(toc_c)
+    except OSError:
+        return None
+
+    try:
+        decomp = zlib.decompressobj()
+        toc_bytes = decomp.decompress(raw_toc, _XAR_MAX_TOC_UNCOMPRESSED + 1)
+        if len(toc_bytes) > _XAR_MAX_TOC_UNCOMPRESSED:
+            return None
+        toc_text = toc_bytes.decode("utf-8", errors="replace")
+    except zlib.error:
+        return None
+
+    file_match = re.search(
+        r"<file\b[^>]*>(?:(?!</?file\b).)*?<name>SharedSupport\.dmg</name>(?:(?!</?file\b).)*?</file>",
+        toc_text,
+        re.S,
+    )
+    if not file_match:
+        return None
+    file_block = file_match.group(0)
+    if "<type>file</type>" not in file_block:
+        return None
+    data_match = re.search(r"<data\b[^>]*>(.*?)</data>", file_block, re.S)
+    if not data_match:
+        return None
+    data_block = data_match.group(1)
+
+    off_m = re.search(r"<offset>(\d+)</offset>", data_block)
+    len_m = re.search(r"<length>(\d+)</length>", data_block)
+    size_m = re.search(r"<size>(\d+)</size>", data_block)
+    enc_m = re.search(r"""<encoding\b[^>]*\bstyle=["']([^"']+)["']""", data_block)
+    if not (off_m and len_m and size_m and enc_m):
+        return None
+
+    offset = int(off_m.group(1))
+    length = int(len_m.group(1))
+    size = int(size_m.group(1))
+    if enc_m.group(1) != "application/octet-stream" or length <= 0 or length != size:
+        return None
+
+    abs_offset = hlen + toc_c + offset
+    if abs_offset + length > pkg_size:
+        return None
+    return abs_offset, length
+
+
+def is_installer_source(path: Path) -> bool:
+    """
+    Return True if path looks like an official Apple macOS installer artifact
+    from which Wi-Fi firmware can be extracted:
+      - Install macOS *.app bundle with Contents/SharedSupport/SharedSupport.dmg
+      - SharedSupport.dmg (.dmg)
+      - InstallAssistant.pkg (.pkg containing SharedSupport.dmg)
+      - MobileAsset macOS software update archive (.zip)
+    """
+    try:
+        expanded = path.expanduser()
+    except OSError:
+        return False
+    if _installer_shared_support_dmg(expanded) is not None:
+        return True
+    if not expanded.is_file():
+        return False
+    suffix = expanded.suffix.lower()
+    if suffix == ".dmg":
+        return True
+    if suffix == ".pkg":
+        return _parse_xar_shared_support(expanded) is not None
+    if suffix == ".zip":
+        return zipfile.is_zipfile(expanded)
+    return False
+
+
+def installer_hint_for_subdir(subdir: str) -> str:
+    """Short human-readable description of which official macOS installer ships verified firmware for subdir."""
+    revs = [name.split(" (", 1)[0] for name, _ in get_verified_manifests(subdir) if name and name != "default"]
+    if not revs:
+        return "a pre-Tahoe macOS installer"
+    if len(revs) == 1:
+        return f"a {revs[0]} installer"
+    return f"a {' or '.join(revs)} installer"
+
+
+def find_local_installer_sources(subdir: str | None = None) -> list[Path]:
+    """
+    Fast, read-only scan of /Applications for local pre-Tahoe macOS installer bundles
+    (e.g. /Applications/Install macOS Sequoia.app) ordered by verified OS relevance for subdir.
+    """
+    apps_dir = Path("/Applications")
+    if not apps_dir.is_dir():
+        return []
+
+    skip_tokens = set(_INSTALLER_SKIP_TOKENS)
+    priority_tokens = list(_INSTALLER_PRIORITY_TOKENS)
+    if subdir is not None:
+        rev_names = [name.lower() for name, _ in get_verified_manifests(subdir) if name and name != "default"]
+        preferred = [tok for tok in _INSTALLER_PRIORITY_TOKENS if any(tok in rn for rn in rev_names)]
+        if preferred:
+            # Skip newer pre-Tahoe releases that dropped this chip (e.g. Sequoia dropped C-4355__s-C1)
+            newest_supported_idx = _INSTALLER_PRIORITY_TOKENS.index(preferred[0])
+            skip_tokens.update(_INSTALLER_PRIORITY_TOKENS[:newest_supported_idx])
+            priority_tokens = preferred + [
+                tok for tok in _INSTALLER_PRIORITY_TOKENS[newest_supported_idx:] if tok not in preferred
+            ]
+
+    found: list[tuple[int, str, Path]] = []
+    try:
+        for entry in apps_dir.iterdir():
+            if not entry.name.startswith("Install macOS ") or entry.suffix.lower() != ".app":
+                continue
+            low = entry.name.lower()
+            if any(tok in low for tok in skip_tokens):
+                continue
+            if _installer_shared_support_dmg(entry) is None:
+                continue
+            rank = len(priority_tokens)
+            for idx, tok in enumerate(priority_tokens):
+                if tok in low:
+                    rank = idx
+                    break
+            found.append((rank, entry.name, entry))
+    except OSError:
+        return []
+
+    found.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in found]
+
+
+def _parse_yaa_headers(data: bytes) -> Iterator[tuple[int, str]]:
+    """Yield (offset, utf8_path) for valid YAA1/AA01 Apple Archive headers in data."""
+    total = len(data)
+    match = _AA_MAGIC_RE.search(data)
+    while match is not None:
+        pos = match.start()
+        if pos + 11 <= total:
+            hdr_sz = struct.unpack("<H", data[pos + 4 : pos + 6])[0]
+            if 12 <= hdr_sz <= 4096 and pos + hdr_sz <= total:
+                typ_pos = data.find(b"TYP1", pos + 6, pos + hdr_sz)
+                if typ_pos != -1 and typ_pos + 5 <= pos + hdr_sz and data[typ_pos + 4] in _AA_TYPES:
+                    pat_pos = data.find(b"PATP", pos + 6, pos + hdr_sz)
+                    if pat_pos != -1 and pat_pos + 6 <= pos + hdr_sz:
+                        plen = struct.unpack("<H", data[pat_pos + 4 : pat_pos + 6])[0]
+                        if pat_pos + 6 + plen <= pos + hdr_sz:
+                            try:
+                                pstr = data[pat_pos + 6 : pat_pos + 6 + plen].decode("utf-8")
+                            except UnicodeDecodeError:
+                                pstr = None
+                            if pstr is not None:
+                                yield pos, pstr
+                                match = _AA_MAGIC_RE.search(data, pos + hdr_sz)
+                                continue
+        match = _AA_MAGIC_RE.search(data, pos + 4)
+
+
+def _zip_member_data_offset(raw_fh, info: zipfile.ZipInfo) -> int:
+    raw_fh.seek(info.header_offset)
+    lh = raw_fh.read(30)
+    if len(lh) < 30 or lh[:4] != b"PK\x03\x04":
+        raise ValueError(f"Invalid ZIP local header for {info.filename}")
+    fn_len, ex_len = struct.unpack("<HH", lh[26:30])
+    return info.header_offset + 30 + fn_len + ex_len
+
+
+def _list_pbzx_blocks(raw_fh, data_off: int, data_len: int) -> list[tuple[int, int]]:
+    if data_len < 12:
+        return []
+    raw_fh.seek(data_off)
+    if raw_fh.read(4) != _PBZX_MAGIC:
+        return []
+    blocks: list[tuple[int, int]] = []
+    cur = 12
+    while cur + 16 <= data_len:
+        raw_fh.seek(data_off + cur)
+        hdr = raw_fh.read(16)
+        if len(hdr) < 16:
+            break
+        _flags, clen = struct.unpack(">QQ", hdr)
+        if clen == 0 or clen > _PBZX_MAX_BLOCK or cur + 16 + clen > data_len:
+            break
+        blocks.append((data_off + cur + 16, clen))
+        cur += 16 + clen
+    return blocks
+
+
+def _decompress_pbzx_block(raw_fh, block_off: int, block_len: int) -> bytes:
+    raw_fh.seek(block_off)
+    chunk = raw_fh.read(block_len)
+    if chunk[:6] == _XZ_MAGIC:
+        return lzma.decompress(chunk)
+    return chunk
+
+
+def _run_aa_extract(stream: bytes, out_dir: Path, include_paths: list[str]) -> None:
+    if not _AA_BIN.is_file():
+        raise ValueError(f"macOS Apple Archive tool {_AA_BIN} is not available on this host.")
+    cmd = [str(_AA_BIN), "extract", "-afsc-none", "-d", str(out_dir)]
+    for path_prefix in include_paths:
+        cmd.extend(["-include-path", path_prefix])
+    res = subprocess.run(cmd, input=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"aa extract failed (exit {res.returncode}): {err or 'unknown error'}")
+
+
+def _probe_pbzx_first_path(raw_fh, block_off: int, block_len: int) -> str | None:
+    """Read only the leading prefix of a pbzx block to obtain its first YAA1/AA01 path."""
+    raw_fh.seek(block_off)
+    chunk = raw_fh.read(min(block_len, _PBZX_PROBE_READ_BYTES))
+    if chunk[:6] == _XZ_MAGIC:
+        dec = lzma.LZMADecompressor()
+        try:
+            sample = dec.decompress(chunk, max_length=_PBZX_PROBE_DECOMP_BYTES)
+        except lzma.LZMAError:
+            return None
+    else:
+        sample = chunk
+    for _, pstr in _parse_yaa_headers(sample):
+        return pstr
+    return None
+
+
+def _find_prefix_slice_in_stored_payload(
+    raw_fh,
+    blocks: list[tuple[int, int]],
+    prefix: str,
+) -> bytes | None:
+    """
+    Binary-search a sorted pbzx/YAA1 payload part using lightweight leading-prefix
+    probes and return only the exact contiguous YAA1/AA01 byte slice covering `prefix`.
+    """
+    if not blocks:
+        return None
+
+    prefix_dir = prefix + "/"
+    first_cache: dict[int, str | None] = {}
+    full_cache: dict[int, bytes] = {}
+
+    def get_first_pat(idx: int) -> str | None:
+        if idx not in first_cache:
+            pat = _probe_pbzx_first_path(raw_fh, *blocks[idx])
+            if pat is None and blocks[idx][1] > _PBZX_PROBE_READ_BYTES:
+                decompressed = _decompress_pbzx_block(raw_fh, *blocks[idx])
+                for _, pstr in _parse_yaa_headers(decompressed):
+                    pat = pstr
+                    break
+                if pat is not None:
+                    if len(full_cache) >= 4:
+                        full_cache.clear()
+                    full_cache[idx] = decompressed
+            first_cache[idx] = pat
+        return first_cache[idx]
+
+    def first_pat_at_or_before(idx: int, floor: int) -> tuple[int, str | None]:
+        probe = idx
+        while probe >= floor:
+            pat = get_first_pat(probe)
+            if pat is not None:
+                return probe, pat
+            probe -= 1
+        return -1, None
+
+    p0 = get_first_pat(0)
+    if p0 is not None and p0 != prefix and not p0.startswith(prefix_dir) and p0 > prefix_dir:
+        return None
+
+    # Find the largest block index whose first path is strictly before `prefix`
+    lo, hi = 0, len(blocks) - 1
+    best_before = -1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        probe_idx, probe_pat = first_pat_at_or_before(mid, lo)
+        if probe_pat is None:
+            lo = mid + 1
+        elif probe_pat < prefix:
+            best_before = probe_idx
+            lo = mid + 1
+        else:
+            hi = probe_idx - 1
+
+    # Scan forward from `best_before` (or 0), preserving a 4 KB overlap tail so
+    # headers straddling an 8 MB pbzx block boundary are never missed.
+    buf = bytearray()
+    tail = b""
+    start_off: int | None = None
+    end_off: int | None = None
+    idx = max(0, best_before)
+
+    while idx < len(blocks):
+        decompressed = full_cache.pop(idx, None)
+        if decompressed is None:
+            decompressed = _decompress_pbzx_block(raw_fh, *blocks[idx])
+
+        if start_off is None:
+            window = tail + decompressed
+            for off, pstr in _parse_yaa_headers(window):
+                matches = pstr == prefix or pstr.startswith(prefix_dir)
+                if matches:
+                    if start_off is None:
+                        buf = bytearray(window)
+                        start_off = off
+                elif pstr > prefix_dir:
+                    if start_off is not None:
+                        end_off = off
+                        break
+                    return None
+            if end_off is not None:
+                break
+            if start_off is None:
+                tail = window[-_YAA_MAX_HDR_BYTES:]
+        else:
+            prev_len = len(buf)
+            buf.extend(decompressed)
+            scan_base = max(start_off + 1, prev_len - _YAA_MAX_HDR_BYTES)
+            for rel_off, pstr in _parse_yaa_headers(bytes(buf[scan_base:])):
+                matches = pstr == prefix or pstr.startswith(prefix_dir)
+                if not matches and pstr > prefix_dir:
+                    end_off = scan_base + rel_off
+                    break
+            if end_off is not None:
+                break
+        idx += 1
+
+    if start_off is None:
+        return None
+    return bytes(buf[start_off:end_off])
+
+
+def _extract_prefix_from_stored_payload(
+    raw_fh,
+    blocks: list[tuple[int, int]],
+    prefix: str,
+    out_dir: Path,
+) -> bool:
+    stream = _find_prefix_slice_in_stored_payload(raw_fh, blocks, prefix)
+    if stream is None:
+        return False
+    _run_aa_extract(stream, out_dir, [prefix])
+    return True
+
+
+def _extract_from_compressed_payload(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    prefixes: list[str],
+    out_dir: Path,
+) -> None:
+    """Fallback sequential pbzx stream extraction for deflate-compressed payload.NNN members."""
+    if not _AA_BIN.is_file():
+        raise ValueError(f"macOS Apple Archive tool {_AA_BIN} is not available on this host.")
+    cmd = [str(_AA_BIN), "extract", "-afsc-none", "-d", str(out_dir)]
+    for path_prefix in prefixes:
+        cmd.extend(["-include-path", path_prefix])
+
+    with zf.open(info, "r") as stream_in:
+        if stream_in.read(4) != _PBZX_MAGIC:
+            return
+        if len(stream_in.read(8)) < 8:
+            return
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        assert proc.stdin is not None and proc.stderr is not None
+        try:
+            while True:
+                hdr = stream_in.read(16)
+                if len(hdr) < 16:
+                    break
+                _flags, clen = struct.unpack(">QQ", hdr)
+                if clen == 0 or clen > _PBZX_MAX_BLOCK:
+                    break
+                chunk = stream_in.read(clen)
+                if len(chunk) < clen:
+                    break
+                out_chunk = lzma.decompress(chunk) if chunk[:6] == _XZ_MAGIC else chunk
+                try:
+                    proc.stdin.write(out_chunk)
+                except BrokenPipeError:
+                    break
+        except Exception:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            proc.kill()
+            proc.stderr.close()
+            proc.wait()
+            raise
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        stderr_bytes = proc.stderr.read()
+        proc.stderr.close()
+        proc.wait()
+        if proc.returncode != 0:
+            err = stderr_bytes.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"aa extract failed on {info.filename} (exit {proc.returncode}): {err or 'unknown error'}")
+
+
+def _is_safe_rel_path(rel: str) -> bool:
+    if not rel or rel.startswith("/") or "\\" in rel:
+        return False
+    parts = Path(rel).parts
+    return bool(parts) and all(part not in ("", ".", "..") for part in parts)
+
+
+def _parse_links_for_prefix(links_text: str, target_prefix: str) -> list[tuple[str, str]]:
+    """
+    Parse Apple OTA AssetData/payloadv2/links.txt and return (src_rel, dst_rel)
+    hardlink pairs whose destination lies inside target_prefix/.
+    """
+    pairs: list[tuple[str, str]] = []
+    target_dir = target_prefix + "/"
+    current_src: str | None = None
+    for raw_line in links_text.splitlines():
+        if raw_line.startswith("="):
+            candidate = raw_line[1:]
+            current_src = candidate if _is_safe_rel_path(candidate) else None
+        elif raw_line.startswith("+"):
+            dst = raw_line[1:]
+            if current_src and dst.startswith(target_dir) and _is_safe_rel_path(dst):
+                pairs.append((current_src, dst))
+    return pairs
+
+
+def _apply_hardlinks(work_root: Path, pairs: list[tuple[str, str]]) -> None:
+    resolved_root = work_root.resolve(strict=True)
+    for src_rel, dst_rel in pairs:
+        src_path = work_root / src_rel
+        dst_path = work_root / dst_rel
+        if not src_path.is_file() or dst_path.exists():
+            continue
+        resolved_src = src_path.resolve(strict=True)
+        if not _is_within(resolved_src, resolved_root):
+            continue
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_dst_parent = dst_path.parent.resolve(strict=True)
+        if not _is_within(resolved_dst_parent, resolved_root):
+            continue
+        shutil.copyfile(resolved_src, dst_path)
+
+
+def _manifest_contains_prefix(zf: zipfile.ZipFile, manifest_info: zipfile.ZipInfo, target_prefix: str) -> bool:
+    """Quick pre-check against AssetData/payloadv2/fixup.manifest to fail fast on non-matching OS installers."""
+    raw = zf.read(manifest_info)
+    if len(raw) < 12 or raw[:4] != _PBZX_MAGIC:
+        return True
+    needle = target_prefix.encode("utf-8")
+    prev_tail = b""
+    pos = 12
+    while pos + 16 <= len(raw):
+        _flags, clen = struct.unpack(">QQ", raw[pos : pos + 16])
+        pos += 16
+        if clen == 0 or clen > _PBZX_MAX_BLOCK or pos + clen > len(raw):
+            break
+        chunk = raw[pos : pos + clen]
+        pos += clen
+        try:
+            data = lzma.decompress(chunk) if chunk[:6] == _XZ_MAGIC else chunk
+        except lzma.LZMAError:
+            return True
+        if needle in prev_tail + data:
+            return True
+        prev_tail = data[-len(needle):]
+    return False
+
+
+def _extract_firmware_from_ota_zip(subdir: str, zip_path: Path, work_root: Path) -> Path:
+    target_prefix = f"{SYSTEM_WIFI_FIRMWARE_ROOT}/{subdir}"
+    fw_dir = work_root / target_prefix
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        manifest_info = next((i for i in infos if i.filename == "AssetData/payloadv2/fixup.manifest"), None)
+        if manifest_info is not None and not _manifest_contains_prefix(zf, manifest_info, target_prefix):
+            raise ValueError(
+                f"{zip_path.name} does not contain {target_prefix} "
+                f"(make sure you selected {installer_hint_for_subdir(subdir)})."
+            )
+
+        links_info = next((i for i in infos if i.filename == "AssetData/payloadv2/links.txt"), None)
+        link_pairs: list[tuple[str, str]] = []
+        if links_info is not None:
+            links_text = zf.read(links_info).decode("utf-8", errors="replace")
+            link_pairs = _parse_links_for_prefix(links_text, target_prefix)
+
+        # Include any hardlink source paths outside target_prefix if present
+        needed_prefixes: list[str] = [target_prefix]
+        for src_rel, _ in link_pairs:
+            if not src_rel.startswith(target_prefix + "/") and src_rel not in needed_prefixes:
+                needed_prefixes.append(src_rel)
+
+        payload_infos: list[tuple[int, zipfile.ZipInfo]] = []
+        for info in infos:
+            if info.filename.startswith("AssetData/payloadv2/payload."):
+                suffix = info.filename.rsplit(".", 1)[-1]
+                if suffix.isdigit():
+                    payload_infos.append((int(suffix), info))
+
+        if not payload_infos:
+            raise ValueError(f"{zip_path.name} does not contain macOS OTA payloadv2 chunks.")
+
+        # Scan descending (small-file and symlink buckets live in the highest-numbered parts)
+        payload_infos.sort(key=lambda item: item[0], reverse=True)
+        stored_parts = [info for _, info in payload_infos if info.compress_type == zipfile.ZIP_STORED]
+        compressed_parts = [info for _, info in payload_infos if info.compress_type != zipfile.ZIP_STORED]
+
+        with zip_path.open("rb") as raw_fh:
+            for info in stored_parts:
+                data_off = _zip_member_data_offset(raw_fh, info)
+                blocks = _list_pbzx_blocks(raw_fh, data_off, info.file_size)
+                extracted_any = False
+                for prefix in needed_prefixes:
+                    if _extract_prefix_from_stored_payload(raw_fh, blocks, prefix, work_root):
+                        extracted_any = True
+                if extracted_any:
+                    if link_pairs:
+                        _apply_hardlinks(work_root, link_pairs)
+                    if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
+                        return fw_dir
+
+        # Fallback only if firmware files were still missing and compressed payload parts exist
+        for info in compressed_parts:
+            _extract_from_compressed_payload(zf, info, needed_prefixes, work_root)
+            if link_pairs:
+                _apply_hardlinks(work_root, link_pairs)
+            if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
+                return fw_dir
+
+    if link_pairs and work_root.is_dir():
+        _apply_hardlinks(work_root, link_pairs)
+    return fw_dir
+
+
+def _extract_firmware_from_dmg(subdir: str, dmg_path: Path, work_root: Path) -> Path:
+    if not _HDIUTIL_BIN.is_file():
+        raise ValueError(f"{_HDIUTIL_BIN} is not available on this host.")
+    mnt_dir = work_root / "_mnt"
+    mnt_dir.mkdir(parents=True, exist_ok=True)
+    attach = subprocess.run(
+        [
+            str(_HDIUTIL_BIN),
+            "attach",
+            "-readonly",
+            "-nobrowse",
+            "-noverify",
+            "-noautoopen",
+            "-mountpoint",
+            str(mnt_dir),
+            str(dmg_path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    if attach.returncode != 0:
+        out = attach.stdout.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"Failed to mount {dmg_path.name}: {out or f'exit {attach.returncode}'}")
+
+    try:
+        msu_dir = mnt_dir / "com_apple_MobileAsset_MacSoftwareUpdate"
+        zips = sorted(msu_dir.glob("*.zip")) if msu_dir.is_dir() else []
+        if not zips:
+            aeas = sorted(msu_dir.glob("*.aea")) if msu_dir.is_dir() else []
+            if aeas:
+                raise ValueError(
+                    f"{dmg_path.name} contains an encrypted .aea update archive rather than a standard "
+                    f"pre-Tahoe macOS installer archive."
+                )
+            raise ValueError(
+                f"No com_apple_MobileAsset_MacSoftwareUpdate/*.zip found inside {dmg_path.name}."
+            )
+        return _extract_firmware_from_ota_zip(subdir, zips[0], work_root)
+    finally:
+        detach = subprocess.run(
+            [str(_HDIUTIL_BIN), "detach", "-quiet", str(mnt_dir)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if detach.returncode != 0:
+            subprocess.run(
+                [str(_HDIUTIL_BIN), "detach", "-force", "-quiet", str(mnt_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+
+
+def extract_firmware_from_installer(subdir: str, installer_path: Path, work_root: Path) -> Path:
+    """
+    Extract usr/share/firmware/wifi/<subdir> from a user-owned official Apple
+    macOS installer (.app, InstallAssistant.pkg, SharedSupport.dmg, or OTA .zip)
+    into work_root without modifying the source installer.
+    """
+    source = installer_path.expanduser()
+    app_dmg = _installer_shared_support_dmg(source)
+    if app_dmg is not None:
+        return _extract_firmware_from_dmg(subdir, app_dmg, work_root)
+
+    if not source.is_file():
+        raise ValueError(f"Unsupported installer path: {source}")
+
+    suffix = source.suffix.lower()
+    if suffix == ".dmg":
+        return _extract_firmware_from_dmg(subdir, source, work_root)
+
+    if suffix == ".zip":
+        return _extract_firmware_from_ota_zip(subdir, source, work_root)
+
+    if suffix == ".pkg":
+        loc = _parse_xar_shared_support(source)
+        if loc is None:
+            raise ValueError(f"{source.name} does not contain an uncompressed SharedSupport.dmg payload.")
+        abs_offset, length = loc
+        free = shutil.disk_usage(work_root).free
+        needed = length + _INSTALLER_PKG_MIN_HEADROOM
+        if free < needed:
+            raise ValueError(
+                f"Not enough free disk space to unpack SharedSupport.dmg from {source.name} "
+                f"({free / 1e9:.1f} GB available, {needed / 1e9:.1f} GB needed). "
+                f"Install {source.name} into /Applications first or free space and retry."
+            )
+        tmp_dmg = work_root / "SharedSupport.dmg"
+        try:
+            with source.open("rb") as src_fh, tmp_dmg.open("wb") as dst_fh:
+                src_fh.seek(abs_offset)
+                remaining = length
+                chunk_size = 16 * 1024 * 1024
+                while remaining > 0:
+                    buf = src_fh.read(min(chunk_size, remaining))
+                    if not buf:
+                        raise ValueError(f"Unexpected end of file while reading SharedSupport.dmg from {source.name}.")
+                    dst_fh.write(buf)
+                    remaining -= len(buf)
+            return _extract_firmware_from_dmg(subdir, tmp_dmg, work_root)
+        finally:
+            if tmp_dmg.exists():
+                try:
+                    tmp_dmg.unlink()
+                except OSError:
+                    pass
+
+    raise ValueError(f"Unsupported installer file type: {source.name}")
+
+
+def _is_trusted_apple_ota_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    return (
+        parsed.scheme == "https"
+        and parsed.path.endswith(".zip")
+        and (host == "updates.cdn-apple.com" or host.endswith(".cdn-apple.com") or host.endswith(".apple.com"))
+    )
+
+
+class _HttpRangeFile(io.RawIOBase):
+    """Seekable read-only file over an HTTPS resource supporting HTTP Range requests."""
+
+    def __init__(self, session: requests.Session, url: str, size: int) -> None:
+        if not _is_trusted_apple_ota_url(url):
+            raise ValueError(f"Refusing untrusted OTA URL: {url}")
+        self._session = session
+        self._url = url
+        self._size = size
+        self._pos = 0
+        self.bytes_downloaded = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence == io.SEEK_SET:
+            new_pos = offset
+        elif whence == io.SEEK_CUR:
+            new_pos = self._pos + offset
+        elif whence == io.SEEK_END:
+            new_pos = self._size + offset
+        else:
+            raise ValueError(f"Unsupported whence: {whence}")
+        if new_pos < 0:
+            raise ValueError("Negative seek position")
+        self._pos = new_pos
+        return self._pos
+
+    def tell(self) -> int:
+        return self._pos
+
+    def read(self, n: int = -1) -> bytes:
+        if self._pos >= self._size:
+            return b""
+        if n < 0 or self._pos + n > self._size:
+            n = self._size - self._pos
+        if n == 0:
+            return b""
+
+        end = self._pos + n - 1
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                with self._session.get(
+                    self._url,
+                    headers={"Range": f"bytes={self._pos}-{end}"},
+                    timeout=_HTTP_TIMEOUT,
+                    stream=True,
+                ) as resp:
+                    if not _is_trusted_apple_ota_url(resp.url):
+                        raise ValueError(f"Refused redirect to untrusted OTA URL: {resp.url}")
+                    if resp.status_code in (500, 502, 503, 504) and attempt < 2:
+                        time.sleep(0.5 * (attempt + 1))
+                        continue
+                    if resp.status_code != 206 and not (resp.status_code == 200 and self._pos == 0 and n == self._size):
+                        raise OSError(f"Apple CDN returned HTTP {resp.status_code} for Range bytes={self._pos}-{end}")
+
+                    cl_hdr = resp.headers.get("Content-Length")
+                    if cl_hdr is not None:
+                        try:
+                            if int(cl_hdr) > n:
+                                raise OSError(f"Apple CDN response length {cl_hdr} exceeds requested {n} bytes")
+                        except ValueError:
+                            pass
+
+                    chunks: list[bytes] = []
+                    got = 0
+                    for piece in resp.iter_content(chunk_size=65536):
+                        if not piece:
+                            continue
+                        got += len(piece)
+                        if got > n:
+                            raise OSError(f"Apple CDN response exceeded requested {n} bytes")
+                        chunks.append(piece)
+                    data = b"".join(chunks)
+                    self._pos += len(data)
+                    self.bytes_downloaded += len(data)
+                    return data
+            except requests.RequestException as exc:
+                last_err = exc
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                raise OSError(f"Network error reading from Apple update CDN: {exc}") from exc
+
+        raise OSError(f"Failed reading from Apple update CDN: {last_err}")
+
+    def readinto(self, b) -> int:
+        data = self.read(len(b))
+        count = len(data)
+        b[:count] = data
+        return count
+
+
+def _target_major_versions_for_subdir(subdir: str) -> list[int]:
+    majors: list[int] = []
+    for rev_name, _ in get_verified_manifests(subdir):
+        m = re.search(r"macOS\s+(\d+)", rev_name)
+        if m:
+            val = int(m.group(1))
+            if val not in majors:
+                majors.append(val)
+    return majors
+
+
+def _parse_version_tuple(ver: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for tok in ver.split("."):
+        if tok.isdigit():
+            parts.append(int(tok))
+        else:
+            break
+    return tuple(parts)
+
+
+def discover_apple_ota_urls(subdir: str) -> list[tuple[str, str, str]]:
+    """
+    Query Apple's public Pallas OTA catalog for official full pre-Tahoe macOS update
+    archives matching the verified manifest major versions for `subdir`.
+    Returns [(os_version, build, https_url), ...] ordered by manifest priority.
+    """
+    if not _CURL_BIN.is_file():
+        raise ValueError(f"{_CURL_BIN} is not available on this host.")
+
+    # MacBookPro16,3 supports macOS 11-15 so Pallas returns all current public
+    # full macOS OTA archives (Sequoia, Sonoma, Ventura, Monterey) in one query.
+    query_body = json.dumps({
+        "ClientVersion": 2,
+        "AssetType": "com.apple.MobileAsset.MacSoftwareUpdate",
+        "AssetAudience": _PALLAS_PUBLIC_AUDIENCE,
+        "ProductType": "MacBookPro16,3",
+        "HWModelStr": "J223AP",
+        "ProductVersion": "14.0",
+        "Build": "23A344",
+        "CompatibilityVersion": 20,
+        "DeviceName": "Mac",
+    }).encode("utf-8")
+
+    # Use macOS /usr/bin/curl so gdmf.apple.com's Apple Root CA certificate is
+    # strictly verified against the macOS System Root Keychain.
+    res = subprocess.run(
+        [
+            str(_CURL_BIN),
+            "-fsS",
+            "--max-time",
+            "20",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+            _PALLAS_ASSETS_URL,
+        ],
+        input=query_body,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=25,
+        check=False,
+    )
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"Could not reach Apple update catalog ({err or f'exit {res.returncode}'}).")
+
+    parts = res.stdout.decode("utf-8", errors="replace").strip().split(".")
+    if len(parts) < 2:
+        raise ValueError("Unexpected response from Apple update catalog.")
+
+    payload_b64 = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        catalog = json.loads(base64.urlsafe_b64decode(payload_b64))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Failed to decode Apple update catalog: {exc}") from exc
+
+    target_majors = _target_major_versions_for_subdir(subdir)
+    candidates: list[tuple[int, tuple[int, ...], str, str, str]] = []
+    for asset in catalog.get("Assets", []):
+        if not isinstance(asset, dict):
+            continue
+        if asset.get("PrerequisiteBuild"):
+            continue
+        if int(asset.get("_DownloadSize", 0) or 0) < 1_000_000_000:
+            continue
+        os_ver = str(asset.get("OSVersion") or "").strip()
+        build = str(asset.get("Build") or "").strip()
+        base_url = str(asset.get("__BaseURL") or "")
+        rel_path = str(asset.get("__RelativePath") or "")
+        full_url = f"{base_url}{rel_path}"
+        if not os_ver or not _is_trusted_apple_ota_url(full_url):
+            continue
+        ver_tuple = _parse_version_tuple(os_ver)
+        if not ver_tuple:
+            continue
+        major = ver_tuple[0]
+        if target_majors and major not in target_majors:
+            continue
+        if major >= 26:
+            continue
+        priority = target_majors.index(major) if target_majors else -major
+        candidates.append((priority, tuple(-x for x in ver_tuple), os_ver, build, full_url))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return [(os_ver, build, url) for _, _, os_ver, build, url in candidates]
+
+
+def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path) -> tuple[Path, int]:
+    """
+    Extract usr/share/firmware/wifi/<subdir> directly from an official Apple OTA .zip URL
+    using HTTP Range requests, transferring only the required firmware slices (~60 MB
+    instead of the full ~14-15 GB installer).
+    """
+    if not _is_trusted_apple_ota_url(url):
+        raise ValueError(f"Refusing untrusted OTA URL: {url}")
+
+    target_prefix = f"{SYSTEM_WIFI_FIRMWARE_ROOT}/{subdir}"
+    fw_dir = work_root / target_prefix
+    total_downloaded = 0
+
+    with requests.Session() as meta_sess:
+        try:
+            head = meta_sess.head(url, timeout=_HTTP_TIMEOUT, allow_redirects=True)
+            head.raise_for_status()
+        except requests.RequestException as exc:
+            raise ValueError(f"Failed contacting Apple update CDN: {exc}") from exc
+        if not _is_trusted_apple_ota_url(head.url):
+            raise ValueError(f"Refused redirect to untrusted OTA URL: {head.url}")
+        resolved_url = head.url
+        content_len = int(head.headers.get("Content-Length") or 0)
+        if content_len <= 0:
+            raise ValueError("Apple update CDN did not report archive Content-Length.")
+        if head.headers.get("Accept-Ranges", "").lower() != "bytes":
+            raise ValueError("Apple update CDN did not advertise byte-range support.")
+
+        rfh = _HttpRangeFile(meta_sess, resolved_url, content_len)
+        with zipfile.ZipFile(rfh, "r") as zf:
+            infos = zf.infolist()
+            manifest_info = next((i for i in infos if i.filename == "AssetData/payloadv2/fixup.manifest"), None)
+            if manifest_info is not None and not _manifest_contains_prefix(zf, manifest_info, target_prefix):
+                raise ValueError(f"Remote Apple archive does not contain {target_prefix}.")
+
+            links_info = next((i for i in infos if i.filename == "AssetData/payloadv2/links.txt"), None)
+            link_pairs: list[tuple[str, str]] = []
+            if links_info is not None:
+                links_text = zf.read(links_info).decode("utf-8", errors="replace")
+                link_pairs = _parse_links_for_prefix(links_text, target_prefix)
+
+            needed_prefixes: list[str] = [target_prefix]
+            for src_rel, _ in link_pairs:
+                if not src_rel.startswith(target_prefix + "/") and src_rel not in needed_prefixes:
+                    needed_prefixes.append(src_rel)
+
+            payload_infos: list[tuple[int, zipfile.ZipInfo]] = []
+            for info in infos:
+                if info.filename.startswith("AssetData/payloadv2/payload."):
+                    suffix = info.filename.rsplit(".", 1)[-1]
+                    if suffix.isdigit():
+                        payload_infos.append((int(suffix), info))
+            if not payload_infos:
+                raise ValueError("Remote Apple archive does not contain payloadv2 chunks.")
+
+            payload_infos.sort(key=lambda item: item[0], reverse=True)
+            stored_parts = [info for _, info in payload_infos if info.compress_type == zipfile.ZIP_STORED]
+            compressed_parts = [info for _, info in payload_infos if info.compress_type != zipfile.ZIP_STORED]
+
+        total_downloaded += rfh.bytes_downloaded
+
+        def _scan_remote_part(info: zipfile.ZipInfo) -> tuple[list[tuple[str, bytes]], int]:
+            with requests.Session() as part_sess:
+                part_fh = _HttpRangeFile(part_sess, resolved_url, content_len)
+                data_off = _zip_member_data_offset(part_fh, info)
+                blocks = _list_pbzx_blocks(part_fh, data_off, info.file_size)
+                hits: list[tuple[str, bytes]] = []
+                for pfx in needed_prefixes:
+                    slice_bytes = _find_prefix_slice_in_stored_payload(part_fh, blocks, pfx)
+                    if slice_bytes is not None:
+                        hits.append((pfx, slice_bytes))
+                return hits, part_fh.bytes_downloaded
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=_REMOTE_BATCH_SIZE) as pool:
+            for bstart in range(0, len(stored_parts), _REMOTE_BATCH_SIZE):
+                batch = stored_parts[bstart : bstart + _REMOTE_BATCH_SIZE]
+                results = list(pool.map(_scan_remote_part, batch))
+                extracted_any = False
+                for hits, rx_bytes in results:
+                    total_downloaded += rx_bytes
+                    for pfx, slice_bytes in hits:
+                        _run_aa_extract(slice_bytes, work_root, [pfx])
+                        extracted_any = True
+                if extracted_any:
+                    if link_pairs:
+                        _apply_hardlinks(work_root, link_pairs)
+                    if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
+                        return fw_dir, total_downloaded
+
+        if compressed_parts:
+            prev_rfh_rx = rfh.bytes_downloaded
+            with zipfile.ZipFile(rfh, "r") as zf:
+                for info in compressed_parts:
+                    _extract_from_compressed_payload(zf, info, needed_prefixes, work_root)
+                    if link_pairs:
+                        _apply_hardlinks(work_root, link_pairs)
+                    if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
+                        total_downloaded += rfh.bytes_downloaded - prev_rfh_rx
+                        return fw_dir, total_downloaded
+            total_downloaded += rfh.bytes_downloaded - prev_rfh_rx
+
+    if link_pairs and work_root.is_dir():
+        _apply_hardlinks(work_root, link_pairs)
+    return fw_dir, total_downloaded
+
+
+def extract_firmware_from_apple_ota(
+    subdir: str,
+    work_root: Path,
+    ota_candidates: list[tuple[str, str, str]] | None = None,
+) -> tuple[Path, str]:
+    """
+    Discover an official Apple pre-Tahoe macOS update archive for `subdir` and extract
+    only usr/share/firmware/wifi/<subdir> via HTTP Range requests.
+    Returns (extracted_firmware_dir, source_description).
+    """
+    candidates = ota_candidates if ota_candidates is not None else discover_apple_ota_urls(subdir)
+    if not candidates:
+        raise ValueError(
+            f"No official Apple update archive found matching {installer_hint_for_subdir(subdir)}."
+        )
+
+    last_error = "no matching firmware files found"
+    for idx, (os_ver, build, url) in enumerate(candidates):
+        attempt_root = work_root / f"apple-ota-{idx}"
+        attempt_root.mkdir(parents=True, exist_ok=True)
+        label = f"Apple macOS {os_ver} ({build}) update CDN" if build else f"Apple macOS {os_ver} update CDN"
+        logging.info(f"- Fetching {subdir} firmware slices from {label}")
+        try:
+            extracted_dir, rx_bytes = _extract_firmware_from_remote_ota_url(subdir, url, attempt_root)
+        except (ValueError, OSError, zipfile.BadZipFile, lzma.LZMAError) as exc:
+            last_error = f"macOS {os_ver}: {exc}"
+            logging.warning(f"- Failed fetching {subdir} from {label}: {exc}")
+            continue
+        res = verify_firmware_dir(subdir, extracted_dir)
+        if res.ok:
+            logging.info(f"- Extracted verified {subdir} from {label} ({rx_bytes / 1e6:.1f} MB downloaded)")
+            return extracted_dir, f"{label} ({rx_bytes / 1e6:.1f} MB partial fetch)"
+        detail = res.errors[0] if res.errors else "verification failed"
+        last_error = f"macOS {os_ver}: {detail}"
+        logging.warning(f"- Extracted {subdir} from {label} failed verification: {detail}")
+
+    raise ValueError(f"Could not fetch verified {subdir} firmware from Apple update CDN ({last_error}).")
+
+
 def find_verified_donor_dir(
     model: str,
     explicit_source: Path | None = None,
@@ -437,6 +1514,7 @@ def stage_firmware(
     explicit_source: Path | None = None,
     target_root: Path = Path("/"),
     use_root: bool = True,
+    allow_apple_download: bool = False,
 ) -> tuple[bool, str]:
     """
     Stage cryptographically verified donor Wi-Fi firmware for model into
@@ -475,28 +1553,87 @@ def stage_firmware(
             return True, f"Verified {chip} firmware ({existing.matched_files} files) is already staged at {dest_dir}."
 
     donor_dir, checked = find_verified_donor_dir(model, explicit_source=explicit_source)
+    donor_label = str(donor_dir) if donor_dir is not None else ""
+    installer_candidates: list[Path] = []
     if donor_dir is None:
+        if explicit_source is not None and is_installer_source(explicit_source):
+            installer_candidates = [explicit_source.expanduser()]
+        elif explicit_source is None:
+            installer_candidates = find_local_installer_sources(subdir=subdir)
+
+    can_fetch_apple = allow_apple_download and explicit_source is None
+    if donor_dir is None and not installer_candidates and not can_fetch_apple:
         if explicit_source is not None:
             detail = checked[0].errors[0] if checked and checked[0].errors else "no matching firmware files found"
             return False, f"No verified {subdir} firmware found under {explicit_source} ({detail})."
         return (
             False,
-            f"No verified local {subdir} donor firmware found in /usr/share/firmware/wifi/ or /Volumes/*/usr/share/firmware/wifi/. "
-            f"Run this from macOS 12-15 before upgrading, or pass --t2_wifi_source <path-to-pre-Tahoe-volume-or-folder>.",
+            f"No verified local {subdir} donor firmware found in /usr/share/firmware/wifi/, "
+            f"/Volumes/*/usr/share/firmware/wifi/, or /Applications/Install macOS *.app. "
+            f"Run this from macOS 12-15 before upgrading, pass --t2_wifi_source "
+            f"<path-to-pre-Tahoe-volume-folder-or-installer>, or pass --t2_wifi_fetch_apple "
+            f"to fetch only the required firmware slices (~60 MB) from Apple's update CDN.",
         )
 
-    if donor_dir.resolve(strict=True) == (dest_dir.resolve() if dest_dir.exists() else dest_dir):
+    if donor_dir is not None and donor_dir.resolve(strict=True) == (dest_dir.resolve() if dest_dir.exists() else dest_dir):
         return True, f"Verified {chip} firmware is already staged at {dest_dir}."
 
-    donor_result = checked[-1] if checked and checked[-1].ok else verify_firmware_dir(subdir, donor_dir)
-    if not donor_result.ok:
-        detail = donor_result.errors[0] if donor_result.errors else "verification failed"
-        return False, f"Verification failed for donor {donor_dir}: {detail}"
-
     try:
-        matched_manifest = _resolve_manifest_by_revision(subdir, donor_result.revision)
         with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-wifi-") as tmp_str:
-            staging_dir = Path(tmp_str) / subdir
+            tmp_root = Path(tmp_str)
+            donor_result: FirmwareVerificationResult | None = None
+
+            if donor_dir is not None:
+                donor_result = checked[-1] if checked and checked[-1].ok else verify_firmware_dir(subdir, donor_dir)
+                if not donor_result.ok:
+                    detail = donor_result.errors[0] if donor_result.errors else "verification failed"
+                    return False, f"Verification failed for donor {donor_dir}: {detail}"
+            else:
+                last_error = "no matching firmware files found"
+                for idx, inst_path in enumerate(installer_candidates):
+                    extract_root = tmp_root / f"extract-{idx}"
+                    extract_root.mkdir(parents=True, exist_ok=True)
+                    logging.info(f"- Extracting {subdir} firmware from {inst_path}")
+                    try:
+                        extracted_dir = extract_firmware_from_installer(subdir, inst_path, extract_root)
+                    except (ValueError, OSError, zipfile.BadZipFile, lzma.LZMAError) as exc:
+                        last_error = f"{inst_path.name}: {exc}"
+                        logging.warning(f"- Failed extracting {subdir} from {inst_path}: {exc}")
+                        continue
+                    candidate_result = verify_firmware_dir(subdir, extracted_dir)
+                    if candidate_result.ok:
+                        donor_dir = extracted_dir
+                        donor_result = candidate_result
+                        donor_label = str(inst_path)
+                        break
+                    detail = candidate_result.errors[0] if candidate_result.errors else "verification failed"
+                    last_error = f"{inst_path.name}: {detail} (ensure this is {installer_hint_for_subdir(subdir)})"
+                    logging.warning(f"- Extracted {subdir} from {inst_path} failed verification: {detail}")
+
+                if (donor_dir is None or donor_result is None or not donor_result.ok) and can_fetch_apple:
+                    remote_root = tmp_root / "extract-apple-cdn"
+                    remote_root.mkdir(parents=True, exist_ok=True)
+                    try:
+                        extracted_dir, remote_label = extract_firmware_from_apple_ota(subdir, remote_root)
+                        candidate_result = verify_firmware_dir(subdir, extracted_dir)
+                        if candidate_result.ok:
+                            donor_dir = extracted_dir
+                            donor_result = candidate_result
+                            donor_label = remote_label
+                        else:
+                            detail = candidate_result.errors[0] if candidate_result.errors else "verification failed"
+                            last_error = f"Apple CDN: {detail}"
+                    except (ValueError, OSError, zipfile.BadZipFile, lzma.LZMAError) as exc:
+                        last_error = str(exc)
+                        logging.warning(f"- Failed fetching {subdir} from Apple update CDN: {exc}")
+
+                if donor_dir is None or donor_result is None or not donor_result.ok:
+                    if can_fetch_apple and not installer_candidates:
+                        return False, f"Could not fetch verified {subdir} firmware from Apple ({last_error})."
+                    return False, f"Could not extract verified {subdir} firmware from installer ({last_error})."
+
+            matched_manifest = _resolve_manifest_by_revision(subdir, donor_result.revision)
+            staging_dir = tmp_root / subdir
             count = _write_verified_staging_tree(subdir, donor_dir, staging_dir, manifest=matched_manifest)
 
             need_privilege = use_root and os.geteuid() != 0
@@ -546,4 +1683,4 @@ def stage_firmware(
         return False, f"Post-stage verification failed for {dest_dir}: {'; '.join(post_dest.errors[:5])}"
 
     rev_suffix = f" ({post_dest.revision})" if post_dest.revision and post_dest.revision != "default" else ""
-    return True, f"Staged and verified {count} {chip} firmware files{rev_suffix} from {donor_dir} to {dest_dir} (SSV untouched)."
+    return True, f"Staged and verified {count} {chip} firmware files{rev_suffix} from {donor_label} to {dest_dir} (SSV untouched)."

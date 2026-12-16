@@ -124,7 +124,7 @@ class BuildSecurity:
             self.config["Misc"]["Security"]["DmgLoading"]      = "Any"
             self.config["Misc"]["Security"]["ApECID"]          = 0
 
-            self._update_nvram_string(apple_nvram_uuid, "boot-args", "-v keepsyms=1")
+            self._update_nvram_string(apple_nvram_uuid, "boot-args", "keepsyms=1")
 
     # ------------------------------------------------------------------
     # Main build entry point
