@@ -268,11 +268,11 @@ module.exports = {
       return;
     }
 
-    // Questions asked on their own: only users, only clear matches, and only
+    // Questions asked on their own (not maintainer comments): only clear matches, and only
     // when a known-issues entry hasn't already answered (e.g. "how do I reset NVRAM?")
     if (state.answered) { core.info('Already answered as a known issue'); return; }
-    if (thread.actorIsMaintainer) return;
-    if (thread.labelNames().includes('bot-ignore')) return;
+    if (thread.maintainerComment) { core.info('Comment by a maintainer - skipping'); return; }
+    if (thread.labelNames().includes('bot-ignore')) { core.info('bot-ignore label - skipping'); return; }
     for (const re of QUESTION_RES) {
       const m = text.match(re);
       if (!m) continue;
@@ -284,9 +284,11 @@ module.exports = {
         .replace(/^(the|die|der|das|den)\s+/i, '');
       const results = search(index, rawQuery, { includeCode: false, minScore: 0.6, limit: 3, strict: true });
       if (!results.length) { core.info(`No clear match for "${rawQuery}"`); return; }
+      core.info(`Answering "${rawQuery}" with ${results[0].entry.label}`);
       const off = OFF_RE.test(m[0]);
       await thread.postOnce(marker, `${marker}\n${format(results, { lib, thread, context, rawQuery, auto: true, off, lang })}`);
       return;
     }
+    core.info('No "where" or "how" question found');
   },
 };

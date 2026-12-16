@@ -57,7 +57,9 @@ module.exports = {
     for (const entry of entries) {
       if (!(entry.events || DEFAULT_EVENTS).includes(event)) continue;
       if (thread.isDiscussion ? entry.discussions === false : entry.issues === false) continue;
-      if ((entry.skip_maintainers ?? true) && thread.actorIsMaintainer) continue;
+      // "questions" entries (how-to answers) skip only maintainers' comments, like where.js
+      const maintainerSkip = entry.questions ? thread.maintainerComment : thread.actorIsMaintainer;
+      if ((entry.skip_maintainers ?? true) && maintainerSkip) continue;
       if (thread.actor && thread.actor.type === 'Bot') continue;
       if (thread.comment) {
         const who = entry.comments || 'anyone';

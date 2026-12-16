@@ -66,6 +66,7 @@ Optional fields:
 | `issues`, `discussions` | `true` | Where the entry applies |
 | `comments` | `"anyone"` | `"author"`: only the thread author's comments, `"none"`: only the post |
 | `skip_maintainers` | `true` | Ignore posts and comments by owners, members and collaborators |
+| `questions` | `false` | A how-to answer: maintainers' new issues and discussions get it too, only their comments are skipped |
 | `skip_labels` | `["bot-ignore"]` | Threads with these labels are left alone |
 | `once` | `"thread"` | `"person"`: answer each person once per thread |
 | `marker` | `<!-- known-issue:ID -->` | Hidden marker that stops the bot from answering twice |
@@ -100,6 +101,10 @@ Those "afterwards" texts are in `AFTER_CHANGE` and `BUTTON_AFTER` in the index
 script, in English and German. Other words people use for a setting ("boot
 text instead of the Apple logo" for Verbose, "build OpenCore" for Install
 OpenCore) are in `ALIASES` there.
+
+How-to and download questions are answered for anyone who opens a new issue or
+discussion with one, maintainers included. Comments by maintainers are skipped,
+since they usually answer someone else.
 
 Questions about things outside the app, like resetting NVRAM or the boot menu
 keys, are entries in `known-issues.json`. When one of them answers, the how-to

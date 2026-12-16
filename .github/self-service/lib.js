@@ -211,6 +211,9 @@ function makeThread({ github, context, core }) {
     actor: comment ? comment.user : data.user,
     actorAssociation: comment ? comment.author_association : data.author_association,
     actorIsMaintainer: MAINTAINER.includes(comment ? comment.author_association : data.author_association),
+    // Maintainers' comments are usually answers to others, so question rules skip
+    // them. A new issue or discussion that asks a question is answered from anyone.
+    maintainerComment: !!comment && MAINTAINER.includes(comment.author_association),
     authorIsMaintainer: MAINTAINER.includes(data.author_association),
     commentByAuthor: !!comment && !!data.user && comment.user.login === data.user.login,
     labelNames, comments, findMarker, post, postOnce, upsert, remove, addLabels, removeLabel, close,

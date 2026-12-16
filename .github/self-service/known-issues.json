@@ -244,7 +244,8 @@
       "unless_notices": [
         "applekeystore",
         "safari"
-      ]
+      ],
+      "questions": true
     },
     {
       "id": "boot-menu-keys",
@@ -288,7 +289,8 @@
         "Nach einer Änderung an **Show OpenCore Boot Picker** auf **Install OpenCore** klicken, damit sie auf dem Mac ankommt.",
         "",
         "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
-      ]
+      ],
+      "questions": true
     }
   ]
 }

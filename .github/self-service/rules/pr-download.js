@@ -133,8 +133,8 @@ module.exports = {
     const text = thread.comment ? (thread.comment.body || '') : `${thread.title}\n${thread.body}`;
     const command = text.match(COMMAND_RE);
     if (!command) {
-      // Questions asked on their own: only users, and only about a PR, a build or an artifact
-      if (thread.actorIsMaintainer || thread.labelNames().includes('bot-ignore')) return;
+      // Questions asked on their own (not maintainer comments), only about a PR, a build or an artifact
+      if (thread.maintainerComment || thread.labelNames().includes('bot-ignore')) return;
       if (!ASK_RE.test(text) || !(TOPIC_RE.test(text) || thread.isPullRequest)) return;
     }
 
