@@ -1,0 +1,203 @@
+name: Self-service
+
+# One workflow for every automatic answer in issues and discussions. It
+# replaces the separate notice / auto-reply workflows (issue title check,
+# "ask for versions / Mac model / Hackintosh specs", Golden Gate, old alpha,
+# unsupported Macs, AppleKeyStore timeout, Safari 27.2 panic, Apple silicon,
+# AMDOpenCL, PatcherSupportPkg deprecation, T2 status bot), so each new issue
+# or comment starts one run instead of a dozen.
+#
+# Job "reply" runs the rules in .github/self-service/rules (see the README
+# there). Known issues and questions are plain entries in
+# .github/self-service/known-issues.json, so a new one needs no new workflow.
+# "/where <something>" and questions like "where can I find ...?" or "how do
+# I turn on verbose mode?" are answered with step-by-step instructions from an
+# index of the patcher's windows, settings and code, built from the source on
+# every run by .github/scripts/self_service_index.py.
+#
+# Job "t2-status" is the T2 status bot (.github/scripts/t2_status_bot.py,
+# Gemini free tier, secret GEMINI_API_KEY). Manual runs only run this job.
+#
+# Issue and discussion events always run from the default branch, and nothing
+# from an issue is checked out or run: the text is passed through files, only
+# matched with regular expressions and put into comments escaped.
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created, edited]
+  discussion:
+    types: [created, edited]
+  discussion_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      question:
+        description: "T2 status bot test question (answer goes to the job summary, nothing is posted)"
+        required: false
+        default: "When will Tahoe boot to the desktop on my Mac mini 2018?"
+      issue:
+        description: "Optional: number of an existing issue for the T2 status bot to answer (posts a real comment there)"
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  reply:
+    # Bots (including this workflow's own comments) never need an answer
+    if: >-
+      github.event_name != 'workflow_dispatch' &&
+      github.event.sender.type != 'Bot' &&
+      !(github.event_name == 'issue_comment' && github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: self-service-${{ github.event.issue.number || github.event.discussion.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      discussions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/self-service
+            bridgepatcher
+
+      - name: Collect the text to check
+        id: collect
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('fs');
+            const dir = `${process.env.RUNNER_TEMP}/self-service`;
+            fs.mkdirSync(dir, { recursive: true });
+            const p = context.payload;
+            const isDiscussion = context.eventName.startsWith('discussion');
+            const thread = isDiscussion ? p.discussion : p.issue;
+            const comment = p.comment || null;
+            const post = `${thread.title || ''}\n${thread.body || ''}`;
+            // The thread's author: their comment adds to the original post.
+            // Anyone else: their comment is about their own Mac.
+            let text = post;
+            if (comment) text = comment.user.login === thread.user.login ? `${post}\n${comment.body || ''}` : (comment.body || '');
+            fs.writeFileSync(`${dir}/post.txt`, post.slice(0, 200000));
+            fs.writeFileSync(`${dir}/text.txt`, text.slice(0, 200000));
+
+            // The AppleKeyStore notice is only for the latest release
+            const latest = await github.rest.repos.getLatestRelease(context.repo);
+            core.setOutput('latest_tag', latest.data.tag_name);
+            core.setOutput('latest_name', latest.data.name || '');
+            core.setOutput('dir', dir);
+            // Only worth reading attached images for users who may get a notice
+            const MAINTAINER = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+            const association = comment ? comment.author_association : thread.author_association;
+            const ignored = (thread.labels || []).some(l => l.name === 'bot-ignore');
+            core.setOutput('user', String(!MAINTAINER.includes(association) && !ignored));
+
+      - name: Run the checks
+        id: check
+        env:
+          DIR: ${{ steps.collect.outputs.dir }}
+          LATEST_TAG: ${{ steps.collect.outputs.latest_tag }}
+          LATEST_NAME: ${{ steps.collect.outputs.latest_name }}
+        run: |
+          python3 -I .github/scripts/self_service_index.py --root . --out "$DIR/index.json"
+          python3 -I .github/scripts/unsupported_mac.py --root . --text-file "$DIR/post.txt" --json "$DIR/unsupported-mac.json"
+          python3 -I .github/scripts/safari_cryptex_panic.py --root . --text-file "$DIR/text.txt" --json "$DIR/safari.json"
+          python3 -I .github/scripts/applekeystore_timeout.py \
+            --root . --text-file "$DIR/text.txt" \
+            --latest-tag "$LATEST_TAG" --latest-name "$LATEST_NAME" \
+            --json "$DIR/applekeystore.json"
+          python3 -I -c 'import json, sys; print("ocr=" + str(json.load(open(sys.argv[1]))["needs_ocr"]).lower())' \
+            "$DIR/applekeystore.json" >> "$GITHUB_OUTPUT"
+
+      # Reporters often post only a photo of the verbose boot screen. Only when the text
+      # alone isn't enough for the AppleKeyStore check and the post has images: read them
+      # with OCR (same tesseract passes as License Guard) and check again.
+      - name: Set up Python (for the image text check)
+        if: steps.check.outputs.ocr == 'true' && steps.collect.outputs.user == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Pillow and tesseract (OCR for attached images)
+        if: steps.check.outputs.ocr == 'true' && steps.collect.outputs.user == 'true'
+        run: |
+          python -m pip install --disable-pip-version-check -q "pillow==11.3.0"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          tesseract --version | head -1
+
+      - name: Check the attached images
+        if: steps.check.outputs.ocr == 'true' && steps.collect.outputs.user == 'true'
+        env:
+          DIR: ${{ steps.collect.outputs.dir }}
+          LATEST_TAG: ${{ steps.collect.outputs.latest_tag }}
+          LATEST_NAME: ${{ steps.collect.outputs.latest_name }}
+        run: |
+          python -I .github/scripts/applekeystore_timeout.py \
+            --root . --text-file "$DIR/text.txt" --images \
+            --latest-tag "$LATEST_TAG" --latest-name "$LATEST_NAME" \
+            --json "$DIR/applekeystore.json"
+
+      - name: Answer
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const run = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/run.js`);
+            await run({ github, context, core });
+
+  t2-status:
+    if: >-
+      !endsWith(github.actor, '[bot]') &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issues' && github.event.action == 'opened') ||
+       (github.event_name == 'issue_comment' && github.event.action == 'created') ||
+       (github.event_name == 'discussion' && github.event.action == 'created') ||
+       github.event_name == 'discussion_comment')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: t2-status-bot-${{ github.event.issue.number || github.event.discussion.number || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      discussions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Runs on anyone's issue/comment and nothing here pushes
+          persist-credentials: false
+          # bridgepatcher/ holds constants.py, whose version ends the user agent (user_agent.py)
+          sparse-checkout: |
+            .github/scripts
+            bridgepatcher
+
+      # The status digest (summary of all issues/discussions) is cached for a few
+      # hours so not every question burns the free Gemini quota.
+      - uses: actions/cache/restore@v4
+        with:
+          path: .t2-bot-cache
+          key: t2-digest-${{ github.run_id }}
+          restore-keys: t2-digest-
+
+      - id: bot
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          T2_BOT_MODEL: gemini-flash-lite-latest,gemini-2.5-flash-lite,gemini-flash-latest
+          T2_DIGEST_MAX_AGE_HOURS: "6"
+        run: python3 .github/scripts/t2_status_bot.py
+
+      - if: steps.bot.outputs.refreshed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .t2-bot-cache
+          key: t2-digest-${{ github.run_id }}

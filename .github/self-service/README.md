@@ -1,0 +1,98 @@
+# Self-service bot
+
+Every automatic answer in issues and discussions comes from one workflow,
+[`self-service.yml`](../workflows/self-service.yml). It runs the rules in
+[`rules/`](rules) one after another, so each new issue or comment starts one
+run instead of one per notice.
+
+| Rule | What it does |
+| --- | --- |
+| `unsupported-mac.js` | Closes new issues about Macs older than anything BridgePatcher supports |
+| `golden-gate.js` | Explains that macOS 27 and newer can't run on Intel/T2 Macs |
+| `known-issues.js` | Answers everything listed in [`known-issues.json`](known-issues.json) |
+| `issue-title.js` | Asks for a descriptive title |
+| `ask-for-versions.js`, `ask-for-mac-model.js`, `ask-for-hackintosh-specs.js` | Ask for missing details and remove the request once they're added |
+| `old-alpha.js` | Asks people on alpha 18 or older to update first |
+| `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
+| `where.js` | Answers `/where <something>`, "where can I find ...?" and "how do I turn on ...?" questions with step-by-step instructions |
+
+The T2 status bot runs as a second job in the same workflow.
+
+## Adding a known issue or question
+
+Add an entry to `known-issues.json`. No workflow change is needed.
+
+```json
+{
+  "id": "short-unique-id",
+  "title": "What the issue is (for maintainers)",
+  "match": { "all": [
+    { "regex": "sks\\s+timeout" },
+    { "version_below": "4.0.0.2003000", "if_unknown": false }
+  ]},
+  "reply": ["Hi @{login}, ...", "", "Please update: {latest}"],
+  "labels": ["fixed-in-newer-version"]
+}
+```
+
+Conditions (they can be nested):
+
+- `{"regex": "...", "flags": "i", "in": "text"}`: `in` is `text` (the comment, or the
+  whole post for a new issue/discussion), `post`, `title` or `body`. Flags default to `i`.
+- `{"version_in": ["4.0.0.17002", ...]}`: a mentioned version is one of these.
+- `{"version_below": "4.0.0.18003", "if_unknown": true}`: the patcher version the
+  person mentions is older; `if_unknown` decides what happens when none is mentioned.
+- `{"all": [...]}`, `{"any": [...]}`, `{"not": {...}}`.
+
+Optional fields:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `events` | all | e.g. `["issues.opened", "issue_comment.created"]` |
+| `issues`, `discussions` | `true` | Where the entry applies |
+| `comments` | `"anyone"` | `"author"`: only the thread author's comments, `"none"`: only the post |
+| `skip_maintainers` | `true` | Ignore posts and comments by owners, members and collaborators |
+| `skip_labels` | `["bot-ignore"]` | Threads with these labels are left alone |
+| `once` | `"thread"` | `"person"`: answer each person once per thread |
+| `marker` | `<!-- known-issue:ID -->` | Hidden marker that stops the bot from answering twice |
+| `labels`, `label_style` | none | Labels to add (issues only), e.g. `{"color": "D93F0B", "description": "..."}` |
+| `close` | `false` | Close the issue as "not planned" |
+| `version_found`, `version_missing` | empty | Text for `{version_text}` (`{version}` works inside `version_found`) |
+| `reply_de` | none | German reply, used when the question is in German |
+| `unless_notices` | none | Skip when one of these notices applies anyway (`applekeystore`, `safari`) |
+
+Placeholders in `reply`: `{login}` (who triggered it), `{author}` (thread author),
+`{version}`, `{version_text}`, `{releases}`, `{latest}`, `{repo}`.
+
+## Language
+
+Questions in German get German answers: the `/where` and how-to answers, and
+known-issues entries that have a `reply_de`. Names of windows, tabs, settings
+and buttons stay in English, because that's what the app shows.
+
+## `/where` and how-to questions
+
+Anyone can comment `/where <something>` in an issue or discussion, for example
+`/where verbose`, `/where auto updates` or `/where build_efi`. Questions like
+"How do I turn on verbose mode?", "Where can I find the boot picker option?",
+"Wie aktiviere ich Verbose?" or "Wo finde ich die Update-Einstellungen?" are
+answered on their own when a setting or button matches clearly.
+
+The answer names the window, tab and section and the description shown in the
+app, then gives the steps: what to open, what to tick, pick or click (untick
+for "how do I turn off ..."), and what happens afterwards, for example that
+OpenCore settings only take effect after **Install OpenCore** and a restart.
+Those "afterwards" texts are in `AFTER_CHANGE` and `BUTTON_AFTER` in the index
+script, in English and German. Other words people use for a setting ("boot
+text instead of the Apple logo" for Verbose, "build OpenCore" for Install
+OpenCore) are in `ALIASES` there.
+
+Questions about things outside the app, like resetting NVRAM or the boot menu
+keys, are entries in `known-issues.json`. When one of them answers, the how-to
+search stays quiet.
+
+The index comes from [`self_service_index.py`](../scripts/self_service_index.py),
+which reads the GUI code with `ast` on every run. New settings in the Settings,
+OpenCore or macOS Configuration windows show up by themselves. A new window
+needs one line in `SCREENS` there, saying how to get to it.
+

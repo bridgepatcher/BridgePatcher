@@ -1,0 +1,294 @@
+{
+  "_comment": "Known issues and questions the self-service bot answers. Format: .github/self-service/README.md",
+  "issues": [
+    {
+      "id": "apple-silicon",
+      "title": "OpenCore / BridgePatcher on Apple silicon",
+      "marker": "<!-- apple-silicon-auto-reply -->",
+      "events": [
+        "issues.opened",
+        "issues.edited",
+        "issue_comment.created"
+      ],
+      "discussions": false,
+      "comments": "author",
+      "skip_labels": [
+        "bot-ignore",
+        "typosquat"
+      ],
+      "match": {
+        "all": [
+          {
+            "regex": "\\b(apple\\s*silicon|arm64|aarch64|M[1-9](\\s*(pro|max|ultra))?)\\b"
+          },
+          {
+            "regex": "\\b(open\\s*core|oclp|opencore\\s*legacy\\s*patcher|hackintosh)\\b"
+          }
+        ]
+      },
+      "reply": [
+        "👋 Thanks for your question!",
+        "",
+        "**OpenCore only works on Intel Macs.** Apple Silicon Macs (M1, M2, M3, M4 and later) use a completely different boot chain (iBoot instead of UEFI), so OpenCore and BridgePatcher cannot boot or run on them.",
+        "",
+        "If you are on an Intel Mac and this reply was triggered by mistake, just let us know and we will reopen the discussion."
+      ],
+      "labels": [
+        "apple-silicon"
+      ],
+      "close": true
+    },
+    {
+      "id": "amdopencl-nameerror",
+      "title": "NameError: name 'AMDOpenCL' is not defined",
+      "marker": "<!-- amdopencl-update-bot -->",
+      "events": [
+        "issues.opened",
+        "issues.edited",
+        "issue_comment.created",
+        "issue_comment.edited"
+      ],
+      "discussions": false,
+      "skip_maintainers": false,
+      "skip_labels": [],
+      "match": {
+        "all": [
+          {
+            "regex": "NameError:\\s*name\\s*['\\\"]AMDOpenCL['\\\"]\\s*is not defined"
+          },
+          {
+            "version_below": "4.0.0.18003",
+            "if_unknown": true
+          }
+        ]
+      },
+      "version_found": "It looks like you're running **{version}**.",
+      "version_missing": "I couldn't detect which version you're running.",
+      "reply": [
+        "Hi @{login}, thanks for the report!",
+        "",
+        "The error `NameError: name 'AMDOpenCL' is not defined` has been fixed in version **4.0.0.18003**. {version_text}",
+        "",
+        "Please update to **4.0.0.18003 or newer** from the [Releases page]({releases}) and try again.",
+        "",
+        "If the error still happens after updating, please reply here with your new version number and the full log."
+      ],
+      "labels": [
+        "fixed-in-newer-version"
+      ]
+    },
+    {
+      "id": "psp-api-deprecated",
+      "title": "Universal-Binaries.dmg download fails on builds that used OCLP-Plus's PatcherSupportPkg",
+      "marker": "<!-- psp-api-deprecation-notice -->",
+      "events": [
+        "issues.opened",
+        "issues.edited",
+        "issues.reopened"
+      ],
+      "discussions": false,
+      "skip_maintainers": false,
+      "skip_labels": [],
+      "match": {
+        "all": [
+          {
+            "any": [
+              {
+                "version_in": [
+                  "4.0.0.13021",
+                  "4.0.0.13022",
+                  "4.0.0.13023",
+                  "4.0.0.13030",
+                  "4.0.0.13031",
+                  "4.0.0.13032",
+                  "4.0.0.13040",
+                  "4.0.0.13041",
+                  "4.0.0.13042",
+                  "4.0.0.13043",
+                  "4.0.0.13044",
+                  "4.0.0.13045",
+                  "4.0.0.13046",
+                  "4.0.0.13047",
+                  "4.0.0.13048",
+                  "4.0.0.13050s",
+                  "4.0.0.15900",
+                  "4.0.0.15900.1",
+                  "4.0.0.15901s",
+                  "4.0.0.15910",
+                  "4.0.0.15911",
+                  "4.0.0.15912",
+                  "4.0.0.15913",
+                  "4.0.0.15914",
+                  "4.0.0.15915",
+                  "4.0.0.16010",
+                  "4.0.0.16011",
+                  "4.0.0.16011s",
+                  "4.0.0.16020",
+                  "4.0.0.16021",
+                  "4.0.0.16022",
+                  "4.0.0.16023",
+                  "4.0.0.16024",
+                  "4.0.0.16040",
+                  "4.0.0.16041",
+                  "4.0.0.16042",
+                  "4.0.0.16043",
+                  "4.0.0.16044",
+                  "4.0.0.16045",
+                  "4.0.0.16046",
+                  "4.0.0.16047",
+                  "4.0.0.16048",
+                  "4.0.0.16049",
+                  "4.0.0.16050",
+                  "4.0.0.16051",
+                  "4.0.0.16900",
+                  "4.0.0.16901",
+                  "4.0.0.16901s",
+                  "4.0.0.16902",
+                  "4.0.0.16903",
+                  "4.0.0.16910",
+                  "4.0.0.16911",
+                  "4.0.0.16912",
+                  "4.0.0.16913",
+                  "4.0.0.17000",
+                  "4.0.0.17000.1",
+                  "4.0.0.17001",
+                  "4.0.0.17001.1",
+                  "4.0.0.17002",
+                  "4.0.0.17002.1",
+                  "4.0.0.17002.2",
+                  "4.0.0.17002.3",
+                  "4.0.0.17003",
+                  "4.0.0.18000",
+                  "4.0.0.18000.1",
+                  "4.0.0.18001",
+                  "4.0.0.18002",
+                  "4.0.0.18002.1",
+                  "4.0.0.18002.2",
+                  "4.0.0.18002.3",
+                  "4.0.0.18002.4",
+                  "4.0.0.18002.5",
+                  "4.0.0.18002.6"
+                ]
+              },
+              {
+                "regex": "\\balpha[\\s._-]*((16|17)(\\.\\d+)*|18\\.[0-2](\\.\\d+)?)(?!\\.?\\d)"
+              }
+            ]
+          },
+          {
+            "regex": "universal[\\s_-]*binaries(\\.dmg)?|patcher[\\s_-]*support[\\s_-]*pkg"
+          },
+          {
+            "regex": "(download|fetch|retriev|404|403|not\\s*found|failed|fail|error|could\\s*n[o']?t|unable|stuck|timeout|timed\\s*out)"
+          }
+        ]
+      },
+      "version_found": "`{version}`",
+      "version_missing": "an affected alpha build",
+      "reply": [
+        "Hi @{author}, thanks for the report!",
+        "",
+        "The version you're using ({version_text}) downloads `Universal-Binaries.dmg` from **OCLP-Plus's own PatcherSupportPkg** (YBronst/PatcherSupportPkg). YBronst has deprecated OCLP-Plus, so that PatcherSupportPkg API is no longer available and the download fails on every build that still uses it (alpha 13, 15.9, 16, 17 and 18.0 – 18.2.6).",
+        "",
+        "Newer releases bundle this project's own PatcherSupportPkg (with Dortania's as an option in Settings). **Please upgrade to the latest release:**",
+        "{latest}",
+        "",
+        "If the download still fails after upgrading, please reply here with your new version number and the log."
+      ],
+      "labels": [
+        "deprecated-api",
+        "needs-upgrade"
+      ]
+    },
+    {
+      "id": "reset-nvram",
+      "title": "How to reset NVRAM",
+      "skip_labels": [
+        "bot-ignore"
+      ],
+      "match": {
+        "all": [
+          {
+            "regex": "\\b(?:how\\s+(?:do|can|could|should|would|to)|wie\\s+(?:\\w+\\s+)?(?:ich|man)|wie\\s+geht)\\b"
+          },
+          {
+            "regex": "\\b(?:reset|clear|zurücksetzen|zurückzusetzen|zurücksetze|setze[^?\\n]{0,30}zurück|resett\\w*|lösch\\w*)\\b[^?\\n]{0,40}\\b(?:nvram|pram)\\b|\\b(?:nvram|pram)\\b[^?\\n]{0,40}\\b(?:reset|clear|zurücksetzen|zurückzusetzen|zurück|resett\\w*|lösch\\w*)"
+          }
+        ]
+      },
+      "once": "person",
+      "reply": [
+        "Hi @{login}, here's how to reset NVRAM on an Intel Mac:",
+        "",
+        "1. Shut down the Mac.",
+        "2. Turn it on and immediately hold <kbd>Option</kbd>-<kbd>Command</kbd>-<kbd>P</kbd>-<kbd>R</kbd> for about 20 seconds, then let go.",
+        "3. If that doesn't work with your keyboard (common on Mac minis and iMacs): hold <kbd>Command</kbd>-<kbd>R</kbd> at power-on to start macOS Recovery, open **Utilities → Terminal** and run `nvram -c`, then restart.",
+        "4. After the reset the Mac may start without OpenCore. Hold <kbd>Option</kbd> at power-on and choose **EFI Boot** to start OpenCore again.",
+        "",
+        "On T2 Macs, don't use **Reset NVRAM** in OpenCore's boot menu: it can't clear the protected keys. Use the native reset above.",
+        "",
+        "_Answered automatically. If you meant something else, just say so._"
+      ],
+      "reply_de": [
+        "Hallo @{login}, so wird der NVRAM auf einem Intel-Mac zurückgesetzt:",
+        "",
+        "1. Den Mac ausschalten.",
+        "2. Einschalten und sofort <kbd>Option</kbd>-<kbd>Befehl</kbd>-<kbd>P</kbd>-<kbd>R</kbd> etwa 20 Sekunden lang gedrückt halten, dann loslassen.",
+        "3. Klappt das mit der Tastatur nicht (häufig bei Mac mini und iMac): Beim Einschalten <kbd>Befehl</kbd>-<kbd>R</kbd> halten, um die macOS-Wiederherstellung zu starten, **Dienstprogramme → Terminal** öffnen, `nvram -c` ausführen und neu starten.",
+        "4. Nach dem Zurücksetzen startet der Mac eventuell ohne OpenCore. Beim Einschalten <kbd>Option</kbd> halten und **EFI Boot** wählen, dann startet OpenCore wieder.",
+        "",
+        "Auf T2-Macs nicht **Reset NVRAM** im OpenCore-Bootmenü verwenden: Es kann die geschützten Schlüssel nicht löschen. Stattdessen wie oben nativ zurücksetzen.",
+        "",
+        "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
+      ],
+      "unless_notices": [
+        "applekeystore",
+        "safari"
+      ]
+    },
+    {
+      "id": "boot-menu-keys",
+      "title": "Which key opens the boot menu / OpenCore boot picker",
+      "match": {
+        "all": [
+          {
+            "regex": "\\b(?:which|what|welche[rsmn]?|wie)\\b"
+          },
+          {
+            "any": [
+              {
+                "regex": "\\b(?:key|keys|button|hotkey|shortcut|taste|tasten|tastenkombination)\\b[^?\\n]{0,60}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)|(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)[^?\\n]{0,60}\\b(?:key|keys|button|hotkey|shortcut|taste|tasten|tastenkombination)\\b"
+              },
+              {
+                "regex": "\\b(?:open|get (?:to|into)|show|reach|access|bring up|öffne\\w*|komme ich (?:in|ins|zum)|aufrufen|anzeigen)\\b[^?\\n]{0,30}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)|(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)[^?\\n]{0,30}\\b(?:öffne\\w*|aufrufen|anzeigen|open)\\b"
+              }
+            ]
+          }
+        ]
+      },
+      "once": "person",
+      "reply": [
+        "Hi @{login}, these keys work at power-on on an Intel Mac with BridgePatcher:",
+        "",
+        "- <kbd>Option</kbd>: Apple's boot menu. Choose **EFI Boot** there to start OpenCore.",
+        "- OpenCore's boot picker is shown on every boot if **Show OpenCore Boot Picker** is ticked (BridgePatcher → **OpenCore** → **General** tab). If it's off, hold <kbd>Esc</kbd> (or <kbd>0</kbd> on Touch Bar Macs without a physical Esc key) while OpenCore starts.",
+        "- <kbd>Command</kbd>-<kbd>R</kbd>: macOS Recovery, started natively without OpenCore.",
+        "",
+        "After changing **Show OpenCore Boot Picker**, click **Install OpenCore** so the change reaches your Mac.",
+        "",
+        "_Answered automatically. If you meant something else, just say so._"
+      ],
+      "reply_de": [
+        "Hallo @{login}, diese Tasten funktionieren beim Einschalten eines Intel-Macs mit BridgePatcher:",
+        "",
+        "- <kbd>Option</kbd>: Apples Bootmenü. Dort **EFI Boot** wählen, um OpenCore zu starten.",
+        "- Die Bootauswahl von OpenCore erscheint bei jedem Start, wenn **Show OpenCore Boot Picker** angehakt ist (BridgePatcher → **OpenCore** → Tab **General**). Ist die Option aus, beim Start von OpenCore <kbd>Esc</kbd> gedrückt halten (oder <kbd>0</kbd> auf Touch-Bar-Macs ohne echte Esc-Taste).",
+        "- <kbd>Befehl</kbd>-<kbd>R</kbd>: macOS-Wiederherstellung, nativ ohne OpenCore gestartet.",
+        "",
+        "Nach einer Änderung an **Show OpenCore Boot Picker** auf **Install OpenCore** klicken, damit sie auf dem Mac ankommt.",
+        "",
+        "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
+      ]
+    }
+  ]
+}

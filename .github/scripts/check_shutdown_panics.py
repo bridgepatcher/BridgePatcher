@@ -5,7 +5,7 @@ end in a kernel panic on the next boot.
 
 A forced power-off (holding the power button, or a panic that halts instead of
 rebooting) leaves the T2's SEP keystore wedged. The next macOS boot then panics
-with "AppleKeyStore: sks request timeout" (see applekeystore-timeout-notice.yml).
+with "AppleKeyStore: sks request timeout" (see .github/self-service/rules/applekeystore-timeout.js).
 The check looks for EFI settings that make that happen:
 
   halt-on-panic     boot-args with a non-zero debug= that lacks DB_REBOOT_ALWAYS

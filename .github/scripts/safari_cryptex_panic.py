@@ -8,7 +8,7 @@ Cryptex that Safari 27.2 (Safari27.2TahoeAuto.pkg) stages, and the Mac kernel
 panics on the next restart (BORD: 13 / ignite() returned 80). 4.0.0 beta 3
 (4.0.0.2003000) is the first release with T2TahoeFixup 1.1.9, which fixes it.
 
-Used by .github/workflows/safari-cryptex-panic-notice.yml. Reads the text of an
+Used by .github/workflows/self-service.yml (rule safari-cryptex-panic.js). Reads the text of an
 issue, discussion or comment and decides whether the reporter should be told to
 reset NVRAM and update BridgePatcher right away. A notice is due when the text
 names:

@@ -10,7 +10,7 @@ request timeout"). On the latest BridgePatcher this is usually one of two things
   - the T2 SEP hanging after an unclean shutdown (#1037), which a clean shutdown
     from a natively booted macOS clears
 
-Used by .github/workflows/applekeystore-timeout-notice.yml. Reads the text of an
+Used by .github/workflows/self-service.yml (rule applekeystore-timeout.js). Reads the text of an
 issue, discussion or comment and decides whether the reporter should be told what
 to do. A notice is due when the text:
   - names the AppleKeyStore / sks timeout, and

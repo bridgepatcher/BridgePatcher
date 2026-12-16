@@ -111,7 +111,7 @@ jobs:
             };
 
             // ---- Untitled issues ("[Bug]: " with nothing after it) ------------
-            // Kept in sync with issue-title-check.yml. Template-only titles are all
+            // Kept in sync with .github/self-service/rules/issue-title.js. Template-only titles are all
             // identical, so comparing them would mark every untitled issue as a duplicate.
             const GENERIC_TITLE = /^(bug|issue|problem|error|help|crash|not working|doesn'?t work|question|title|n\/?a|-|\.)?$/i;
             const hasRealTitle = i => {
@@ -344,7 +344,7 @@ jobs:
                 return [];
               }
 
-              // Give the reporter time to name the issue first (see issue-title-check.yml).
+              // Give the reporter time to name the issue first (see .github/self-service/rules/issue-title.js).
               // Once the title is fixed, the daily scheduled run checks it normally.
               if (!hasRealTitle(issue)) {
                 core.info(`#${issue.number}: no real title yet, skipping duplicate check.`);
