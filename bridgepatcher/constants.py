@@ -86,7 +86,7 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2008000"
+        self.patcher_version:                 str = "4.0.0.2009000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
@@ -335,7 +335,6 @@ class Constants:
         self.disable_amfi:   bool = False  # Disable AMFI
 
         ## T1 Security Chip Settings
-        self.t1_tahoe_touch_id: bool = False  # macOS 26 Tahoe on T1 Macs: inject the legacy T1 kexts (AppleKeyStore-Tahoe etc.) for Touch ID.
                                               # Off by default: with them, userspace can't reach the keystore (aks connection failed), Data Protection
                                               # class C stays locked and iCloud sync (Photos, Messages, Maps) and keychain break. Off = Tahoe's native keystore.
 

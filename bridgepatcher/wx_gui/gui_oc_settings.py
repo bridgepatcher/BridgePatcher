@@ -371,7 +371,6 @@ class OCSettingsFrame(wx.Frame):
         # a different, non-T2 target should see full Security customization,
         # not the host's own T2 restrictions.
         target_is_t2_mac = (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs
-        target_is_t1_mac = (self.constants.custom_model or self.constants.computer.real_model) in ["MacBookPro13,2", "MacBookPro13,3", "MacBookPro14,2", "MacBookPro14,3"]
         target_uses_simplehda = (self.constants.custom_model or self.constants.computer.real_model) in model_array.SimpleHDAAudio
 
         settings = {
@@ -587,19 +586,6 @@ class OCSettingsFrame(wx.Frame):
                         "this may aid in prolonged idle stability.",
                     ],
                     "condition": gui_support.CheckProperties(self.constants).host_has_3802_gpu()
-                },
-                "T1 Touch ID on macOS Tahoe": {
-                    "type": "checkbox",
-                    "value": self.constants.t1_tahoe_touch_id,
-                    "variable": "t1_tahoe_touch_id",
-                    "description": [
-                        "Experimental. Loads the T1 kexts",
-                        "on Tahoe for Touch ID. Breaks",
-                        "iCloud sync and the keychain.",
-                        "Off: native keystore, no Touch ID.",
-                    ],
-                    "warning": "This loads the legacy T1 kexts (AppleKeyStore-Tahoe, AppleSSE, AppleCredentialManager, KernelRelayHost, corecrypto_T1) on macOS Tahoe to bring back Touch ID.\n\nWith them, macOS can't reach the keystore: Data Protection class C stays locked, so iCloud Photos, Messages and Maps stop syncing and the keychain keeps asking for your Mac password.\n\nAfter changing this setting, rebuild and install OpenCore, reboot, then revert and reapply root patches.\n\nEnable anyway?",
-                    "condition": target_is_t1_mac,
                 },
                 "wrap_around 1": {
                     "type": "wrap_around",
@@ -1240,13 +1226,8 @@ class OCSettingsFrame(wx.Frame):
         # off the actual scrollbar width instead of another guessed constant.
         safe_wrap_width = 480 - wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X) - 20
 
-        # SIP customization has no effect on T2 Macs: OpenCore hardcodes
-        # csr-active-config to 03080000 (0x803) there regardless of these settings.
-        if (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs:
-            sip_unavailable_label = wx.StaticText(panel, label="Customizing SIP is not available for T2 Macs.", pos=(sip_title.GetPosition()[0] - 20, sip_title.GetPosition()[1] + 30))
-            sip_unavailable_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
-            sip_unavailable_label.Wrap(safe_wrap_width)
-            return
+        # T2 Macs use these settings too (BuildSupport.t2_csr_active_config()); 0x0 by default.
+        is_t2_target = (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs
 
         # Label: Flip individual bits corresponding to XNU's csr.h
         # If you're unfamiliar with how SIP works, do not touch this menu
@@ -1283,7 +1264,10 @@ class OCSettingsFrame(wx.Frame):
         sip_description_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
         sip_description_label.Wrap(wrap_width)
 
-        sip_warning_label = wx.StaticText(panel, label="WARNING: If a random person on the internet asks you to set SIP to 0xFFF just to run an app without explaining why, then that app is likely to be malware.", pos=(sip_description_label.GetPosition()[0], sip_description_label.GetPosition()[1] + sip_description_label.GetSize()[1] + 6))
+        sip_warning_text = "WARNING: If a random person on the internet asks you to set SIP to 0xFFF just to run an app without explaining why, then that app is likely to be malware."
+        if is_t2_target:
+            sip_warning_text += " T2 Macs: installing or updating macOS Tahoe needs ALLOW_UNAUTHENTICATED_ROOT, which the default 0x803 includes. If you turn it off, turn it back on before updating."
+        sip_warning_label = wx.StaticText(panel, label=sip_warning_text, pos=(sip_description_label.GetPosition()[0], sip_description_label.GetPosition()[1] + sip_description_label.GetSize()[1] + 6))
         sip_warning_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
         sip_warning_label.Wrap(wrap_width)
 
@@ -1319,7 +1303,7 @@ class OCSettingsFrame(wx.Frame):
             self.sip_checkbox.Bind(wx.EVT_CHECKBOX, self.on_sip_value)
             self.sip_checkboxes.append(self.sip_checkbox)
 
-        # Button: Reset SIP - non-T2 only (T2 targets returned above, OpenCore forces 0xFFF there)
+        # Button: Reset SIP - restores the recommended value (0x803 on T2 Macs)
         sip_grid_bottom = max(checkbox.GetPosition()[1] + checkbox.GetSize()[1] for checkbox in self.sip_checkboxes)
         reset_sip_button = wx.Button(panel, label="Reset SIP", pos=(25, sip_grid_bottom + 15), size=(200, -1))
         reset_sip_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))

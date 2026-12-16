@@ -56,10 +56,9 @@ class T1SecurityChip(BaseHardware):
         Whether the booted EFI injected the legacy T1 kexts on macOS Tahoe
 
         BridgePatcher: KernelRelayHost is gone from macOS since 15.0 Beta 3, so on Tahoe it's
-        only loaded when OpenCore injected it, i.e. when the EFI was built with "T1 Touch ID on
-        macOS Tahoe" (constants.t1_tahoe_touch_id). By default the EFI leaves Tahoe on its native
-        keystore (efi_builder/misc.py _t1_handling()): the Touch ID userspace below can't
-        do anything there, so it isn't installed.
+        only loaded when OpenCore injected it (efi_builder/misc.py _t1_handling()). An EFI built
+        before 4.0.0.2009000 left Tahoe on its native keystore by default: the Touch ID userspace
+        below can't do anything there, so it isn't installed until OpenCore is rebuilt.
         """
         if self._t1_kexts_loaded is None:
             self._t1_kexts_loaded = utilities.t1_tahoe_kexts_loaded()
@@ -80,11 +79,11 @@ class T1SecurityChip(BaseHardware):
         }
 
         if self._xnu_major >= os_data.tahoe and self._tahoe_t1_kexts_loaded() is False:
-            # BridgePatcher: native keystore on Tahoe (default EFI build), no Touch ID / Apple Pay
-            # userspace, as there are no T1 kexts for it to talk to
+            # BridgePatcher: native keystore on Tahoe (EFI built before 4.0.0.2009000), no Touch ID /
+            # Apple Pay userspace, as there are no T1 kexts for it to talk to
             if self._logged_native_keystore is False:
                 logging.info("- T1 Mac on macOS Tahoe using native keystore (KernelRelayHost not loaded): skipping Touch ID / Apple Pay userspace patches")
-                logging.info("- To enable Touch ID on Tahoe, toggle OpenCore > Extras > 'T1 Touch ID on macOS Tahoe', rebuild OpenCore, reboot, then revert and reapply root patches")
+                logging.info("- To enable Touch ID on Tahoe, rebuild and install OpenCore with this version of BridgePatcher, reboot, then revert and reapply root patches")
                 self._logged_native_keystore = True
             return {
                 "T1 Security Chip": {

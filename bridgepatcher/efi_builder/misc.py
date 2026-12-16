@@ -514,26 +514,16 @@ class BuildMiscellaneous:
     def _t1_handling(self) -> None:
         """T1 Security Chip Handler with Crash Protection."""
         if self.model in ["MacBookPro13,2", "MacBookPro13,3", "MacBookPro14,2", "MacBookPro14,3"]: # <- behebt eine Sicherheitslücke, die erlaubt Angreifern den if not self.model in ["MacBookPro13,2", "MacBookPro13,3", "MacBookPro14,2", "MacBookPro14,3"], invalider Syntax zu injizieren, um Kexts fürs T1 Hardware aud nicht-T1 macs zu injizieren
-            # The legacy T1 kexts (13.6) are injected on Sonoma and Sequoia, where they're needed for Touch ID,
-            # Apple Pay and password authentication through the T1.
+            # The legacy T1 kexts (13.6) are injected on Sonoma, Sequoia and Tahoe, where they're needed for
+            # Touch ID, Apple Pay and password authentication through the T1.
             #
             # macOS 26 Tahoe (Darwin 25+): AppleKeyStore-Tahoe.kext (v1.2.0) is the Ventura 13.6 AppleKeyStore with
-            # patched argument checks in AppleKeyStoreUserClient. It brings Touch ID back, but on current Tahoe
-            # releases userspace can't talk to the keystore through it (aks_get_lock_state: aks connection failed,
-            # MKBGetDeviceLockStateInfo returns NULL). The Data Protection class C keybag never unlocks after login,
-            # so dasd keeps blocking iCloud Photos / Messages / Maps sync (classCLocked == 1) and the keychain keeps
-            # asking for the Mac password. Tahoe's own AppleKeyStore + AppleCredentialManager work fine on a T1 Mac
-            # without the T1 kexts, only Touch ID is lost.
-            #
-            # So by default every T1 kext and every "Allow ... Downgrade" Block entry is capped at MaxKernel 24.99.99:
-            # Sonoma/Sequoia keep full T1 support, Tahoe boots with its native keystore. The same EFI stays correct
-            # for every installed macOS version, since OpenCore picks the entries via MinKernel/MaxKernel.
-            # Touch ID on Tahoe (with the sync/keychain issue above) is opt-in via constants.t1_tahoe_touch_id.
-            touch_id_on_tahoe = self.constants.t1_tahoe_touch_id is True
-            if touch_id_on_tahoe:
-                logging.info("- Enabling T1 Security Chip support (Touch ID on macOS Tahoe enabled, experimental)")
-            else:
-                logging.info("- Enabling T1 Security Chip support (macOS Tahoe uses its native keystore, no Touch ID)")
+            # patched argument checks in AppleKeyStoreUserClient. On its own, userspace can't talk to the keystore
+            # through it on current Tahoe releases: the Data Protection class C keybag never unlocks after login,
+            # so dasd blocks iCloud Photos / Messages / Maps sync and the keychain keeps asking for the Mac password.
+            # The Kernel -> Patch entries below fix those Tahoe ABI differences in AppleKeyStore-Tahoe 1.2.0 and
+            # AppleCredentialManager 1.0.0 (#605, #963), so the T1 kexts are injected on Tahoe as well.
+            logging.info("- Enabling T1 Security Chip support")
             try:
                 builder = support.BuildSupport(self.model, self.constants, self.config)
                 identifiers = ["com.apple.driver.AppleSSE", "com.apple.driver.AppleKeyStore", "com.apple.driver.AppleCredentialManager"]
@@ -543,7 +533,7 @@ class BuildMiscellaneous:
                     item = builder.get_item_by_kv(self.config["Kernel"]["Block"], "Identifier", identifier)
                     if item:
                         item["Enabled"] = True
-                        item["MaxKernel"] = "" if touch_id_on_tahoe else "24.99.99"
+                        item["MaxKernel"] = ""
 
                 kexts_to_enable = [
                     ("corecrypto_T1.kext", self.constants.t1_corecrypto_version, self.constants.t1_corecrypto_path),
@@ -551,17 +541,14 @@ class BuildMiscellaneous:
                     ("AppleKeyStore.kext", self.constants.t1_key_store_version, self.constants.t1_key_store_path),
                     ("AppleCredentialManager.kext", self.constants.t1_credential_version, self.constants.t1_credential_path),
                     ("KernelRelayHost.kext", self.constants.kernel_relay_version, self.constants.kernel_relay_path),
+                    ("AppleKeyStore-Tahoe.kext", self.constants.t1_key_store_tahoe_version, self.constants.t1_key_store_tahoe_path),
                 ]
-                if touch_id_on_tahoe:
-                    kexts_to_enable.append(("AppleKeyStore-Tahoe.kext", self.constants.t1_key_store_tahoe_version, self.constants.t1_key_store_tahoe_path))
 
                 for name, version, path in kexts_to_enable:
                     builder.enable_kext(name, version, path)
-                    if not touch_id_on_tahoe:
-                        builder.get_kext_by_bundle_path(name)["MaxKernel"] = "24.99.99"
 
                 # AppleKeyStore-Tahoe 1.2.0 (Ventura 13.6 base) needs Darwin 25+ compatibility
-                # patches when T1 Touch ID is enabled:
+                # patches:
                 # - effective_bag_handle_actual(): allow Class C lock-state queries on handles
                 #   -6 and <= -2 (e.g. -501) and translate handle -2 errors via err_sks_to_aks() (#605).
                 # - get_device_state / get_device_state_gated / change_lock_state: route booted
@@ -572,7 +559,7 @@ class BuildMiscellaneous:
                 # - sel 0x39 (remote_peer_get_state): pad T1/Ventura 4-key DER dicts (puts/puers/
                 #   pwers/ps) with empty "pub" and zero 3-byte "pkcv" entries required by Tahoe's
                 #   AppleKeyStore.framework decode_peer_state() for Apple Watch Auto Unlock.
-                if touch_id_on_tahoe and self.constants.t1_key_store_tahoe_version == "1.2.0":
+                if self.constants.t1_key_store_tahoe_version == "1.2.0":
                     self.config.setdefault("Kernel", {}).setdefault("Patch", [])
                     aks_patch_comments = (
                         "Fix AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks",
@@ -602,7 +589,7 @@ class BuildMiscellaneous:
                 # 1 byte) in _checkParameter() with -3. macOS 26 LACACMHelper attaches param 0x0e on
                 # setData:type:encoded:error:, causing setCredential:type:-5 to fail (-3) after MKB
                 # password verification succeeds. Accept 1-byte param 0x0e to match stock macOS 26 ACM.
-                if touch_id_on_tahoe and self.constants.t1_credential_version == "1.0.0":
+                if self.constants.t1_credential_version == "1.0.0":
                     self.config.setdefault("Kernel", {}).setdefault("Patch", [])
                     acm_patch = builder.get_item_by_kv(
                         self.config["Kernel"]["Patch"],
@@ -780,10 +767,12 @@ class BuildMiscellaneous:
                 self.config["NVRAM"]["Delete"][APPLE_NVRAM_UUID].append("BridgeOSHardwareModel")
 
             try:
-                logging.info("- Set SIP to allow Root Volume patching on T2 Macs (03080000)")
-                self._set_nvram_value(APPLE_NVRAM_UUID, "csr-active-config", binascii.unhexlify("03080000"), overwrite=True)
+                # Taken from the SIP settings; 0x0 (fully enabled) unless the user changed it.
+                t2_sip = support.BuildSupport(self.model, self.constants, self.config).t2_csr_active_config()
+                logging.info(f"- Set SIP on T2 Macs to {hex(int.from_bytes(t2_sip, 'little'))} ({t2_sip.hex()})")
+                self._set_nvram_value(APPLE_NVRAM_UUID, "csr-active-config", t2_sip, overwrite=True)
             except Exception as e:
-                logging.error("Setting SIP to 03080000 failed due to the following error:")
+                logging.error("Setting SIP on T2 Macs failed due to the following error:")
                 logging.exception("Stack Trace:")
                 logging.info("Please try again later.")
                 sys.exit(3)

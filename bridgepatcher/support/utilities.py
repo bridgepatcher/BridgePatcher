@@ -367,7 +367,7 @@ def t1_tahoe_kexts_loaded() -> bool:
     Whether the booted EFI injected the legacy T1 kexts on macOS Tahoe.
 
     KernelRelayHost was removed in macOS 15.0 Beta 3, so on Tahoe it is only
-    loaded when OpenCore injected the T1 kexts ("T1 Touch ID on macOS Tahoe").
+    loaded when OpenCore injected the T1 kexts.
     """
     try:
         return bool(check_kext_loaded("com.apple.driver.KernelRelayHost"))

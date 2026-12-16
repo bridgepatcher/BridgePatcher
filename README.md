@@ -57,7 +57,7 @@ BridgePatcher is led by **albert-steinhof (Albert Steinhof)**. It is built on [D
 A Python-based project revolving around [Acidanthera's OpenCorePkg](https://github.com/acidanthera/OpenCorePkg) and [Lilu](https://github.com/acidanthera/Lilu) for both running and unlocking features in macOS on supported and unsupported Macs.
 Security researchers can report vulnerabilities in the app via GitHub Security advisories.
 
-> **⚠️ On T2 Macs only, this patcher disables SIP completely to be able to boot macOS properly** What is SIP? SIP, in short for System Integrity Protection, protects against attackers from tampering with core system files. However, on T2 Macs, SIP also causes thermal throttling and other issues when booting via OpenCorePkg, so it needs to be disabled.
+> **On T2 Macs, SIP will no longer be disabled by default** What is SIP? SIP, in short for System Integrity Protection, protects against attackers from tampering with core system files. However, on T2 Macs, SIP also caused thermal throttling and other issues when booting via OpenCorePkg, so it needed to be disabled. Now that's no longer the case and is an unnecessary risk.
 >
 > > **⚠️ Sequoia on the MacBook Air 2018 and 2019 is currently not supported** On the 2018 and 2019 MacBook Airs, only Tahoe is supported.
 

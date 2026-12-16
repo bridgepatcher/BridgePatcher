@@ -143,26 +143,24 @@ SPECIFIC BOOT-ARGS EXPLANATION FOR MACBOOKPRO14,x
 T1 SECURITY CHIP & AUTHENTICATION ON MACOS TAHOE (26.x)
 ============================================================
 
-• Why is Touch ID off on Tahoe by default?
-  The T1 kexts that bring Touch ID back on Tahoe (AppleKeyStore-Tahoe is the
-  Ventura 13.6 AppleKeyStore with patched argument checks) break the keystore
-  for userspace: "aks connection failed", Data Protection class C stays
-  locked after login, dasd blocks iCloud Photos / Messages / Maps sync
-  (classCLocked == 1) and the keychain keeps asking for the Mac password.
+• T1 kexts on Tahoe
+  The T1 kexts (AppleKeyStore-Tahoe is the Ventura 13.6 AppleKeyStore with
+  patched argument checks) are injected on Tahoe too. On their own they
+  break the keystore for userspace: Data Protection class C stays locked
+  after login, dasd blocks iCloud Photos / Messages / Maps sync and the
+  keychain keeps asking for the Mac password.
 
-• Default: native keystore on Tahoe
-  1. The T1 kexts and their Block entries are capped at MaxKernel 24.99.99,
-     so Tahoe runs its own AppleKeyStore & AppleCredentialManager.
-     Sonoma and Sequoia keep full T1 support from the same EFI.
-  2. Password authentication, keychain, Apple Account and iCloud sync work.
-  3. Root patches skip the Touch ID / Apple Pay userspace on Tahoe and only
-     turn off the KyberInTheSEPRegisteredKeys feature flag.
-  4. No Touch ID on Tahoe. The Touch Bar keeps working.
+• OpenCore kernel patches fix this
+  1. 8 Kernel -> Patch entries for AppleKeyStore-Tahoe 1.2.0 and 1 for
+     AppleCredentialManager 1.0.0 fix the Tahoe ABI differences.
+  2. Touch ID, password authentication, keychain, iCloud sync and Apple
+     Watch Auto Unlock work. Sonoma and Sequoia keep full T1 support from
+     the same EFI.
+  3. Root patches install the Touch ID / Apple Pay userspace on Tahoe once
+     KernelRelayHost is loaded.
 
-• Opt-in: OpenCore > Extras > "T1 Touch ID on macOS Tahoe"
-  Experimental. Loads the T1 kexts on Tahoe for Touch ID, with the sync and
-  keychain issue above. After changing it: rebuild and install OpenCore,
-  reboot, then revert and reapply root patches.
+• Coming from an older EFI (native keystore on Tahoe)
+  Rebuild and install OpenCore, reboot, then revert and reapply root patches.
 """
 
     def _get_wifi_audio_text(self) -> str:

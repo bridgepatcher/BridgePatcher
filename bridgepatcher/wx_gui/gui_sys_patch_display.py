@@ -358,7 +358,7 @@ class SysPatchDisplayFrame(wx.Frame):
         ):
             patch_label = wx.StaticText(
                 frame,
-                label="T1 Touch ID off (native keystore)\nEnable in OpenCore > Extras",
+                label="T1 Touch ID off (native keystore)\nRebuild and install OpenCore",
                 pos=(-1, patch_label.GetPosition().y + 25),
                 style=wx.ALIGN_CENTER_HORIZONTAL,
             )
@@ -462,7 +462,7 @@ class SysPatchDisplayFrame(wx.Frame):
                 if utilities.t1_tahoe_kexts_loaded():
                     t1_status = "DETECTED (Touch ID enabled)"
                 else:
-                    t1_status = "DETECTED (native keystore, Touch ID off - OpenCore > Extras)"
+                    t1_status = "DETECTED (native keystore, Touch ID off - rebuild OpenCore)"
             else:
                 t1_status = "DETECTED"
         else:

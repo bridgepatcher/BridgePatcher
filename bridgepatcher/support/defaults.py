@@ -64,7 +64,6 @@ class GenerateDefaults:
         self.constants.disable_connectdrivers = False
         self.constants.amd_gop_injection = False
         self.constants.nvidia_kepler_gop_injection = False
-        self.constants.t1_tahoe_touch_id = False
         self.constants.disable_cs_lv = False
         self.constants.disable_amfi = False
         self.constants.secure_status = False
@@ -94,6 +93,7 @@ class GenerateDefaults:
         self._networking_probe()
         self._misc_hardwares_probe()
         self._modern_audio_probe()
+        self._t2_sip_probe()
         self._smbios_probe()
         self._check_amfipass_supported()
         self._load_gui_defaults()
@@ -458,6 +458,21 @@ class GenerateDefaults:
         self.constants.secure_status = False
         self.constants.disable_cs_lv = True
         self.constants.disable_amfi  = True
+
+
+    def _t2_sip_probe(self) -> None:
+        """
+        T2 SIP probe
+
+        Installing or updating macOS Tahoe on T2 Macs needs CSR_ALLOW_UNAUTHENTICATED_ROOT
+        (0x800); with SIP fully enabled (0x0) Software Update fails at "MSU: Starting prepare"
+        with Error -81 (#639). So T2 Macs default to 0x803 (see BuildSupport.t2_csr_active_config()),
+        which only lowers what that needs. Users can still raise SIP in Settings > Security.
+        """
+        if not utilities.is_t2_mac(self.model):
+            return
+
+        self.constants.sip_status = False
 
 
     def _gpu_probe(self) -> None:

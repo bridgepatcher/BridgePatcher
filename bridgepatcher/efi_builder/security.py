@@ -194,16 +194,20 @@ class BuildSecurity:
                     logging.info("- Injecting T2TahoeFixup for macOS Tahoe bypass on T2")
                     support.BuildSupport(self.model, self.constants, self.config).enable_t2tahoefixup()
 
-                    # SIP 0x803 (CSR_ALLOW_UNTRUSTED_KEXTS | CSR_ALLOW_UNRESTRICTED_FS |
-                    # CSR_ALLOW_UNAUTHENTICATED_ROOT). Without CSR_ALLOW_UNAUTHENTICATED_ROOT,
+                    # SIP comes from the SIP settings (0x803 by default, see
+                    # BuildSupport.t2_csr_active_config()). Installing or updating Tahoe needs
+                    # CSR_ALLOW_UNAUTHENTICATED_ROOT (0x800, e.g. 0x803); without it
                     # authenticated-root stays enabled and APFS / UpdateBrainService insist on
                     # Apple's sealed snapshot verification, failing Stage 2 at
                     # "MSU: Starting prepare" with Error -81 (#639).
                     # misc.py _t2_handling() also sets it for every T2 Mac, but build.py
                     # swallows per-module exceptions, so an earlier failure in misc.py would
                     # silently drop it. Set it here too so Tahoe targets always get it.
-                    logging.info("- Set SIP to allow unauthenticated root on T2 for macOS Tahoe (03080000)")
-                    self._set_nvram_value(APPLE_NVRAM_UUID, "csr-active-config", binascii.unhexlify("03080000"), overwrite=True)
+                    t2_sip = support.BuildSupport(self.model, self.constants, self.config).t2_csr_active_config()
+                    if not int.from_bytes(t2_sip, "little") & 0x800:
+                        logging.info("- Note: SIP doesn't allow unauthenticated root; lower SIP to 0x803 before installing or updating macOS Tahoe (#639)")
+                    logging.info(f"- Set SIP on T2 for macOS Tahoe to {hex(int.from_bytes(t2_sip, 'little'))} ({t2_sip.hex()})")
+                    self._set_nvram_value(APPLE_NVRAM_UUID, "csr-active-config", t2_sip, overwrite=True)
 
                     if is_unsupported_t2_mac(self.model):
                         # macOS Tahoe dropped per-model OS.dmg.root_hash.<model>ap.im4m
