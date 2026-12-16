@@ -693,7 +693,7 @@ class BuildMiscellaneous:
                 # - TSC_sync_margin=0: Hackintosh/VM workaround; genuine T2 hardware syncs TSC natively.
                 # - forceRenderStandby=0: disables Intel iGPU RC6 render standby, raising idle heat/power.
                 # - ipc_control_port_options=0: weakens Mach control-port hardening; unneeded on T2 Tahoe.
-                t2_boot_args = "-v -no_compat_check"
+                t2_boot_args = "-no_compat_check"
                 if will_spoof_smbios and not has_agdp_override:
                     # External builds have no probed target GPU, so check the target model's stock GPUs
                     # instead of leaking the build host's dGPU into the generated EFI.

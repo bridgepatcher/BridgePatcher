@@ -1,4 +1,12 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2007000 - 4.0.0 beta 7
+This release fixes the built-in display and GPU power management on Macs built with "Allow native models" and SMBIOS spoofing, like 4K and 5K iMacs. The fix is by [cook0001](https://github.com/cook0001).
+
+This release:
+- fixes the built-in display freezing on the boot progress bar on 4K and 5K iMacs such as the iMac 21.5" 4K 2019 (iMac19,2). This happened when "Allow native models" and "Allow spoofing native Macs" were turned on together with SMBIOS spoofing (Minimal, Moderate or Advanced). BridgePatcher added AGDP-Override.kext, AGPM-Override.kext and AMC-Override.kext but didn't rewrite them to the spoofed Board ID, so they still listed Macs by model name. macOS then rejected every display mode on the built-in display, so only external displays worked, and AGPM-Override.kext didn't match, which broke GPU power management ([#1041](https://github.com/bridgepatcher/BridgePatcher/issues/1041), [#1095](https://github.com/bridgepatcher/BridgePatcher/pull/1095))
+- applies the settings that depend on SMBIOS spoofing only when OpenCore really spoofs the SMBIOS. These are WhateverGreen, CPUFriend, the AGDP/AGPM/AMC override kexts, the USB controller renames and the matching USB map. Before, some of them were added even without spoofing: with "Allow native models" turned on but "Allow spoofing native Macs" off, or on T2 Macs below macOS 14 Sonoma, where BridgePatcher keeps the Mac's own SMBIOS. Others, like WhateverGreen and CPUFriend, were left out when a native Mac was spoofed ([#1095](https://github.com/bridgepatcher/BridgePatcher/pull/1095))
+- stops building the EFI when an enabled AGDP/AGPM/AMC override kext still lists model names instead of Board IDs, so a build like this can't reach the Mac anymore ([#1095](https://github.com/bridgepatcher/BridgePatcher/pull/1095))
+
 ## 4.0.0.2006000 - 4.0.0 beta 6
 This release fixes incremental Tahoe updates and kernel panic handling on T2 Macs, adds Wi-Fi support for three more T2 Macs and fixes the list of macOS installers you can download. All changes are by [cook0001](https://github.com/cook0001).
 

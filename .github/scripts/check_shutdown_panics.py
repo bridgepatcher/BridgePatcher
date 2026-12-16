@@ -6,7 +6,7 @@ end in a kernel panic on the next boot.
 A forced power-off (holding the power button, or a panic that halts instead of
 rebooting) leaves the T2's SEP keystore wedged. The next macOS boot then panics
 with "AppleKeyStore: sks request timeout" (see applekeystore-timeout-notice.yml).
-Two things in the EFI decide whether that happens:
+The check looks for EFI settings that make that happen:
 
   halt-on-panic     boot-args with a non-zero debug= that lacks DB_REBOOT_ALWAYS
                     (0x100000). With csr-active-config 0x0803 XNU then sets
@@ -16,15 +16,17 @@ Two things in the EFI decide whether that happens:
                     build.py and misc._debug_handling() are written to avoid
                     this; the check makes sure every option combination still
                     does.
-  no-shutdown-fix   T2ShutdownFix.efi (github.com/cook0001/T2-Drivers) isn't in
-                    UEFI > Drivers, enabled and after OpenRuntime.efi. It runs
-                    boot.efi's pre-shutdown steps when Shut Down is chosen in
-                    the picker, which is what clears the wedged keystore after
-                    a forced power-off. Without it, OpenCore's Shut Down doesn't
-                    clear it and the only way out is an NVRAM reset.
+A missing T2ShutdownFix.efi (github.com/cook0001/T2-Drivers) is not reported
+(the former no-shutdown-fix rule is paused): v0.1.0-beta.1 was an experimental
+A/B build, and on #1037 Shut Down in the picker with it loaded still ended in
+"sks request timeout" on the next boot. Turn the rule back on once there is a
+hardware-verified fix for the post-forced-shutdown wedge.
 
-When T2ShutdownFix.efi is there, it is also checked for bugs that stop it from
-doing its job or crash the Mac at shutdown/restart:
+When a build does ship T2ShutdownFix.efi, it is still checked for bugs that
+stop it from doing its job or crash the Mac at shutdown/restart:
+
+  shutdown-fix-order      loaded before OpenRuntime.efi (order or LoadEarly)
+  shutdown-fix-missing-file  enabled in config.plist but not in EFI/OC/Drivers
 
   shutdown-fix-image      not a loadable PE32+ x86-64 UEFI image
   shutdown-fix-subsystem  not built as a runtime driver (subsystem 12)
@@ -306,18 +308,19 @@ def _check_config(case: str, model: str, config: dict, drivers_dir: Path) -> lis
     drivers = [d for d in config.get("UEFI", {}).get("Drivers", []) if isinstance(d, dict)]
     fix = next((d for d in drivers if d.get("Path") == SHUTDOWN_FIX and d.get("Enabled") is True), None)
     fix = fix or next((d for d in drivers if d.get("Path") == SHUTDOWN_FIX), None)
-    if fix is None or fix.get("Enabled") is not True or not (drivers_dir / SHUTDOWN_FIX).is_file():
-        why = ("isn't in UEFI > Drivers" if fix is None else
-               "is in UEFI > Drivers but disabled" if fix.get("Enabled") is not True else
-               "is enabled but missing from EFI/OC/Drivers")
-        problems.append(_problem(case, model, "no-shutdown-fix",
-            f"{SHUTDOWN_FIX} {why}: after a forced power-off, Shut Down in the picker can't clear the wedged "
-            "keystore and the next boot panics with 'sks request timeout' until the user resets NVRAM"))
+    if fix is None or fix.get("Enabled") is not True:
+        # no-shutdown-fix is paused: no hardware-verified fix exists yet (#1037), so a build
+        # without T2ShutdownFix.efi isn't reported. Only a driver that is shipped gets checked.
+        return problems
+    if not (drivers_dir / SHUTDOWN_FIX).is_file():
+        problems.append(_problem(case, model, "shutdown-fix-missing-file",
+            f"{SHUTDOWN_FIX} is enabled in UEFI > Drivers but missing from EFI/OC/Drivers, so OpenCore "
+            "fails to load it"))
         return problems
 
     order = _load_order([d for d in drivers if d.get("Enabled") is True])
     if OPEN_RUNTIME in order and order.index(SHUTDOWN_FIX) < order.index(OPEN_RUNTIME):
-        problems.append(_problem(case, model, "no-shutdown-fix",
+        problems.append(_problem(case, model, "shutdown-fix-order",
             f"{SHUTDOWN_FIX} is loaded before {OPEN_RUNTIME} (check the order and LoadEarly), so it can't unhook "
             "ResetSystem cleanly at ExitBootServices"))
     problems.extend(_check_shutdown_fix_entry(case, model, fix))

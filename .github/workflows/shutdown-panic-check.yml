@@ -5,10 +5,11 @@ name: Check T2 EFI builds for forced power-off panics
 #   - halt-on-panic: a debug= boot-arg without DB_REBOOT_ALWAYS (0x100000)
 #     makes every panic halt until a forced power-off, which wedges the
 #     keystore again (panic loop)
-#   - no-shutdown-fix: T2ShutdownFix.efi (cook0001/T2-Drivers) isn't loaded
-#     after OpenRuntime.efi, so Shut Down in the picker can't clear the wedged
-#     keystore and only an NVRAM reset helps (applekeystore-timeout-notice.yml)
-#   - shutdown-fix-*: bugs in T2ShutdownFix.efi itself (not a runtime driver,
+#   - a missing T2ShutdownFix.efi (cook0001/T2-Drivers) is NOT reported: the
+#     no-shutdown-fix rule is paused until there is a hardware-verified fix
+#     (v0.1.0-beta.1 didn't help on #1037)
+#   - shutdown-fix-*: bugs in T2ShutdownFix.efi when a build ships it (loaded
+#     before OpenRuntime.efi, enabled but missing, not a runtime driver,
 #     bad section alignment, stripped relocations, W+X sections) or in its
 #     Arguments (--dry-run, only some steps, unknown flags). The binary is
 #     checked in the built EFI and in the latest cook0001/T2-Drivers release,
@@ -250,8 +251,8 @@ jobs:
               `Updated on every push to \`main\`, every release and every Monday; closed automatically once everything passes.\n\n` +
               `**Why this matters:** a forced power-off leaves the T2's SEP keystore wedged, and the next boot panics with ` +
               `\`AppleKeyStore: sks request timeout\`. A build is affected when a panic halts instead of rebooting (so users have ` +
-              `to force a power-off, which starts the loop again), or when \`T2ShutdownFix.efi\` isn't loaded, so Shut Down in ` +
-              `the picker can't clear the keystore and only an NVRAM reset helps. \`shutdown-fix-*\` rows are bugs in ` +
+              `to force a power-off, which starts the loop again). A missing \`T2ShutdownFix.efi\` isn't reported for now, ` +
+              `as there is no hardware-verified fix yet (#1037). \`shutdown-fix-*\` rows are bugs in a shipped ` +
               `\`T2ShutdownFix.efi\` itself or in its Arguments; rows for \`cook0001/T2-Drivers\` are about its latest ` +
               `release and have to be fixed there. \`t2tahoefixup-*\` rows are T2TahoeFixup.kext setups that can get the ` +
               `keystore stuck or panic the Mac.\n\n` +
@@ -260,8 +261,8 @@ jobs:
               `aktualisiert und automatisch geschlossen, sobald alles besteht.\n\n` +
               `**Warum das wichtig ist:** Nach einem erzwungenen Ausschalten bleibt der SEP-Keystore des T2 hängen und der nächste ` +
               `Start endet in \`AppleKeyStore: sks request timeout\`. Betroffen ist ein Build, wenn eine Panic anhält statt neu zu ` +
-              `starten, oder wenn \`T2ShutdownFix.efi\` fehlt - dann hilft nur ein NVRAM-Reset. \`shutdown-fix-*\`-Zeilen ` +
-              `sind Fehler in \`T2ShutdownFix.efi\` selbst oder in seinen Arguments; Zeilen zu \`cook0001/T2-Drivers\` ` +
+              `starten. Ein fehlendes \`T2ShutdownFix.efi\` wird vorerst nicht gemeldet, da es noch keinen auf Hardware ` +
+              `bestätigten Fix gibt (#1037). \`shutdown-fix-*\`-Zeilen sind Fehler in einem ausgelieferten \`T2ShutdownFix.efi\` selbst oder in seinen Arguments; Zeilen zu \`cook0001/T2-Drivers\` ` +
               `betreffen dessen neuestes Release und müssen dort behoben werden. \`t2tahoefixup-*\`-Zeilen sind ` +
               `T2TahoeFixup-Einstellungen, die den Keystore hängen lassen oder eine Panic auslösen können.\n` +
               `</details>\n\n`;
