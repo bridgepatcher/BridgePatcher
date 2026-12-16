@@ -207,8 +207,9 @@ function steps(entry, { lib, off, lang }) {
   } else if (window) {
     list.push(t.click(label));
   }
+  // One step, or a list of steps
   const after = entry.after && (entry.after[lang] || entry.after.en);
-  if (after) list.push(after);
+  if (after) list.push(...[].concat(after));
   return list.map((step, i) => `${i + 1}. ${step}`);
 }
 

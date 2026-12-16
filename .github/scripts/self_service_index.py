@@ -64,15 +64,23 @@ AFTER_CHANGE = {
 }
 
 # What happens after clicking a button that starts a longer flow (gui_build.py,
-# gui_install_oc.py)
+# gui_install_oc.py). A list becomes one numbered step per item.
 BUTTON_AFTER = {
+    # gui_build.BuildFrame(install=True) builds right away and, when done, opens
+    # the disk list itself (on_install -> gui_install_oc.InstallOCFrame)
     ("gui_oc_settings.py", "Install OpenCore"): {
-        "en": "OpenCore is built for the model shown (if Enable Experimental Features is on, click **🔨 Build OpenCore** first). "
-              "When the build is done, click **🔩 Install OpenCore**, pick the disk and then its EFI partition. "
-              "Then restart, hold <kbd>Option</kbd> and choose **EFI Boot**.",
-        "de": "OpenCore wird für das angezeigte Modell erstellt (ist Enable Experimental Features an, zuerst auf **🔨 Build OpenCore** klicken). "
-              "Ist der Build fertig, auf **🔩 Install OpenCore** klicken, das Laufwerk und dann dessen EFI-Partition wählen. "
-              "Danach neu starten, <kbd>Option</kbd> gedrückt halten und **EFI Boot** wählen.",
+        "en": [
+            "The build starts on its own and builds OpenCore for the model shown.",
+            ("When it's done, the disk list opens. Pick the disk, then the partition to install to: normally its EFI partition. "
+             "On T2 Macs whose EFI partition is shared with Windows or Linux, pick a separate FAT32 partition."),
+            "Restart, hold <kbd>Option</kbd> and choose **EFI Boot**.",
+        ],
+        "de": [
+            "Der Build startet von selbst und erstellt OpenCore für das angezeigte Modell.",
+            ("Ist er fertig, öffnet sich die Laufwerksliste. Das Laufwerk wählen, dann die Partition für die Installation: normalerweise dessen EFI-Partition. "
+             "Auf T2-Macs, deren EFI-Partition mit Windows oder Linux geteilt ist, eine eigene FAT32-Partition wählen."),
+            "Neu starten, <kbd>Option</kbd> gedrückt halten und **EFI Boot** wählen.",
+        ],
     },
     ("gui_oc_settings.py", "Save OpenCore"): {
         "en": "Pick a folder. OpenCore is built for the model shown and saved there, without installing it to a disk.",
