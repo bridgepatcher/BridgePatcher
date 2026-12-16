@@ -21,10 +21,6 @@ from ..datasets import (
 )
 
 _T2_MODELS = set(model_array.T2Macs)
-_T2_DGPU_MODELS = frozenset((
-    "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
-    "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
-))
 
 
 
@@ -563,6 +559,59 @@ class BuildMiscellaneous:
                     builder.enable_kext(name, version, path)
                     if not touch_id_on_tahoe:
                         builder.get_kext_by_bundle_path(name)["MaxKernel"] = "24.99.99"
+
+                # AppleKeyStore-Tahoe 1.2.0 (Ventura 13.6 base) needs Darwin 25+ compatibility
+                # patches when T1 Touch ID is enabled:
+                # - effective_bag_handle_actual(): allow Class C lock-state queries on handles
+                #   -6 and <= -2 (e.g. -501) and translate handle -2 errors via err_sks_to_aks() (#605).
+                # - get_device_state / get_device_state_gated / change_lock_state: route booted
+                #   APFS volume keybag handle (-6) to local host SKS (0x150) instead of T1 sepOS
+                #   (0x148), which has no booted-volume keybag and returns -8 (0xfffffff8).
+                # - sel 0x0c (unlock_bag) and sel 0x0f (change_secret): accept Tahoe's expanded
+                #   5-scalar and 12-scalar inputs while keeping the >= 3 / >= 11 lower bounds.
+                # - sel 0x39 (remote_peer_get_state): pad T1/Ventura 4-key DER dicts (puts/puers/
+                #   pwers/ps) with empty "pub" and zero 3-byte "pkcv" entries required by Tahoe's
+                #   AppleKeyStore.framework decode_peer_state() for Apple Watch Auto Unlock.
+                if touch_id_on_tahoe and self.constants.t1_key_store_tahoe_version == "1.2.0":
+                    self.config.setdefault("Kernel", {}).setdefault("Patch", [])
+                    aks_patch_comments = (
+                        "Fix AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks",
+                        "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in get_device_state to local SKS",
+                        "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in get_device_state_gated to local SKS",
+                        "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in change_lock_state to local SKS",
+                        "Allow AppleKeyStore-Tahoe 1.2.0 sel 0x0c (unlock_bag) Tahoe 5-scalar input",
+                        "Allow AppleKeyStore-Tahoe 1.2.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
+                        "Pad AppleKeyStore-Tahoe 1.2.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
+                        "Pad AppleKeyStore-Tahoe 1.2.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
+                    )
+                    enabled_count = 0
+                    for comment in aks_patch_comments:
+                        aks_patch = builder.get_item_by_kv(
+                            self.config["Kernel"]["Patch"],
+                            "Comment",
+                            comment,
+                        )
+                        if aks_patch:
+                            aks_patch["Enabled"] = True
+                            enabled_count += 1
+                    if enabled_count:
+                        logging.info(f"- Enabled {enabled_count} AppleKeyStore-Tahoe 1.2.0 compatibility patches")
+
+                # AppleCredentialManager 1.0.0 (Ventura 13.6 base) intercepts cmd(40)/cmd(41) locally in
+                # T208Emu_InterceptCommand and rejects parameter type 0x0e (transport encryption version,
+                # 1 byte) in _checkParameter() with -3. macOS 26 LACACMHelper attaches param 0x0e on
+                # setData:type:encoded:error:, causing setCredential:type:-5 to fail (-3) after MKB
+                # password verification succeeds. Accept 1-byte param 0x0e to match stock macOS 26 ACM.
+                if touch_id_on_tahoe and self.constants.t1_credential_version == "1.0.0":
+                    self.config.setdefault("Kernel", {}).setdefault("Patch", [])
+                    acm_patch = builder.get_item_by_kv(
+                        self.config["Kernel"]["Patch"],
+                        "Comment",
+                        "Allow AppleCredentialManager 1.0.0 Tahoe param 0x0e (transport encryption version)",
+                    )
+                    if acm_patch:
+                        acm_patch["Enabled"] = True
+                        logging.info("- Enabled AppleCredentialManager 1.0.0 Tahoe param 0x0e compatibility patch")
             except Exception as e:
                 logging.error(f"CRITICAL: Failed to configure T1 Security Chip: {e}")
                 logging.exception("Stack Trace:")
@@ -607,8 +656,7 @@ class BuildMiscellaneous:
 
             # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
             # only enable WhateverGreen / agdpmod on T2 Macs when OpenCore will actually spoof
-            # SMBIOS on a Sonoma+ host without AGDP-Override.kext, or when an iGPU-only T2 Mac
-            # needs WhateverGreen's -igfxvesa installer workaround. Authentic-SMBIOS T2 Macs
+            # SMBIOS on a Sonoma+ host without AGDP-Override.kext. Authentic-SMBIOS T2 Macs
             # run stock macOS Intel/AMD drivers natively, and WhateverGreen + igfxonln=1 caused
             # TB3 dock secondary-display freezes on MacBookPro15,1 (#1037).
             will_spoof_smbios = support.smbios_spoof_active(self.model, self.constants)
@@ -616,15 +664,11 @@ class BuildMiscellaneous:
                 k.get("BundlePath") == "AGDP-Override.kext" and k.get("Enabled") is True
                 for k in self.config.get("Kernel", {}).get("Add", [])
             )
-            needs_igfxvesa_workaround = (
-                self.constants.t2_installer_workaround is True
-                and self.model not in _T2_DGPU_MODELS
-            )
 
             # Prerequisite kext checks
             # CryptexFixup is intentionally not forced here: it is only needed for CPUs without AVX2
             # (Ivy Bridge and older) and is already handled by firmware.py. Every T2 Mac has AVX2.
-            if (will_spoof_smbios and not has_agdp_override) or needs_igfxvesa_workaround:
+            if will_spoof_smbios and not has_agdp_override:
                 obj = builder.get_kext_by_bundle_path("WhateverGreen.kext")
                 if not obj or obj.get("Enabled") is not True:
                     logging.info("- Enabling WhateverGreen.kext")
@@ -684,8 +728,7 @@ class BuildMiscellaneous:
                 # -amfipassoff, so it was a no-op.
                 # No igfxfw=2: it makes WhateverGreen force-load Apple's GuC firmware, which genuine
                 # Macs leave disabled (WhateverGreen's author: not beneficial in modern WhateverGreen).
-                # T2 Macs hung at the Apple logo unless the T2 Installer Workaround, which drops it,
-                # was enabled.
+                # T2 Macs hung at the Apple logo with it.
                 # Dropped dead/no-op/counterproductive T2 boot-args (verified against macOS 26.7.3 25G342):
                 # - rddelay=10, -disable_ext_panics, nvme_shutdown_timestamp=0, -oas_skip_attestation:
                 #   absent from Tahoe kernel, boot.efi, KDK kexts, and installer frameworks.

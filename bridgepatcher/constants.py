@@ -86,7 +86,7 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2007000"
+        self.patcher_version:                 str = "4.0.0.2008000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
@@ -289,7 +289,6 @@ class Constants:
         self.log_filepath:              Path = None  #  Path to log file
         self.thread_sleep_interval:    float = 0.01  #  Sleep interval between UI updates (seconds) - balance between UI responsiveness and CPU usage
         self.Experimental_Features:     bool = False
-        self.t2_installer_workaround:   bool = False
         self.allow_t2_experimental_kext:bool = False
         self.True_Developer_Mode:       bool = False
         self.oc_build_path:             Path = None

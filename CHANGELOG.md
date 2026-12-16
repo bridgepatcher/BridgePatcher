@@ -1,4 +1,10 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2008000 - 4.0.0 beta 8
+This release:
+- fixes an issue where Verbose Mode was enabled by default on T2 Macs, even when the UI said it was off. Users can still go to OpenCore > Debug and enable Verbose Mode from there. thx @albert-steinhof and @borderxngel
+- removes the T2 Workaround option as it's no longer needed
+- lets the T2 Wi-Fi Firmware Staging get the Wi-Fi firmware for your Mac straight from Apple, so you no longer need a mounted macOS 12–15 volume or a firmware folder. The new "Fetch from Apple (~60 MB)" button downloads only the firmware files from Apple's official macOS update server (about 60 MB instead of a 14–15 GB installer). With "Choose Installer..." you can also extract the firmware from an official macOS installer you already have (.app, InstallAssistant.pkg, SharedSupport.dmg or an update .zip). Every file is still checked by size and SHA-256 before it is staged to /usr/local/share/firmware/wifi/, and the system volume (SSV) stays untouched. On the command line, the same download is available with `--t2_wifi_fetch_apple`, and `--t2_wifi_source` now also accepts a macOS installer. thx [cook0001](https://github.com/cook0001) ([#1107](https://github.com/bridgepatcher/BridgePatcher/pull/1107))
+
 ## 4.0.0.2007000 - 4.0.0 beta 7
 This release fixes the built-in display and GPU power management on Macs built with "Allow native models" and SMBIOS spoofing, like 4K and 5K iMacs. The fix is by [cook0001](https://github.com/cook0001).
 

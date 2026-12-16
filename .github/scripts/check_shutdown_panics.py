@@ -62,7 +62,6 @@ model (off macOS with the same inert stubs) for these option sets:
 
   default           what a user gets without touching any setting
   debug-options     verbose boot, power button NMI and debug kexts all on
-  installer-workaround  the T2 Installer Workaround on (adds T2TahoeFixup boot-args)
 
 Usage:
   check_shutdown_panics.py --root DIR [--baseline DIR] --json OUT [--summary OUT.md]
@@ -85,7 +84,7 @@ import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
-CASES = ["default", "debug-options", "installer-workaround"]
+CASES = ["default", "debug-options"]
 
 APPLE_NVRAM_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 DB_REBOOT_ALWAYS = 0x100000
@@ -261,7 +260,7 @@ def _check_t2tahoefixup(case: str, model: str, config: dict, boot_args: str, kex
             "the credential manager - a test-only setting that can leave the keystore stuck ('sks request timeout')"))
 
     if case != "default":
-        return problems  # the kext entry doesn't depend on the debug options or the workaround
+        return problems  # the kext entry doesn't depend on the debug options
 
     entry = next((k for k in config.get("Kernel", {}).get("Add", [])
                   if isinstance(k, dict) and k.get("BundlePath") == T2TAHOEFIXUP and k.get("Enabled") is True), None)
@@ -363,8 +362,6 @@ def _worker(root: str, case: str, out_path: str) -> None:
             c.verbose_debug = True
             c.power_button_nmi = True
             c.kext_debug = True
-        elif case == "installer-workaround":
-            c.t2_installer_workaround = True
 
         efi = Path(c.opencore_release_folder) / "EFI" / "OC"
         config_path = efi / "config.plist"

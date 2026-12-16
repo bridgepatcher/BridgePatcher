@@ -194,6 +194,11 @@ reword them freely.
     * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16)
 * [borderxngel](https://github.com/borderxngel)
     * work on the OpenCore EFI builder and config
+    * work on the GUI
+* [herb2k](https://github.com/herb2k)
+    * [Class C handle/selector research and fix analysis](https://github.com/herb2k/DASDBypass) for `AppleKeyStore-Tahoe` on macOS 26 Tahoe
+* [SrDarkWarrior](https://github.com/SrDarkWarrior)
+    * real-hardware testing and log captures on `MacBookPro14,3` (T1) for macOS 26 Tahoe Touch ID, Keychain, iCloud sync, and Apple Watch Auto Unlock
 <!-- credit-autofix: new contributors are added above this line -->
 
 ### Dortania's OpenCore Legacy Patcher

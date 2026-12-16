@@ -1,0 +1,45 @@
+name: Check T1 Tahoe kext patches
+
+on:
+  pull_request:
+    paths:
+      - "payloads/Config/config.plist"
+      - "payloads/Kexts/Misc/AppleKeyStore-Tahoe-*"
+      - "payloads/Kexts/Misc/AppleCredentialManager-*"
+      - "bridgepatcher/constants.py"
+      - "bridgepatcher/efi_builder/misc.py"
+      - ".github/scripts/check_t1_aks_patch.py"
+      - ".github/workflows/t1-aks-patch-check.yml"
+  push:
+    branches: [main]
+    paths:
+      - "payloads/Config/config.plist"
+      - "payloads/Kexts/Misc/AppleKeyStore-Tahoe-*"
+      - "payloads/Kexts/Misc/AppleCredentialManager-*"
+      - "bridgepatcher/constants.py"
+      - "bridgepatcher/efi_builder/misc.py"
+      - ".github/scripts/check_t1_aks_patch.py"
+      - ".github/workflows/t1-aks-patch-check.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: t1-aks-patch-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Verify T1 Tahoe kext patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify Kernel -> Patch entries match bundled T1 kexts once
+        run: python3 -I .github/scripts/check_t1_aks_patch.py --root .

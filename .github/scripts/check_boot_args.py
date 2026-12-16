@@ -74,7 +74,6 @@ PROFILES = {
         "verbose_debug": True,
         "kext_debug": True,
         "power_button_nmi": True,
-        "t2_installer_workaround": True,
     },
 }
 

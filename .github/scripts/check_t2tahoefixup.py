@@ -36,8 +36,7 @@ guess.
                         (-t2..., t2tahoe-...) exists in the kext
 
 Model data (board IDs, SecureBootModel, Max OS Supported) comes from the
-checked tree's datasets, the boot-args from real EFI builds of every T2 model
-with and without the T2 Installer Workaround.
+checked tree's datasets, the boot-args from real EFI builds of every T2 model.
 
 Usage:
   check_t2tahoefixup.py --root DIR [--baseline DIR] --json OUT [--summary OUT.md]
@@ -242,26 +241,24 @@ def _worker(root: str, out_path: str) -> None:
     for model in model_array.T2Macs:
         if model not in smbios_data.smbios_dictionary:
             continue
-        for workaround in (False, True):
-            b = constants.Constants()
-            b.computer = copy.deepcopy(example_data.iMac.iMac201_Stock)
-            b.detected_os = os_data.os_data.tahoe
-            b.validate = True
-            b.custom_model = model
-            b.t2_installer_workaround = workaround
-            config_path = Path(b.opencore_release_folder) / "EFI" / "OC" / "config.plist"
-            if config_path.exists():
-                config_path.unlink()
-            try:
-                build.BuildOpenCore(model, b)
-                with config_path.open("rb") as f:
-                    config = plistlib.load(f)
-            except (Exception, SystemExit) as error:
-                errors.append({"case": CASE, "subject": f"{model} (workaround={workaround})", "message": f"build failed: {str(error)[:200]}"})
-                continue
-            for arg in config.get("NVRAM", {}).get("Add", {}).get(APPLE_BOOT_GUID, {}).get("boot-args", "").split():
-                if T2_BOOT_ARG_RE.match(arg):
-                    used_args.setdefault(arg.split("=")[0] + ("=" if "=" in arg else ""), model)
+        b = constants.Constants()
+        b.computer = copy.deepcopy(example_data.iMac.iMac201_Stock)
+        b.detected_os = os_data.os_data.tahoe
+        b.validate = True
+        b.custom_model = model
+        config_path = Path(b.opencore_release_folder) / "EFI" / "OC" / "config.plist"
+        if config_path.exists():
+            config_path.unlink()
+        try:
+            build.BuildOpenCore(model, b)
+            with config_path.open("rb") as f:
+                config = plistlib.load(f)
+        except (Exception, SystemExit) as error:
+            errors.append({"case": CASE, "subject": model, "message": f"build failed: {str(error)[:200]}"})
+            continue
+        for arg in config.get("NVRAM", {}).get("Add", {}).get(APPLE_BOOT_GUID, {}).get("boot-args", "").split():
+            if T2_BOOT_ARG_RE.match(arg):
+                used_args.setdefault(arg.split("=")[0] + ("=" if "=" in arg else ""), model)
     for arg, model in sorted(used_args.items()):
         if not kext.has_string(arg.rstrip("=")):
             report("unknown-boot-arg", f"the EFI builder writes {arg} (e.g. for {model}), but T2TahoeFixup {version} doesn't "

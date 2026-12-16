@@ -15,10 +15,6 @@ from ..datasets import (
     os_data
 )
 
-# T2 Macs macOS Tahoe supports natively.
-_TAHOE_NATIVE_T2_MODELS = ("MacBookPro16,1", "MacBookPro16,2", "MacBookPro16,4", "iMac20,1", "iMac20,2", "MacPro7,1")
-
-
 def is_unsupported_t2_mac(model: str) -> bool:
     """
     True if `model` is a T2 Mac that Apple does not support on macOS Tahoe
@@ -235,33 +231,6 @@ class BuildSecurity:
                     # -t2spoofboard, -t2noapboardfix, -t2novfs, -t2nobtcoexfix,
                     # t2tahoe-bridge=, t2tahoe-board=), so BridgePatcher doesn't add any. The old
                     # SpoofVMM args (-spoofvmmbid etc.) are scrubbed in build.py.
-
-                if self.constants.t2_installer_workaround is True:
-                    logging.info("- Enabling T2 Installer Workarounds")
-                    # Models macOS Tahoe supports natively. T2TahoeFixup 1.0.22+ detects them
-                    # (model + board-id) and stays dormant, but -t2tahoeforce skips that check
-                    # entirely and forces its Stage 1/2 hooks on, which brings back the Stage 1
-                    # duplicate extraction (Code=1004) 1.0.22 fixed on MacBookPro16,1/16,4.
-                    # So these models never get -t2tahoeforce (a leftover one is removed).
-                    tahoe_native_t2 = self.model in _TAHOE_NATIVE_T2_MODELS
-                    removed_args = ("igfxgl=1", "igfxmetal=1", "igfxfw=2") + (("-t2tahoeforce",) if tahoe_native_t2 else ())
-                    current_args = self._read_nvram_string(APPLE_NVRAM_UUID, "boot-args").split()
-                    cleaned_args = [arg for arg in current_args if arg not in removed_args]
-                    if "NVRAM" in self.config and "Add" in self.config["NVRAM"] and APPLE_NVRAM_UUID in self.config["NVRAM"]["Add"]:
-                        self.config["NVRAM"]["Add"][APPLE_NVRAM_UUID]["boot-args"] = " ".join(cleaned_args)
-
-                    t2_force_arg = "" if tahoe_native_t2 else " -t2tahoeforce"
-                    # Discrete-GPU T2 models (dual-GPU MacBookPros/iMacs and dGPU-only iMacPro1,1/MacPro7,1)
-                    # use -wegoff during installer/recovery passes so WhateverGreen does not interfere with
-                    # gmux/dGPU display output (-igfxvesa is a no-op on models with no Intel iGPU).
-                    # Single-iGPU models require -igfxvesa to bypass the unaccelerated console hang at cons[.
-                    if self.model in (
-                        "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
-                        "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
-                    ):
-                        self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-wegoff{t2_force_arg}")
-                    else:
-                        self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", f"-igfxvesa{t2_force_arg}")
 
                 # 5. Hard Structural Boundaries Pass
                 logging.info("- Final T2 verification pass (Enforcing absolute boundaries)")

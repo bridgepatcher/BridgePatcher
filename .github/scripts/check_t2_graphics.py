@@ -12,7 +12,6 @@ T2 model and checks what ends up in config.plist.
 Builds:
   t2:on-device             built on the Mac itself (iGPU PCI path probed, so
                            framebuffer DeviceProperties can be injected)
-  t2:on-device-workaround  same with the T2 Installer Workaround enabled
   t2:external              built for the model from another Mac (no probe)
 
 Each build is made for a host running macOS Sequoia and one running Tahoe.
@@ -31,14 +30,10 @@ the builder's own model lists is still caught):
                         T2 builds (breaks native Config4 on iMacPro1,1 and Config3 on iMac20,1/20,2)
   igfxonln              no igfxonln=1 in T2 boot-args (WhateverGreen connector override
                         unneeded on genuine Macs; causes TB3 display freezes on MacBookPro15,1)
-  native-whatevergreen  no WhateverGreen.kext on authentic-SMBIOS T2 builds unless
-                        T2 Installer Workaround needs -igfxvesa on an iGPU-only T2 model
-                        (and enabled there so -igfxvesa works)
-  igfxvesa-no-igpu      no -igfxvesa on T2 Macs with no Intel iGPU (use -wegoff)
-  workaround-leftover   without the workaround: no -igfxvesa / -wegoff /
-                        -t2tahoeforce (they turn acceleration off or force hooks on)
-  workaround-missing    with the workaround: -wegoff on discrete-GPU T2 models,
-                        -igfxvesa on iGPU-only T2 models
+  native-whatevergreen  no WhateverGreen.kext on authentic-SMBIOS T2 builds
+  workaround-leftover   no -igfxvesa / -wegoff / -t2tahoeforce (the removed T2
+                        Installer Workaround's boot-args: they turn acceleration
+                        off or force T2TahoeFixup's hooks on)
   conflicting-boot-arg  no boot-arg given twice with different values (the kernel
                         only reads the first one, e.g. agdpmod=vit9696 winning over
                         agdpmod=pikera)
@@ -77,7 +72,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_secure_boot_model import _install_stubs, _problem, _use_package
 
-CASES = ("t2:on-device", "t2:on-device-workaround", "t2:external")
+CASES = ("t2:on-device", "t2:external")
 WORKER_TIMEOUT = 30 * 60
 APPLE_BOOT_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 
@@ -96,11 +91,6 @@ FRAMEBUFFER_KEYS = ("AAPL,ig-platform-id", "device-id")
 WORKAROUND_ARGS = ("-igfxvesa", "-wegoff", "-t2tahoeforce")
 # T2 Macs without an Intel iGPU
 NO_IGPU_MODELS = {"iMacPro1,1", "MacPro7,1"}
-# T2 Macs with a discrete GPU (dual-GPU MacBookPros/iMacs and dGPU-only desktops)
-DGPU_MODELS = {
-    "MacBookPro15,1", "MacBookPro15,3", "MacBookPro16,1", "MacBookPro16,4",
-    "iMacPro1,1", "iMac20,1", "iMac20,2", "MacPro7,1",
-}
 
 
 # ----------------------------------------------------------------------------
@@ -132,7 +122,6 @@ def _worker(root: str, case: str, out_path: str) -> None:
     t2_models = [m for m in model_array.T2Macs if m in smbios_data.smbios_dictionary]
     hosts = (("Sequoia", os_data.os_data.sequoia), ("Tahoe", os_data.os_data.tahoe))
     on_device = case != "t2:external"
-    workaround = case == "t2:on-device-workaround"
 
     def host_for(model):
         # A Mac mini 2018 probe (Intel UHD 630 at PciRoot(0x0)/Pci(0x2,0x0)), relabelled
@@ -152,7 +141,6 @@ def _worker(root: str, case: str, out_path: str) -> None:
             c.detected_os = host_os
             c.validate = True
             c.custom_model = "" if on_device else model
-            c.t2_installer_workaround = workaround
 
             release = Path(c.opencore_release_folder)
             config_path = release / "EFI" / "OC" / "config.plist"
@@ -245,33 +233,17 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 k.get("BundlePath") == "WhateverGreen.kext" and k.get("Enabled") is True
                 for k in config.get("Kernel", {}).get("Add", [])
             )
-            needs_weg = workaround and model not in DGPU_MODELS
-            if weg_enabled and not needs_weg:
+            if weg_enabled:
                 problems.append(_problem(case, subject,
-                    "WhateverGreen.kext is enabled on an authentic-SMBIOS T2 build without needing -igfxvesa "
+                    "WhateverGreen.kext is enabled on an authentic-SMBIOS T2 build "
                     "(causes TB3 dock secondary-display freezes on MacBookPro15,1, #1037)",
                     rule="native-whatevergreen"))
-            if needs_weg and not weg_enabled:
-                problems.append(_problem(case, subject,
-                    "T2 Installer Workaround sets -igfxvesa on an iGPU-only T2 model, but WhateverGreen.kext is not enabled",
-                    rule="native-whatevergreen"))
-
-            if model in NO_IGPU_MODELS and "-igfxvesa" in boot_args:
-                problems.append(_problem(case, subject,
-                    "boot-args set -igfxvesa on a T2 Mac with no Intel iGPU (use -wegoff instead)",
-                    rule="igfxvesa-no-igpu"))
 
             present = [a for a in WORKAROUND_ARGS if a in boot_args]
-            if not workaround and present:
+            if present:
                 problems.append(_problem(case, subject,
-                    f"installer workaround boot-args without the T2 Installer Workaround: {' '.join(present)}",
+                    f"boot-args of the removed T2 Installer Workaround: {' '.join(present)}",
                     rule="workaround-leftover"))
-            if workaround:
-                expected_arg = "-wegoff" if model in DGPU_MODELS else "-igfxvesa"
-                if expected_arg not in boot_args:
-                    problems.append(_problem(case, subject,
-                        f"T2 Installer Workaround enabled, but expected {expected_arg} is missing from boot-args",
-                        rule="workaround-missing"))
 
             seen = {}
             for arg in boot_args:
@@ -339,7 +311,7 @@ def write_summary(path: str, result: dict) -> None:
     elif result["new"]:
         lines.append(f"❌ {len(result['new'])} problem(s)")
     else:
-        lines.append("✅ No T2 build forces GuC firmware, disables Metal, overrides a working framebuffer or mixes up the installer workaround.")
+        lines.append("✅ No T2 build forces GuC firmware, disables Metal, overrides a working framebuffer or leaves the removed installer workaround's boot-args behind.")
     lines += ["", "| Build | Checked | Problems | Couldn't check |", "|---|---|---|---|"]
     for case, c in result["cases"].items():
         lines.append(f"| `{case}` | {c['checked']} | {c['problems']} | {c['errors']} |")
