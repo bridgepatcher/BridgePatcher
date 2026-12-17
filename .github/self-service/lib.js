@@ -56,6 +56,24 @@ function classifyReport(title, body) {
   };
 }
 
+// ---- Status summaries -----------------------------------------------------
+
+// A status summary / tracker post (for example "Active bugs", "Hardware
+// verification gaps" with links to a dozen issues) lists other people's
+// problems. It is not a report or a question of its own, so no rule answers it
+// (discussion #1126: the AppleKeyStore notice answered a T2 status summary).
+// Kept in sync with is_status_summary() in .github/scripts/t2_status_bot.py.
+const REF_RE = /(?:^|[^\w&/])#(\d{1,6})\b|\/(?:issues|pull|discussions)\/(\d{1,6})\b/g;
+function isStatusSummary(text) {
+  const t = text || '';
+  if (t.length < 800) return false;
+  const refs = new Set([...t.matchAll(REF_RE)].map(m => m[1] || m[2]));
+  const headings = (t.match(/^\s{0,3}#{1,6}\s+\S/gm) || []).length;
+  // "- **Topic (#123):**" items
+  const boldItems = (t.match(/^\s*[-*]\s+\*\*[^*\n]+\*\*/gm) || []).length;
+  return refs.size >= 10 || (refs.size >= 6 && (headings >= 2 || boldItems >= 4));
+}
+
 // ---- Versions -------------------------------------------------------------
 
 const VERSION_RE = /(?<![\d.])\d+\.\d+\.\d+\.\d+(?:\.\d+)?s?(?![\d.])/g;
@@ -248,7 +266,7 @@ async function askOrCleanUp(thread, core, { marker, label, lines, reason }) {
 }
 
 module.exports = {
-  askEligible, authorText, askOrCleanUp, language,
+  askEligible, authorText, askOrCleanUp, language, isStatusSummary,
   MAINTAINER, section, classifyReport, versionsIn, preferredVersion, isOlder, escapeText, makeThread,
   SECURITY_RE, HACKINTOSH_RE, PROBLEM_RE,
 };

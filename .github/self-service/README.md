@@ -17,6 +17,11 @@ run instead of one per notice.
 | `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
 | `where.js` | Answers `/where <something>`, "where can I find ...?" and "how do I turn on ...?" questions with step-by-step instructions |
 
+Status summaries and trackers (long posts with headings or bold items that
+link to many issues, see `isStatusSummary()` in `lib.js`) are never answered:
+they list other people's problems and aren't a report or question of their
+own. A thread author's later comments under such a post are checked on their own.
+
 The T2 status bot runs as a second job in the same workflow. Comments on pull
 requests only reach rules marked `pullRequests: true` (so far `pr-download.js`).
 

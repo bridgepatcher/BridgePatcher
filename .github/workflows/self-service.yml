@@ -85,10 +85,16 @@ jobs:
             const thread = isDiscussion ? p.discussion : p.issue;
             const comment = p.comment || null;
             const post = `${thread.title || ''}\n${thread.body || ''}`;
-            // The thread's author: their comment adds to the original post.
+            // The thread's author: their comment adds to the original post,
+            // unless that post is a status summary / tracker (it lists other
+            // people's issues, not the author's own Mac).
             // Anyone else: their comment is about their own Mac.
+            const { isStatusSummary } = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/lib.js`);
             let text = post;
-            if (comment) text = comment.user.login === thread.user.login ? `${post}\n${comment.body || ''}` : (comment.body || '');
+            if (comment) {
+              const addsToPost = comment.user.login === thread.user.login && !isStatusSummary(post);
+              text = addsToPost ? `${post}\n${comment.body || ''}` : (comment.body || '');
+            }
             fs.writeFileSync(`${dir}/post.txt`, post.slice(0, 200000));
             fs.writeFileSync(`${dir}/text.txt`, text.slice(0, 200000));
 

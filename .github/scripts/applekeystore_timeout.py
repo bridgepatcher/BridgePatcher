@@ -7,8 +7,9 @@ On T2 Macs, macOS Tahoe can wait for AppleKeyStore 20 times ("sks timeout strike
 request timeout"). On the latest BridgePatcher this is usually one of two things:
   - NVRAM keys BridgePatcher can't rewrite at boot (left by older builds, or in
     GUIDs OpenCore can't write on T2), which only a native NVRAM reset removes
-  - the T2 SEP hanging after an unclean shutdown (#1037), which a clean shutdown
-    from a natively booted macOS clears
+  - the T2 SEP hanging after an unclean shutdown (#1037, #1096), which simply
+    booting native macOS Recovery (Command-R, without OpenCore) and restarting
+    clears without wiping NVRAM (or a clean shutdown from a natively booted macOS)
 
 Used by .github/workflows/self-service.yml (rule applekeystore-timeout.js). Reads the text of an
 issue, discussion or comment and decides whether the reporter should be told what

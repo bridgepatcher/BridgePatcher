@@ -287,6 +287,24 @@ def get_digest():
 
 
 # --------------------------------------------------------------------------- trigger / reply
+REF_RE = re.compile(r"(?:^|[^\w&/])#(\d{1,6})\b|/(?:issues|pull|discussions)/(\d{1,6})\b")
+HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+\S", re.MULTILINE)
+BOLD_ITEM_RE = re.compile(r"^\s*[-*]\s+\*\*[^*\n]+\*\*", re.MULTILINE)
+
+
+def is_status_summary(text):
+    """A status summary / tracker post (headings, links to many issues) lists other
+    people's problems and is not a question (discussion #1126).
+    Kept in sync with isStatusSummary() in .github/self-service/lib.js."""
+    text = text or ""
+    if len(text) < 800:
+        return False
+    refs = {a or b for a, b in REF_RE.findall(text)}
+    headings = len(HEADING_RE.findall(text))
+    bold_items = len(BOLD_ITEM_RE.findall(text))
+    return len(refs) >= 10 or (len(refs) >= 6 and (headings >= 2 or bold_items >= 4))
+
+
 def is_closed(discussion):
     return bool(discussion.get("closed")) or discussion.get("state") == "closed"
 
@@ -388,6 +406,11 @@ def main():
     if target.get("closed"):
         print("thread is closed - not answering")
         return
+    if is_status_summary(text) and COMMAND not in text.lower():
+        print("status summary / tracker post - not a question")
+        return
+    if is_status_summary(context):
+        context = ""  # a tracker thread: only the new post is the question
     # thread question first, then the new post (e.g. a follow-up or just a bump)
     question = f"{context}\n\nLatest post:\n{text}".strip() if context else text
 

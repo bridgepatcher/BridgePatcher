@@ -57,7 +57,7 @@ BridgePatcher is led by **albert-steinhof (Albert Steinhof)**. It is built on [D
 A Python-based project revolving around [Acidanthera's OpenCorePkg](https://github.com/acidanthera/OpenCorePkg) and [Lilu](https://github.com/acidanthera/Lilu) for both running and unlocking features in macOS on supported and unsupported Macs.
 Security researchers can report vulnerabilities in the app via GitHub Security advisories.
 
-> **On T2 Macs, SIP will no longer be disabled by default** What is SIP? SIP, in short for System Integrity Protection, protects against attackers from tampering with core system files. However, on T2 Macs, SIP also caused thermal throttling and other issues when booting via OpenCorePkg, so it needed to be disabled. Now that's no longer the case and is an unnecessary risk.
+> **SIP on T2 Macs defaults to `0x803` and is adjustable in Settings -> Security.** What is SIP? SIP (System Integrity Protection) protects core system files from tampering. On T2 Macs running macOS Tahoe, `ALLOW_UNAUTHENTICATED_ROOT` (`0x803`) is required to install and update macOS Tahoe (full SIP `0x0` fails Software Update with Error -81). You can enable full SIP (`0x0`) in **Settings -> Security** after installation, and switch back to `0x803` before installing future Tahoe updates.
 >
 > > **⚠️ Sequoia on the MacBook Air 2018 and 2019 is currently not supported** On the 2018 and 2019 MacBook Airs, only Tahoe is supported.
 
@@ -68,12 +68,11 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 > **💡 Recommended Download**: Always download pre-compiled releases directly from [Releases](https://github.com/bridgepatcher/BridgePatcher/releases) for maximum stability, bundled payloads, and proper packaging.
 
 > **Progress:**
-- [X] In place upgrades
-- [X] Installer boots
-- [X] Internal hard drive mounts properly on T2 Macs
-- [X] ability to reach the desktop
-- [X] Post install
-- [ ] GPU acceleration/WiFi - on most unsupported T2 Macs it works, but on some of them it doesn't
+- [X] In-place upgrades and clean installs (separate APFS volume recommended on T2)
+- [X] Installer boots & internal T2 storage mounts properly
+- [X] Desktop, native Metal GPU acceleration (including Radeon Pro Vega 56 on `iMacPro1,1`), audio, Bluetooth, and Touch ID (T1 and T2) — confirmed on 9 of 10 Tahoe-dropped T2 Macs
+- [X] SSV-safe Wi-Fi across all 10 Tahoe-dropped T2 Macs (`BCM4364` native; `BCM4355` and `BCM4377b` via ~60 MB Apple firmware staging)
+- [ ] Remaining T2 stabilization: first hardware report on `MacBookPro15,3` (Vega 16/20), reliable in-place upgrades over Sequoia, and deep-sleep / post-unclean-shutdown edge cases
 
 Our goal of this project is to add support for T2 Macs so unsupported T2 Macs can boot into Tahoe. This project does run also on non-T2 Macs and we're committing to improve macOS 26 Tahoe compatability even on non-T2 Macs.
 

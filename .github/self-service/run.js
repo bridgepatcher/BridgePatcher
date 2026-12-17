@@ -38,6 +38,14 @@ module.exports = async ({ github, context, core }) => {
   const event = `${context.eventName}.${context.payload.action}`;
   const thread = lib.makeThread({ github, context, core });
 
+  // Status summaries and trackers list other people's issues; answering them
+  // as a report or question only adds noise (discussion #1126)
+  const posted = thread.comment ? (thread.comment.body || '') : `${thread.title}\n${thread.body}`;
+  if (lib.isStatusSummary(posted)) {
+    core.info('Status summary / tracker post (many linked issues) - not answering');
+    return;
+  }
+
   // Results of the Python checks that ran before this step
   const tmp = process.env.RUNNER_TEMP;
   const facts = {
