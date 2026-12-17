@@ -1,0 +1,102 @@
+# .github/workflows/kext-license-prune.yml
+#
+# Drops the entries of removed kexts from licenses/kexts.json, by committing the fix to
+# main itself. When a kext archive is deleted from payloads/Kexts, its pattern in the
+# manifest matches nothing any more; the license check (kext-license-check.yml) only warns
+# about that, and this workflow runs check_kext_licenses.py --write, which removes the
+# stale patterns (and an entry once it has none left) and regenerates
+# THIRD-PARTY-NOTICES.txt without the removed kexts' notices.
+#
+# Only those two files are ever committed. If anything else in the license check fails,
+# --write refuses and nothing is committed (kext-license-check.yml reports it).
+#
+# Runs on main only and only reads main's files: no pull request code is checked out or
+# run. Its own commit is pushed with the built-in token, which doesn't start other
+# workflows, so it can't trigger itself.
+
+name: Kext license prune
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "payloads/Kexts/**"
+      - "licenses/kexts.json"
+      - ".github/scripts/check_kext_licenses.py"
+      - ".github/workflows/kext-license-prune.yml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show what would be dropped, don't commit"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kext-license-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    # Not in forks: their manifest follows this repository's through syncing
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Drop entries of removed kexts
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The script is taken from the commit being checked, so a newer main may bring a newer one
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet --depth 1 origin main
+            git checkout --quiet -B main origin/main
+            if [ "$DRY_RUN" = "true" ]; then
+              python3 -I .github/scripts/check_kext_licenses.py .
+              exit 0
+            fi
+            if ! python3 -I .github/scripts/check_kext_licenses.py --write . | tee "$RUNNER_TEMP/prune.log"; then
+              echo "::warning::check_kext_licenses.py --write failed, nothing committed (see kext-license-check.yml)."
+              git checkout --quiet -- .
+              exit 0
+            fi
+            if git diff --quiet -- licenses/kexts.json THIRD-PARTY-NOTICES.txt; then
+              echo "No stale entries."
+              exit 0
+            fi
+            outside=$(git diff --name-only | grep -vE '^(licenses/kexts\.json|THIRD-PARTY-NOTICES\.txt)$' || true)
+            if [ -n "$outside" ]; then
+              echo "::error::check_kext_licenses.py --write changed files outside licenses/kexts.json and THIRD-PARTY-NOTICES.txt: $outside"
+              exit 1
+            fi
+            git add licenses/kexts.json THIRD-PARTY-NOTICES.txt
+            {
+              echo "Drop removed kexts from licenses/kexts.json"
+              echo
+              echo "Automated by .github/workflows/kext-license-prune.yml: these patterns match no"
+              echo "kext archive under payloads/Kexts any more."
+              echo
+              grep '^licenses/kexts.json: dropped' "$RUNNER_TEMP/prune.log" | sed 's/^licenses\/kexts.json: /- /'
+            } > "$RUNNER_TEMP/commit-msg.txt"
+            git commit --quiet -F "$RUNNER_TEMP/commit-msg.txt"
+            if git push --quiet origin HEAD:main; then
+              echo "Pushed $(git rev-parse --short HEAD) to main."
+              exit 0
+            fi
+            echo "Push attempt $attempt failed (main moved?), retrying on the newest main."
+            sleep $((attempt * 5))
+          done
+          echo "::warning::Could not push the manifest fix to main (branch protection?). Allow github-actions[bot] to push to main."

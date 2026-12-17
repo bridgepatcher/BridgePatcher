@@ -15,8 +15,10 @@ licenses/kexts.json classifies every kext archive tracked under payloads/Kexts:
                 the classification itself is required
 
 Checks:
-  1. every kext archive under payloads/Kexts is classified exactly once, and every
-     pattern in the manifest still matches an archive (no stale entries)
+  1. every kext archive under payloads/Kexts is classified exactly once. A pattern that
+     no longer matches any archive (the kext was removed) is only a warning: --write
+     drops it from the manifest (and the whole entry once it has no pattern left), and
+     kext-license-prune.yml does that on main by itself
   2. open_source entries: the license file exists and is the declared kind of license
      (BSD-2/3-Clause conditions, GPL 2.0 text), has a copyright line (BSD), and GPL
      entries say where the source is; the named kext is in each archive and has a version
@@ -29,7 +31,8 @@ checked safely by the base branch's copy of this script.
 
 Usage:
   check_kext_licenses.py [repo-root]           check (default: current directory)
-  check_kext_licenses.py --write [repo-root]   regenerate THIRD-PARTY-NOTICES.txt
+  check_kext_licenses.py --write [repo-root]   drop stale manifest entries and
+                                               regenerate THIRD-PARTY-NOTICES.txt
 """
 
 import ast
@@ -150,8 +153,77 @@ def read_license(root: Path, rel: str, errors: list, where: str) -> str | None:
         return None
 
 
-def analyse(root: Path, errors: list) -> list:
-    """Run checks 1 and 2. Returns the open-source components for the notices file."""
+def json_spans(text: str) -> tuple[dict, list]:
+    """Containers ({start: (end, children)}) and string literals ([(start, end, parent)]) of a JSON text.
+
+    Children are (start, end) of every value directly inside a container (and the keys of objects).
+    """
+    containers, strings, stack = {}, [], []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            end = index + 1
+            while text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            if stack:
+                stack[-1][1].append((index, end + 1))
+            strings.append((index, end + 1, stack[-1][0] if stack else None))
+            index = end + 1
+            continue
+        if char in "[{":
+            if stack:
+                stack[-1][1].append((index, None))
+            stack.append((index, []))
+        elif char in "]}":
+            start, children = stack.pop()
+            containers[start] = (index + 1, children)
+            if stack:
+                stack[-1][1][-1] = (start, index + 1)
+        index += 1
+    return containers, strings
+
+
+def remove_json_value(text: str, start: int, end: int) -> str:
+    """Remove one array item or object from a JSON text, with the comma that separates it."""
+    before = text[:start].rstrip()
+    if before.endswith(","):
+        return before[:-1] + text[end:]
+    after = text[end:].lstrip()
+    if after.startswith(","):
+        return text[:start] + after[1:].lstrip()
+    return before + text[end:].lstrip()
+
+
+def prune_manifest(text: str, stale: list) -> str:
+    """Remove stale archive patterns from licenses/kexts.json, and entries left without any.
+
+    Works on the text, so the rest of the file keeps its formatting.
+    """
+    for section, index, pattern in stale:
+        containers, strings = json_spans(text)
+        literal = json.dumps(pattern)
+        hits = [(start, end, parent) for start, end, parent in strings if text[start:end] == literal]
+        if len(hits) != 1:
+            raise ValueError(f"can't find {pattern!r} exactly once in {MANIFEST_PATH}")
+        start, end, array = hits[0]
+        if len(containers[array][1]) > 1:
+            text = remove_json_value(text, start, end)
+            continue
+        # Last pattern of the entry: drop the whole entry (the object around the "archives" array)
+        entry = max(s for s, (e, _) in containers.items() if s < array and e > containers[array][0] and text[s] == "{")
+        text = remove_json_value(text, entry, containers[entry][0])
+    return text
+
+
+def analyse(root: Path, errors: list, stale: list | None = None, removed: list | None = None) -> list:
+    """Run checks 1 and 2. Returns the open-source components for the notices file.
+
+    Patterns that match no archive any more are added to stale as (section, index, pattern),
+    the names of open-source components left without any archive to removed.
+    """
+    stale = [] if stale is None else stale
+    removed = [] if removed is None else removed
     archives = kext_archives(root, errors)
     manifest = load_manifest(root, errors)
     if manifest is None:
@@ -178,7 +250,7 @@ def analyse(root: Path, errors: list) -> list:
             continue
         component = dict(item, matched=[], versions=set())
         components.append(component)
-        entries.append((where, item["archives"], component))
+        entries.append((where, item["archives"], component, ("open_source", index)))
 
     for index, item in enumerate(manifest["not_checked"]):
         where = f"not_checked[{index}]"
@@ -186,13 +258,13 @@ def analyse(root: Path, errors: list) -> list:
                 or not all(isinstance(p, str) for p in item["archives"]):
             errors.append((MANIFEST_PATH, f"{where}: needs a reason and a list of archive patterns"))
             continue
-        entries.append((f"not_checked ({item['reason']})", item["archives"], None))
+        entries.append((f"not_checked ({item['reason']})", item["archives"], None, ("not_checked", index)))
 
     # 1. Classification
     pattern_hits = {}
     for archive in archives:
         owners = [(label, pattern, component)
-                  for label, patterns, component in entries
+                  for label, patterns, component, _ in entries
                   for pattern in patterns if fnmatch.fnmatchcase(archive, pattern)]
         for label, pattern, _ in owners:
             pattern_hits[(label, pattern)] = pattern_hits.get((label, pattern), 0) + 1
@@ -204,12 +276,16 @@ def analyse(root: Path, errors: list) -> list:
         elif owners[0][2] is not None:
             owners[0][2]["matched"].append(archive)
 
-    for label, patterns, _ in entries:
+    for label, patterns, _, (section, index) in entries:
         for pattern in patterns:
             if not pattern.startswith(KEXTS_DIR + "/"):
                 errors.append((MANIFEST_PATH, f"{label}: pattern {pattern!r} is outside {KEXTS_DIR}"))
             elif (label, pattern) not in pattern_hits:
-                errors.append((MANIFEST_PATH, f"{label}: pattern {pattern!r} matches no kext archive any more (stale entry)"))
+                stale.append((section, index, pattern))
+
+    # A removed kext has no notice to ship any more
+    removed.extend(component["name"] for component in components if not component["matched"])
+    components = [component for component in components if component["matched"]]
 
     # 2. Open-source components
     for component in components:
@@ -269,6 +345,18 @@ def render_notices(components: list) -> str:
     return "\n".join(out) + "\n"
 
 
+def without_removed(notices: str, removed: list) -> str:
+    """THIRD-PARTY-NOTICES.txt minus the parts of components whose kexts were removed."""
+    rule = "-" * 78
+    for name in removed:
+        notices = "".join(line for line in notices.splitlines(keepends=True) if not line.startswith(f"  - {name} "))
+        start = notices.find(f"\n\n{rule}\n{name} ")
+        if start != -1:
+            end = notices.find(f"\n\n{rule}\n", start + 2)
+            notices = notices[:start] + (notices[end:] if end != -1 else "\n")
+    return notices
+
+
 def check_spec(root: Path, errors: list) -> None:
     path = root / SPEC_PATH
     if not path.is_file():
@@ -292,15 +380,37 @@ def main() -> int:
     root = Path(args[0] if args else ".").resolve()
 
     errors: list = []
-    components = analyse(root, errors)
+    stale: list = []
+    removed: list = []
+    components = analyse(root, errors, stale, removed)
     notices = render_notices(components) if components else ""
 
     if write:
         if errors:
             for file, message in errors:
                 print(f"error: {file}: {message}")
-            print(f"Not writing {NOTICES_PATH} until the errors above are fixed.")
+            print(f"Not writing {MANIFEST_PATH} or {NOTICES_PATH} until the errors above are fixed.")
             return 1
+        if stale and not kext_archives(root, []):
+            print(f"error: no kext archive under {KEXTS_DIR} at all, not dropping every entry of {MANIFEST_PATH}.")
+            return 1
+        if stale:
+            manifest_path = root / MANIFEST_PATH
+            text = manifest_path.read_text(encoding="utf-8")
+            try:
+                manifest_path.write_text(prune_manifest(text, stale), encoding="utf-8")
+                check: list = []
+                after: list = []
+                if analyse(root, check, after) != components or check or after:
+                    raise ValueError("the pruned manifest doesn't check out")
+            except (ValueError, KeyError, IndexError) as error:
+                print(f"error: {MANIFEST_PATH}: couldn't drop the stale entries ({error}), remove them by hand:")
+                for section, _, pattern in stale:
+                    print(f"  {section}: {pattern}")
+                manifest_path.write_text(text, encoding="utf-8")
+                return 1
+            for section, _, pattern in stale:
+                print(f"{MANIFEST_PATH}: dropped stale {section} pattern {pattern!r} (no such kext archive any more)")
         (root / NOTICES_PATH).write_text(notices, encoding="utf-8")
         print(f"Wrote {NOTICES_PATH} ({len(components)} components)")
         return 0
@@ -308,12 +418,21 @@ def main() -> int:
     notices_path = root / NOTICES_PATH
     if not notices_path.is_file() or notices_path.is_symlink():
         errors.append((NOTICES_PATH, f"{NOTICES_PATH} is missing - run: python3 .github/scripts/check_kext_licenses.py --write"))
-    elif components and notices_path.read_text(encoding="utf-8").replace("\r\n", "\n") != notices:
+    elif components and without_removed(notices_path.read_text(encoding="utf-8").replace("\r\n", "\n"), removed) != notices:
         errors.append((NOTICES_PATH, (f"{NOTICES_PATH} is out of date (a kext or license changed) - run: "
                                       "python3 .github/scripts/check_kext_licenses.py --write")))
     check_spec(root, errors)
 
     summary = ["## 📜 Open-source kext licenses", ""]
+    if stale:
+        summary += [(f"⚠️ {len(stale)} manifest pattern(s) match no kext archive any more (kext removed). "
+                     "On main, kext-license-prune.yml drops them by itself; locally: "
+                     "`python3 .github/scripts/check_kext_licenses.py --write`"), ""]
+        for section, _, pattern in stale:
+            print(f"::warning file={MANIFEST_PATH}::{section}: pattern {pattern!r} matches no kext archive any more "
+                  "(kext removed) - dropped automatically on main, or run check_kext_licenses.py --write")
+            summary.append(f"- `{section}`: `{pattern}`")
+        summary.append("")
     if errors:
         summary += [f"❌ {len(errors)} problem(s) found:", ""]
         for file, message in errors:

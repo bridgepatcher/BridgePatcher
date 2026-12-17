@@ -9,7 +9,8 @@ name: Open-source kext licenses
 #   - BridgePatcher-GUI.spec bundles THIRD-PARTY-NOTICES.txt into the app
 # The build gate (build-gate.yml) runs the same check before every build.
 #
-# After adding or updating a kext: python3 .github/scripts/check_kext_licenses.py --write
+# After adding, updating or removing a kext: python3 .github/scripts/check_kext_licenses.py --write
+# Patterns of removed kexts are only a warning here; kext-license-prune.yml drops them on main.
 #
 # PRs use pull_request_target like the other license checks: the check script comes from
 # the base branch, the PR's files are only read (never imported or executed).
