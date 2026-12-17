@@ -11,7 +11,7 @@ from pathlib import Path
 
 from bridgepatcher import constants
 from bridgepatcher.datasets import patcher_support_pkg_data
-from bridgepatcher.support import subprocess_wrapper
+from bridgepatcher.support import network_handler, subprocess_wrapper
 
 class GenerateDiskImages:
 
@@ -214,6 +214,7 @@ class GenerateDiskImages:
                     "-L",
                     "--fail",       # Exit non-zero on HTTP errors instead of writing the error page to disk
                     "--progress-bar",
+                    "--user-agent", network_handler.USER_AGENT,
                     "-o", f"./{resource}",
                     url,
                 ],

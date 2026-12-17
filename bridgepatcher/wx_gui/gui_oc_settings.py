@@ -1217,14 +1217,17 @@ class OCSettingsFrame(wx.Frame):
                 sip_title = child
                 break
 
-        # These paragraphs used to wrap at a flat 480px, which left them sitting
-        # right at the edge of the (then-unscrolled) 600px dialog. Now that this
-        # tab is a wx.ScrolledWindow (see _generate_elements), its vertical
-        # scrollbar permanently claims some of that width for itself, so the
-        # same 480px was clipping the tail end of wrapped lines (eg. part of
-        # the SIP warning text) behind/under the scrollbar. Size the wrap width
-        # off the actual scrollbar width instead of another guessed constant.
-        safe_wrap_width = 480 - wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X) - 20
+        # Width of the page that text can actually use: the dialog's client
+        # width, minus the notebook's sizer border (10px each side), the
+        # notebook's own page inset, and the vertical scrollbar this
+        # wx.ScrolledWindow always shows. The page itself may not be laid out
+        # yet (wx.Notebook only sizes the active page), so use its real client
+        # width only when it's known and smaller.
+        notebook_page_inset = 16
+        page_width = self.frame_modal.GetClientSize()[0] - 2 * 10 - notebook_page_inset
+        if 0 < panel.GetClientSize()[0] < page_width:
+            page_width = panel.GetClientSize()[0]
+        usable_page_width = page_width - wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X)
 
         # T2 Macs use these settings too (BuildSupport.t2_csr_active_config()); 0x0 by default.
         is_t2_target = (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs
@@ -1258,7 +1261,12 @@ class OCSettingsFrame(wx.Frame):
         # now gets its own variable and is stacked below the previous one
         # using its actual rendered height, and the long sentences wrap
         # within the panel instead of overflowing it.
-        wrap_width = safe_wrap_width
+        # The paragraphs start at sip_label's x offset (centred under the
+        # title, ~140px in), not at the left edge, so the wrap width has to
+        # subtract that offset too. Previously it didn't, and the end of each
+        # line ran under the scrollbar and past the right edge of the page.
+        right_margin = 20
+        wrap_width = max(200, usable_page_width - sip_label.GetPosition()[0] - right_margin)
 
         sip_description_label = wx.StaticText(panel, label="SIP, in short for System Integrity Protection, is a function that prevents attackers from tampering with core system files.", pos=(sip_label.GetPosition()[0], sip_label.GetPosition()[1] + sip_label.GetSize()[1] + 8))
         sip_description_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))

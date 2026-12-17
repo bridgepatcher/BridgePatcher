@@ -104,8 +104,7 @@ class ChatGPTWebView(wx.Frame):
         self.browser = wx.html2.WebView.New(self)
         # Safari's user agent, set before the first page loads: the web view is WebKit, and
         # Google refuses to sign in a WebKit view that claims to be Edge
-        if not self.browser.SetUserAgent(network_handler.SAFARI_USER_AGENT):
-            logging.warning("- Could not set the ChatGPT window's user agent, using the web view's default")
+        network_handler.set_web_view_user_agent(self.browser, "ChatGPT window's")
         # Links in ChatGPT's answers open in a new tab (target="_blank"), which WebKit
         # hands to wx as a new window request. Without a handler wx drops it and
         # clicking the link does nothing

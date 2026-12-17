@@ -789,6 +789,7 @@ class MainFrame(wx.Frame):
         self.description.Wrap(600)
 
         self.web_view = wx.html2.WebView.New(panel, style=wx.BORDER_SUNKEN)
+        network_handler.set_web_view_user_agent(self.web_view, "release notes view's")
         html_code = f'''
 <html>
     <head>

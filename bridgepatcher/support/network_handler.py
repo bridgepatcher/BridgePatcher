@@ -15,8 +15,8 @@ from . import utilities
 from .. import constants
 
 # Every request goes out with the same Safari user agent, ending in BridgePatcher/<version>,
-# including the AppleDB catalog (sucatalog/products_appledb.py) and the Ask ChatGPT window
-# (wx_gui/gui_support.py), which use SAFARI_USER_AGENT.
+# including the AppleDB catalog (sucatalog/products_appledb.py), the T2 Wi-Fi firmware
+# download (support/t2_wifi_firmware.py) and every web view in the GUI (set_web_view_user_agent()).
 # .github/scripts/update_user_agents.py keeps the browser version current.
 USER_AGENT = f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15/BridgePatcher/{constants.Constants().patcher_version}"
 
@@ -24,6 +24,16 @@ SAFARI_USER_AGENT = USER_AGENT
 
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = USER_AGENT
+
+
+def set_web_view_user_agent(web_view, name: str) -> None:
+    """
+    Give a wx.html2.WebView Safari's user agent instead of the plain WebKit one
+
+    Call it before the first page loads. name is only used in the log.
+    """
+    if not web_view.SetUserAgent(SAFARI_USER_AGENT):
+        logging.warning(f"- Could not set the {name} user agent, using the web view's default")
 
 class DownloadStatus(enum.Enum):
     INACTIVE:    str = "Inactive"

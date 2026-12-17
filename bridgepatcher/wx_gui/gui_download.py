@@ -186,6 +186,7 @@ class DownloadFrame(wx.Frame):
 </html>
 '''
             web_view = wx.html2.WebView.New(frame, pos=(-1, y), size=(self.CHANGELOG_WIDTH, self.CHANGELOG_HEIGHT), style=wx.BORDER_SUNKEN)
+            network_handler.set_web_view_user_agent(web_view, "release notes view's")
             web_view.SetPage(html_code, "")
             web_view.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._on_changelog_link)
             web_view.EnableContextMenu(False)

@@ -97,6 +97,16 @@ class ReleaseGuard:
         self.token          = token or os.environ.get("GITHUB_TOKEN")
 
 
+    def user_agent(self) -> str:
+        """
+        Safari's user agent, the same one the app sends (bridgepatcher/support/network_handler.py)
+
+        Kept as its own copy because the build tools run this before the app's packages are installed.
+        .github/scripts/update_user_agents.py keeps the browser version current.
+        """
+        return f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15/BridgePatcher/{self._read_local_version()}"
+
+
     def _read_local_version(self) -> str:
         match = version_pattern(self.version_key).search(self.version_file.read_text(encoding="utf-8"))
         if match is None:
@@ -128,7 +138,7 @@ class ReleaseGuard:
             API_URL.format(repo=self.repo),
             headers={
                 "Accept":               "application/vnd.github+json",
-                "User-Agent":           f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15/BridgePatcher/{self._read_local_version()}",
+                "User-Agent":           self.user_agent(),
                 "X-GitHub-Api-Version": "2022-11-28",
             },
         )

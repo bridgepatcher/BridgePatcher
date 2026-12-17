@@ -26,4 +26,4 @@ def patcher_version(root: Path = DEFAULT_ROOT) -> str:
 
 
 def user_agent(root: Path = DEFAULT_ROOT) -> str:
-    return f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15/BridgePatcherActions/{patcher_version(root)}"
+    return f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15/BridgePatcherActions/{patcher_version(root)}"

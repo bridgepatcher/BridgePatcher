@@ -9,7 +9,7 @@ import re
 import logging
 from pathlib import Path
 from .. import constants
-from ..support import image_handler
+from ..support import image_handler, network_handler
 
 
 # GitHub alert types ("> [!CAUTION]") and the label GitHub shows for each.
@@ -43,6 +43,7 @@ class AboutFrame(wx.Frame):
     def _generate_elements(self, frame: wx.Frame) -> None:
 
         self.webview = wx.html2.WebView.New(self)
+        network_handler.set_web_view_user_agent(self.webview, "About window's")
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.webview, 1, wx.EXPAND)

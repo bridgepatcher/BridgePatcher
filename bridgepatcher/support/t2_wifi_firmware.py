@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 import requests
 
 from ..datasets import t2_wifi_data
-from . import subprocess_wrapper, utilities
+from . import network_handler, subprocess_wrapper, utilities
 
 
 LOCAL_WIFI_FIRMWARE_ROOT = Path("usr/local/share/firmware/wifi")
@@ -1213,6 +1213,8 @@ def discover_apple_ota_urls(subdir: str) -> list[tuple[str, str, str]]:
             "-fsS",
             "--max-time",
             "20",
+            "--user-agent",
+            network_handler.USER_AGENT,
             "-X",
             "POST",
             "-H",
@@ -1286,6 +1288,7 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
     total_downloaded = 0
 
     with requests.Session() as meta_sess:
+        meta_sess.headers["User-Agent"] = network_handler.USER_AGENT
         try:
             head = meta_sess.head(url, timeout=_HTTP_TIMEOUT, allow_redirects=True)
             head.raise_for_status()
@@ -1335,6 +1338,7 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
 
         def _scan_remote_part(info: zipfile.ZipInfo) -> tuple[list[tuple[str, bytes]], int]:
             with requests.Session() as part_sess:
+                part_sess.headers["User-Agent"] = network_handler.USER_AGENT
                 part_fh = _HttpRangeFile(part_sess, resolved_url, content_len)
                 data_off = _zip_member_data_offset(part_fh, info)
                 blocks = _list_pbzx_blocks(part_fh, data_off, info.file_size)
