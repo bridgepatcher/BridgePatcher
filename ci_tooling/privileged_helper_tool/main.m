@@ -221,6 +221,30 @@ static NSData *validatedSelfLeafCertificate(NSString *processPath) {
 }
 
 /*
+    Entitlements that undo what the hardened runtime check is for:
+      - get-task-allow: any process of the same user may attach a debugger
+      - allow-dyld-environment-variables: DYLD_INSERT_LIBRARIES works again
+      - disable-library-validation: unsigned/foreign dylibs can be loaded
+    The app is signed without any of them. YES = refuse the caller.
+*/
+static BOOL hasWeakeningEntitlement(NSDictionary *entitlements) {
+    if (entitlements != nil && ![entitlements isKindOfClass:[NSDictionary class]]) {
+        return YES;
+    }
+    for (NSString *key in @[
+        @"com.apple.security.get-task-allow",
+        @"com.apple.security.cs.allow-dyld-environment-variables",
+        @"com.apple.security.cs.disable-library-validation",
+    ]) {
+        id value = entitlements[key];
+        if (value != nil && (![value isKindOfClass:[NSNumber class]] || [value boolValue])) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/*
     Validate the process that launched us. Uses the running process (by pid),
     not just a path on disk, so a binary swapped after launch or a process whose
     code pages were invalidated is rejected as well.
@@ -267,7 +291,8 @@ static int validateCaller(NSData *pinnedLeaf) {
         goto out;
     }
 
-    if (SecCodeCopySigningInformation(guestStatic, kSecCSSigningInformation, &guestInfo) != errSecSuccess) {
+    // kSecCSRequirementInformation: also return the entitlements (checked below)
+    if (SecCodeCopySigningInformation(guestStatic, kSecCSSigningInformation | kSecCSRequirementInformation, &guestInfo) != errSecSuccess) {
         goto out;
     }
 
@@ -282,6 +307,13 @@ static int validateCaller(NSData *pinnedLeaf) {
     // by the same user could make the genuine, validly signed app call us.
     flags = ((__bridge NSDictionary *)guestInfo)[(__bridge NSString *)kSecCodeInfoFlags];
     if (flags == nil || (flags.unsignedIntValue & BRIDGEPATCHER_CS_RUNTIME_FLAG) == 0) {
+        result = BRIDGEPATCHER_PHT_ERROR_CALLER_NOT_HARDENED;
+        goto out;
+    }
+
+    // Entitlements that switch the hardened runtime's protections back off
+    // would let another process of the same user take over the genuine app.
+    if (hasWeakeningEntitlement(((__bridge NSDictionary *)guestInfo)[(__bridge NSString *)kSecCodeInfoEntitlementsDict])) {
         result = BRIDGEPATCHER_PHT_ERROR_CALLER_NOT_HARDENED;
         goto out;
     }
@@ -515,6 +547,9 @@ int main(int argc, const char * argv[]) {
         [task setEnvironment:@{
             @"PATH": @"/usr/bin:/bin:/usr/sbin:/sbin",
         }];
+        // Nor its umask: with umask 0 every file and folder the command creates
+        // as root (e.g. under /Library or on the system volume) would be world-writable.
+        umask(S_IWGRP | S_IWOTH);
         [task launch];
         [task waitUntilExit];
         return [task terminationStatus];
