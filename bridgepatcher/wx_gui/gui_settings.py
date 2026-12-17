@@ -375,7 +375,7 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self._toggle_automatic_update_setting,
                 },
-                "Turn Off Auto Updates": {
+                "Turn Off Auto App Updates": {
                     "type": "checkbox",
                     "value": not self.constants.auto_update,
                     "variable": "AllowAutoUpdates",
