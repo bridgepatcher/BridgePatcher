@@ -23,7 +23,8 @@ they list other people's problems and aren't a report or question of their
 own. A thread author's later comments under such a post are checked on their own.
 
 The T2 status bot runs as a second job in the same workflow. Comments on pull
-requests only reach rules marked `pullRequests: true` (so far `pr-download.js`).
+requests only reach rules marked `pullRequests: true` (`pr-download.js`, and
+`known-issues.js` for entries with `"pull_requests": true`).
 
 ## Downloading a PR build
 
@@ -71,6 +72,8 @@ Optional fields:
 | `issues`, `discussions` | `true` | Where the entry applies |
 | `comments` | `"anyone"` | `"author"`: only the thread author's comments, `"none"`: only the post |
 | `skip_maintainers` | `true` | Ignore posts and comments by owners, members and collaborators |
+| `pull_requests` | `false` | Also answer comments on pull requests |
+| `pr_note`, `pr_note_de` | none | Lines that replace a `{pr_note}` line of the reply in pull requests; elsewhere that line is dropped |
 | `questions` | `false` | A how-to answer: maintainers' new issues and discussions get it too, only their comments are skipped |
 | `skip_labels` | `["bot-ignore"]` | Threads with these labels are left alone |
 | `once` | `"thread"` | `"person"`: answer each person once per thread |
@@ -82,7 +85,8 @@ Optional fields:
 | `unless_notices` | none | Skip when one of these notices applies anyway (`applekeystore`, `safari`) |
 
 Placeholders in `reply`: `{login}` (who triggered it), `{author}` (thread author),
-`{version}`, `{version_text}`, `{releases}`, `{latest}`, `{repo}`.
+`{version}`, `{version_text}`, `{releases}`, `{latest}`, `{repo}`, `{number}` (issue, PR or
+discussion number).
 
 ## Language
 
@@ -111,9 +115,11 @@ How-to and download questions are answered for anyone who opens a new issue or
 discussion with one, maintainers included. Comments by maintainers are skipped,
 since they usually answer someone else.
 
-Questions about things outside the app, like resetting NVRAM or the boot menu
-keys, are entries in `known-issues.json`. When one of them answers, the how-to
-search stays quiet.
+Questions about things outside the app, like resetting NVRAM, the boot menu
+keys or building BridgePatcher from source, are entries in `known-issues.json`.
+When one of them answers, the how-to search stays quiet, and so does the PR
+download answer (unless someone typed `/download`). How to build from source is
+also answered in pull requests.
 
 The index comes from [`self_service_index.py`](../scripts/self_service_index.py),
 which reads the GUI code with `ast` on every run. New settings in the Settings,

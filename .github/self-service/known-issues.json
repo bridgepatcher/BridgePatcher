@@ -291,6 +291,92 @@
         "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
       ],
       "questions": true
+    },
+    {
+      "id": "build-from-source",
+      "title": "How to build BridgePatcher from source",
+      "skip_labels": [
+        "bot-ignore"
+      ],
+      "match": {
+        "all": [
+          {
+            "regex": "\\b(?:how\\s+(?:do|can|could|should|would|to)|wie\\s+(?:\\w+\\s+)?(?:ich|man|kann)|wie\\s+geht|is\\s+there\\s+(?:a|any)\\s+(?:guide|way|tutorial)|guide|tutorial|instructions?|anleitung)\\b|\\?"
+          },
+          {
+            "any": [
+              {
+                "regex": "(?:build|compile|bau\\w*|kompilier\\w*)\\b[^?\\n]{0,40}\\b(?:from|aus|vom)\\s+(?:the\\s+|dem\\s+|den\\s+)?(?:source|sources|source\\s*code|quellcode|quelltext|quellen|repo|repository|git(?:hub)?)\\b"
+              },
+              {
+                "regex": "\\b(?:aus\\s+dem|vom)\\s+(?:quellcode|quelltext)\\b[^?\\n]{0,30}(?:build|compile|bau\\w*|kompilier\\w*)\\b"
+              },
+              {
+                "regex": "(?:build|compile|bau\\w*|kompilier\\w*)\\b(?!\\s+(?:of|von)\\b)[^?\\n]{0,30}\\b(?:bridge\\s*patcher|(?:the|this|den|die|das)\\s+(?:patcher|app)|patcher\\s+(?:myself|yourself|selbst|locally|lokal))\\b"
+              },
+              {
+                "regex": "\\b(?:bridge\\s*patcher|patcher|app)\\b[^?\\n]{0,30}\\b(?:selbst|selber|myself|yourself|locally|lokal)\\s+(?:build|compile|bau\\w*|kompilier\\w*)\\b"
+              },
+              {
+                "regex": "\\bbuild-project\\.command\\b"
+              }
+            ]
+          },
+          {
+            "not": {
+              "regex": "(?:build|compile|bau\\w*|kompilier\\w*)\\b[^?\\n]{0,30}\\b(?:opencore|oc|efi|installer|usb)\\b"
+            }
+          },
+          {
+            "not": {
+              "regex": "\\b(?:error|errors|fail\\w*|traceback|crash\\w*|fehler\\w*|schlägt\\s+fehl|abbruch|bricht\\b[^?\\n]{0,20}\\bab)\\b"
+            }
+          }
+        ]
+      },
+      "once": "person",
+      "reply": [
+        "Hi @{login}, here's how to build BridgePatcher from source on a Mac (Intel or Apple silicon, macOS 10.13.6 or newer):",
+        "",
+        "1. Clone the repository in Terminal: `git clone https://github.com/bridgepatcher/BridgePatcher` and `cd BridgePatcher`.",
+        "2. Recommended: create a self-signed signing certificate with `./ci_tooling/privileged_helper_tool/create-signing-certificate.sh` and follow the steps. An unsigned build won't start on Apple silicon, and its Privileged Helper Tool refuses to run.",
+        "3. Run `./Build-Project.command`. It installs what's missing on its own: Python 3.13 from python.org (asks for your administrator password), the Python dependencies and OpenSSL 3 from MacPorts.",
+        "4. Sign in to GitHub when asked. The build needs an internet connection and a GitHub account that GitHub accepts at that moment (`gh auth login` or a `GITHUB_TOKEN`/`GH_TOKEN` work too).",
+        "5. When it's done, `BridgePatcher.pkg` is in the `dist` folder. On an Intel Mac it's built for Intel, on Apple silicon as a universal app.",
+        "",
+        "{pr_note}",
+        "The full guide with screenshots and all options: [Build from source]({repo}/blob/main/BUILD-FROM-SOURCE-STEP-BY-STEP.md).",
+        "",
+        "If you only want to try a pull request, you don't need to build it: comment `/download #<PR number>` (in the pull request itself just `/download`) to get its test build.",
+        "",
+        "_Answered automatically. If you meant something else, just say so._"
+      ],
+      "reply_de": [
+        "Hallo @{login}, so wird BridgePatcher auf einem Mac (Intel oder Apple Silicon, ab macOS 10.13.6) aus dem Quellcode gebaut:",
+        "",
+        "1. Das Repository im Terminal klonen: `git clone https://github.com/bridgepatcher/BridgePatcher` und `cd BridgePatcher`.",
+        "2. Empfohlen: mit `./ci_tooling/privileged_helper_tool/create-signing-certificate.sh` ein selbstsigniertes Signaturzertifikat erstellen und den Schritten folgen. Ein unsignierter Build startet auf Apple Silicon nicht, und sein Privileged Helper Tool verweigert den Dienst.",
+        "3. `./Build-Project.command` ausführen. Fehlendes wird automatisch installiert: Python 3.13 von python.org (fragt nach dem Administratorpasswort), die Python-Abhängigkeiten und OpenSSL 3 über MacPorts.",
+        "4. Bei GitHub anmelden, wenn danach gefragt wird. Der Build braucht eine Internetverbindung und ein GitHub-Konto, das GitHub in dem Moment akzeptiert (`gh auth login` oder `GITHUB_TOKEN`/`GH_TOKEN` gehen auch).",
+        "5. Danach liegt `BridgePatcher.pkg` im Ordner `dist`. Auf einem Intel-Mac wird für Intel gebaut, auf Apple Silicon als Universal-App.",
+        "",
+        "{pr_note}",
+        "Die vollständige Anleitung mit Screenshots und allen Optionen (auf Englisch): [Build from source]({repo}/blob/main/BUILD-FROM-SOURCE-STEP-BY-STEP.md).",
+        "",
+        "Wer nur einen Pull Request ausprobieren will, muss nichts bauen: `/download #<PR-Nummer>` (im Pull Request selbst nur `/download`) kommentieren, dann kommt der Link zum Test-Build.",
+        "",
+        "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
+      ],
+      "pull_requests": true,
+      "pr_note": [
+        "To build the code of this pull request instead of `main`, check it out after step 1: `gh pr checkout {number}`, or without the GitHub CLI `git fetch origin pull/{number}/head:pr-{number}` and `git checkout pr-{number}`.",
+        ""
+      ],
+      "pr_note_de": [
+        "Um den Code dieses Pull Requests statt `main` zu bauen, ihn nach Schritt 1 auschecken: `gh pr checkout {number}`, oder ohne GitHub CLI `git fetch origin pull/{number}/head:pr-{number}` und `git checkout pr-{number}`.",
+        ""
+      ],
+      "questions": true
     }
   ]
 }

@@ -9,7 +9,8 @@ name: Self-service
 #
 # Job "reply" runs the rules in .github/self-service/rules (see the README
 # there). Comments on pull requests only reach the "how do I download this
-# PR?" rule; nothing from the pull request is checked out. Known issues and questions are plain entries in
+# PR?" rule and known-issues entries marked "pull_requests" (e.g. how to build
+# from source); nothing from the pull request is checked out. Known issues and questions are plain entries in
 # .github/self-service/known-issues.json, so a new one needs no new workflow.
 # "/where <something>" and questions like "where can I find ...?" or "how do
 # I turn on verbose mode?" are answered with step-by-step instructions from an
@@ -49,6 +50,7 @@ jobs:
   reply:
     # Bots (including this workflow's own comments) never need an answer
     # Comments on pull requests come here too, for the "how do I download this PR?" rule
+    # and known-issues entries marked "pull_requests"
     if: >-
       github.event_name != 'workflow_dispatch' &&
       github.event.sender.type != 'Bot'

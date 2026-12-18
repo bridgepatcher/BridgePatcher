@@ -42,6 +42,8 @@ function fill(template, vars) {
 module.exports = {
   name: 'Known issues',
   events: DEFAULT_EVENTS,
+  // Comments on pull requests reach only entries with "pull_requests": true
+  pullRequests: true,
   test,
   async run({ thread, facts, lib, core, event, state: shared }) {
     const entries = (facts.knownIssues && facts.knownIssues.issues) || [];
@@ -57,6 +59,7 @@ module.exports = {
     for (const entry of entries) {
       if (!(entry.events || DEFAULT_EVENTS).includes(event)) continue;
       if (thread.isDiscussion ? entry.discussions === false : entry.issues === false) continue;
+      if (thread.isPullRequest && !entry.pull_requests) continue;
       // "questions" entries (how-to answers) skip only maintainers' comments, like where.js
       const maintainerSkip = entry.questions ? thread.maintainerComment : thread.actorIsMaintainer;
       if ((entry.skip_maintainers ?? true) && maintainerSkip) continue;
@@ -86,11 +89,18 @@ module.exports = {
         releases: thread.releasesUrl,
         latest: `${thread.releasesUrl}/latest`,
         repo: `https://github.com/${thread.owner}/${thread.repo}`,
+        number: thread.number,
       };
       // German reply for German questions, where the entry has one
-      const reply = (entry.reply_de && lib.language(texts.text) === 'de') ? entry.reply_de : entry.reply;
-      const body = [marker, ...reply.map(line => fill(line, vars))].join('\n');
+      const german = lib.language(texts.text) === 'de';
+      const reply = (entry.reply_de && german) ? entry.reply_de : entry.reply;
+      // A "{pr_note}" line becomes the entry's pr_note lines in pull requests and is dropped elsewhere
+      const prNote = thread.isPullRequest ? ((german && entry.pr_note_de) || entry.pr_note || []) : [];
+      const lines = reply.flatMap(line => (line === '{pr_note}' ? prNote : [line]));
+      const body = [marker, ...lines.map(line => fill(line, vars))].join('\n');
       shared.answered = true;
+      // A how-to answer: the PR download rule doesn't answer the same question again
+      if (entry.questions) shared.answeredQuestion = true;
       if (!(await thread.postOnce(marker, body))) continue;
       core.info(`Answered known issue "${entry.id}"`);
       if (entry.labels) await thread.addLabels(entry.labels, entry.label_style || {});

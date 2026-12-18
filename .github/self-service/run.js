@@ -14,8 +14,9 @@ const lib = require('./lib.js');
 const RULES = [
   'unsupported-mac',
   'golden-gate',
-  'pr-download',
+  // Before pr-download: a how-to answer (e.g. building from source) keeps it quiet
   'known-issues',
+  'pr-download',
   'issue-title',
   'ask-for-versions',
   'ask-for-mac-model',
