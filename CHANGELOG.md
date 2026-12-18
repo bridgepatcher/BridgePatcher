@@ -1,4 +1,12 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2011000 - 4.0.0 beta 11
+This release:
+- makes the sanity checks before root patching read the macOS version from the mounted system volume. Before, they read it from the macOS you were running, so they checked the wrong version whenever the two differed. thx [borderxngel](https://github.com/borderxngel) ([#1143](https://github.com/bridgepatcher/BridgePatcher/pull/1143))
+- turns Verbose Mode on by default only when `-v` really is one of your Mac's boot-args. Before, BridgePatcher could also turn it on when another boot-arg merely contained the letters `-v`. thx [borderxngel](https://github.com/borderxngel) ([#1139](https://github.com/bridgepatcher/BridgePatcher/pull/1139))
+- fixes buttons and drop-down menus with their own action in Settings and macOS Settings, which could look for their setting on the wrong tab and then fail to work. thx [borderxngel](https://github.com/borderxngel) ([#1141](https://github.com/bridgepatcher/BridgePatcher/pull/1141))
+- makes the Kernel Debug Kit checksum check verify the disk image it was given, instead of always the default download location. thx [borderxngel](https://github.com/borderxngel) ([#1140](https://github.com/bridgepatcher/BridgePatcher/pull/1140))
+- opens links in the About window in your default browser. Before, a clicked link loaded inside the About window (for example GitHub's sign-up page), and links that page opened in a new tab, like "Terms of Service", did nothing. Only web links (http and https) are opened ([#1144](https://github.com/bridgepatcher/BridgePatcher/pull/1144))
+
 ## 4.0.0.2010000 - 4.0.0 beta 10
 This release:
 - fixes a bug where the text explaining about what is System Integrity Protection may look like this:

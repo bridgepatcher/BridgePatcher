@@ -8,6 +8,7 @@ import markdown
 import re
 import logging
 from pathlib import Path
+from urllib.parse import urlsplit
 from .. import constants
 from ..support import image_handler, network_handler
 
@@ -44,6 +45,12 @@ class AboutFrame(wx.Frame):
 
         self.webview = wx.html2.WebView.New(self)
         network_handler.set_web_view_user_agent(self.webview, "About window's")
+        # Without these, a clicked link loaded inside the About window (e.g. a
+        # GitHub sign-up page), and links that page opens in a new tab
+        # (target="_blank", like "Terms of Service") did nothing, as wx drops
+        # new window requests that have no handler
+        self.webview.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, self._on_navigating)
+        self.webview.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._on_new_window)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.webview, 1, wx.EXPAND)
@@ -198,6 +205,25 @@ class AboutFrame(wx.Frame):
         base_url = Path(self.constants.app_icon_path_png).resolve().parent.as_uri() + "/"
 
         self.webview.SetPage(html_document, base_url)
+
+
+    def _on_navigating(self, event: wx.html2.WebViewEvent) -> None:
+        """
+        Keep the README in the window, open web links in the default browser
+
+        Local navigation (the README itself, #anchors) stays in the window.
+        """
+        if urlsplit(event.GetURL()).scheme not in ("http", "https"):
+            return
+        event.Veto()
+        network_handler.open_web_link(event.GetURL(), "About window")
+
+
+    def _on_new_window(self, event: wx.html2.WebViewEvent) -> None:
+        """
+        Open links meant for a new window (target="_blank") in the default browser
+        """
+        network_handler.open_web_link(event.GetURL(), "About window")
 
 
     @staticmethod

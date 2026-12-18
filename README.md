@@ -194,6 +194,8 @@ reword them freely.
 * [borderxngel](https://github.com/borderxngel)
     * work on the OpenCore EFI builder and config
     * work on the GUI
+    * work on bug fixes and improvements to the patcher
+    * work on root patching
 * [herb2k](https://github.com/herb2k)
     * [Class C handle/selector research and fix analysis](https://github.com/herb2k/DASDBypass) for `AppleKeyStore-Tahoe` on macOS 26 Tahoe
 * [SrDarkWarrior](https://github.com/SrDarkWarrior)

@@ -8,6 +8,7 @@ import requests
 import logging
 import enum
 import hashlib
+import subprocess
 from typing import Optional
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -34,6 +35,24 @@ def set_web_view_user_agent(web_view, name: str) -> None:
     """
     if not web_view.SetUserAgent(SAFARI_USER_AGENT):
         logging.warning(f"- Could not set the {name} user agent, using the web view's default")
+
+
+def open_web_link(url: str, name: str) -> None:
+    """
+    Open a link clicked in a wx.html2.WebView in the default browser
+
+    Only plain web links (http, https) are handed to Launch Services, never
+    file: or app URL schemes, since the page may come from the internet.
+    name is only used in the log.
+    """
+    if urlsplit(url).scheme not in ("http", "https"):
+        logging.warning(f"- Not opening link from the {name}: {url}")
+        return
+    # /usr/bin/open instead of webbrowser.open(), see gui_install_oc.py
+    try:
+        subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
 
 class DownloadStatus(enum.Enum):
     INACTIVE:    str = "Inactive"

@@ -298,7 +298,7 @@ class GenerateDefaults:
         if not self.host_is_target:
             return
 
-        if "-v" in (utilities.get_nvram("boot-args") or ""):
+        if "-v" in (utilities.get_nvram("boot-args", decode=True) or "").split():
             self.constants.verbose_debug = True
 
         self.constants.custom_serial_number = utilities.get_patcher_nvram("Spoofed-SN")

@@ -15,7 +15,6 @@ import applescript
 import packaging.version
 
 from pathlib import Path
-from urllib.parse import urlparse
 
 from . import gui_about
 
@@ -118,17 +117,7 @@ class ChatGPTWebView(wx.Frame):
         """
         Open links ChatGPT wants in a new window in the default browser
         """
-        url = event.GetURL()
-        # The link comes from ChatGPT's output: only hand plain web links to
-        # Launch Services, never file: or app URL schemes
-        if urlparse(url).scheme not in ("http", "https"):
-            logging.warning(f"- Not opening link from the ChatGPT window: {url}")
-            return
-        # /usr/bin/open instead of webbrowser.open(), see gui_install_oc.py
-        try:
-            subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
+        network_handler.open_web_link(event.GetURL(), "ChatGPT window")
 
     def on_close(self, event: wx.Event) -> None:
         self.Destroy()

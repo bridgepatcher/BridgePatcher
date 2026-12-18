@@ -202,7 +202,7 @@ class PatchSysVolume:
         """
         logging.info("- Running sanity checks before patching")
 
-        mounted_system_version = Path(self.mount_location) / CORE_SERVICES_PATH / SYSTEM_VERSION_FILENAME
+        mounted_system_version = Path(f"{self.mount_location}{CORE_SERVICES_PATH}/{SYSTEM_VERSION_FILENAME}")
 
         if not mounted_system_version.exists():
             logging.error("- Failed to find SystemVersion.plist on mounted root volume")
