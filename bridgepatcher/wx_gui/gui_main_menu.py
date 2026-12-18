@@ -426,9 +426,17 @@ class MainFrame(wx.Frame):
             if self._start_automatic_updates() is True:
                 return
 
+            update_prompt = (
+                f"{self.constants.patcher_name} has been updated to the latest available version: {self.constants.patcher_version_label}\n\n"
+                + (
+                    "Would you like to update OpenCore?"
+                    if utilities.host_blocks_root_patching(self.constants.computer, self.constants)
+                    else "Would you like to update OpenCore and your root volume patches?"
+                )
+            )
             pop_up = wx.MessageDialog(
                 self,
-                f"{self.constants.patcher_name} has been updated to the latest available version: {self.constants.patcher_version_label}\n\nWould you like to update OpenCore and your root volume patches?",
+                update_prompt,
                 "Update successful!",
                 style=wx.YES_NO | wx.YES_DEFAULT | wx.ICON_INFORMATION
             )

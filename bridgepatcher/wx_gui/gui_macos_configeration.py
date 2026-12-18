@@ -25,6 +25,7 @@ from ..support import (
     global_settings,
     subprocess_wrapper,
     t2_wifi_firmware,
+    utilities,
 )
 
 
@@ -71,7 +72,11 @@ class MacosConfigFrame(wx.Frame):
         sizer.Add(notebook, 1, wx.EXPAND | wx.ALL, 10)
 
 
-        if t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None:
+        t2_wifi_spec = t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer)
+        host_blocks_rp = utilities.host_blocks_root_patching(self.constants.computer, self.constants)
+        has_t2_revert = host_blocks_rp and utilities.root_volume_has_patches_to_revert(self.constants.detected_os)
+
+        if t2_wifi_spec is not None:
             t2_wifi_button = wx.Button(frame, label="Stage T2 Wi-Fi Firmware", pos=(-1, -1), size=(190, 30))
             t2_wifi_button.Bind(wx.EVT_BUTTON, self.on_stage_t2_wifi_firmware)
             t2_wifi_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
@@ -81,17 +86,39 @@ class MacosConfigFrame(wx.Frame):
             )
             sizer.Add(t2_wifi_button, 0, wx.ALIGN_CENTER | wx.BOTTOM, 4)
 
-        # Add root patch frame button
-        root_patch_button = wx.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
-        root_patch_button.Bind(wx.EVT_BUTTON, self.on_root_patch)
-        root_patch_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
-        # host_can_root_patch(), not host_can_build(): this button only patches the volume
-        # this host already runs, so it may stay available where building an EFI is not
-        # (any Hackintosh, or a VMware VM with allow_vmware_root_patching set) - see
-        # gui_support.py.
-        if (gui_support.CheckProperties(self.constants).host_can_root_patch() is False) or (self.constants.detected_os < os_data.os_data.big_sur):
-            root_patch_button.Disable()
-        sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
+        if host_blocks_rp:
+            # On T2 Macs without patchable MacPro7,1 PCIe expansion:
+            # - dropped-Wi-Fi T2 Macs replace Root Patching with Stage T2 Wi-Fi Firmware above
+            # - native-Wi-Fi T2 Macs show Root Patching disabled so SSV stays sealed
+            # - if a prior root patch or broken seal is present, keep Revert Root Patches reachable
+            if has_t2_revert:
+                revert_button = wx.Button(frame, label="Revert Root Patches", pos=(-1, -1), size=(170, 30))
+                revert_button.Bind(wx.EVT_BUTTON, self.on_root_patch)
+                revert_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+                revert_button.SetToolTip(
+                    "Revert existing root patches on this T2 Mac to restore Apple's sealed system volume."
+                )
+                sizer.Add(revert_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
+            elif t2_wifi_spec is None:
+                root_patch_button = wx.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
+                root_patch_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+                root_patch_button.Disable()
+                root_patch_button.SetToolTip(
+                    "Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed."
+                )
+                sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
+        else:
+            # Add root patch frame button
+            root_patch_button = wx.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
+            root_patch_button.Bind(wx.EVT_BUTTON, self.on_root_patch)
+            root_patch_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+            # host_can_root_patch(), not host_can_build(): this button only patches the volume
+            # this host already runs, so it may stay available where building an EFI is not
+            # (any Hackintosh, or a VMware VM with allow_vmware_root_patching set) - see
+            # gui_support.py.
+            if (gui_support.CheckProperties(self.constants).host_can_root_patch() is False) or (self.constants.detected_os < os_data.os_data.big_sur):
+                root_patch_button.Disable()
+            sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
 
         # Add return button
         return_button = wx.Button(frame, label="Return", pos=(-1, -1), size=(100, 30))

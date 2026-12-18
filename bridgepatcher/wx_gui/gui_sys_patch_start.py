@@ -27,7 +27,11 @@ from ..wx_gui import (
     gui_download,
 )
 
-from ..sys_patch.patchsets import HardwarePatchsetDetection, HardwarePatchsetSettings
+from ..sys_patch.patchsets import (
+    HardwarePatchsetDetection,
+    HardwarePatchsetSettings,
+    HardwarePatchsetValidation,
+)
 
 
 class SysPatchStartFrame(wx.Frame):
@@ -304,6 +308,16 @@ class SysPatchStartFrame(wx.Frame):
 
     def start_root_patching(self):
         logging.info("Starting root patching")
+
+        if self.patches.get(HardwarePatchsetValidation.T2_SSV_PROTECTED) is True:
+            logging.error("Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed.")
+            wx.MessageBox(
+                "Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed.\n\n"
+                "For BCM4355 or BCM4377b Wi-Fi, use Stage T2 Wi-Fi Firmware instead.",
+                "Root Patching Disabled on T2 Mac",
+                wx.OK | wx.ICON_INFORMATION,
+            )
+            return
 
         while gui_support.PayloadMount(self.constants, self).is_unpack_finished() is False:
             wx.Yield()

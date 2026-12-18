@@ -107,6 +107,102 @@ def is_t2_mac(model: str, global_constants=None) -> bool:
     """
     return model in model_array.T2Macs
 
+
+def macpro71_has_patchable_pcie_expansion(computer) -> bool:
+    """
+    Return True when a MacPro7,1 has a non-stock PCIe GPU or wireless expansion
+    card that BridgePatcher can root-patch.
+
+    Stock MacPro7,1 hardware (AMD Polaris/Vega/Navi GPUs and Broadcom
+    AppleBCMWLANBusInterfacePCIe Wi-Fi) runs natively with a sealed SSV.
+    """
+    if computer is None or getattr(computer, "real_model", None) != "MacPro7,1":
+        return False
+
+    from ..detections import device_probe
+
+    patchable_amd_archs = {
+        device_probe.AMD.Archs.TeraScale_1,
+        device_probe.AMD.Archs.TeraScale_2,
+        device_probe.AMD.Archs.Legacy_GCN_7000,
+        device_probe.AMD.Archs.Legacy_GCN_8000,
+        device_probe.AMD.Archs.Legacy_GCN_9000,
+    }
+    patchable_nvidia_archs = {
+        device_probe.NVIDIA.Archs.Tesla,
+        device_probe.NVIDIA.Archs.Kepler,
+        device_probe.NVIDIA.Archs.Maxwell,
+        device_probe.NVIDIA.Archs.Pascal,
+    }
+    for gpu in getattr(computer, "gpus", None) or []:
+        arch = getattr(gpu, "arch", None)
+        if isinstance(gpu, device_probe.AMD) and arch in patchable_amd_archs:
+            return True
+        if isinstance(gpu, device_probe.NVIDIA) and arch in patchable_nvidia_archs:
+            return True
+
+    wifi = getattr(computer, "wifi", None)
+    if (
+        isinstance(wifi, device_probe.Atheros)
+        and getattr(wifi, "chipset", None) == device_probe.Atheros.Chipsets.AirPortAtheros40
+    ):
+        return True
+    if isinstance(wifi, device_probe.Broadcom) and getattr(wifi, "chipset", None) in {
+        device_probe.Broadcom.Chipsets.AirPortBrcm4360,
+        device_probe.Broadcom.Chipsets.AirportBrcmNIC,
+        device_probe.Broadcom.Chipsets.AirPortBrcmNICThirdParty,
+        device_probe.Broadcom.Chipsets.AirPortBrcm4331,
+        device_probe.Broadcom.Chipsets.AirPortBrcm43224,
+    }:
+        return True
+
+    return False
+
+
+def host_blocks_root_patching(computer, global_constants=None) -> bool:
+    """
+    Return True when the running host is an Apple T2 Mac whose system volume
+    should stay sealed instead of running root patching.
+
+    - Inspects only the running host (computer.real_model / t2_chip), never
+      custom_model (EFI build target).
+    - Never blocks T1 Macs (MacBookPro13,2/13,3/14,2/14,3), legacy non-T2 Macs,
+      or Hackintoshes (including Hackintoshes spoofing iMacPro1,1 or MacPro7,1).
+    - Exempts MacPro7,1 when a patchable non-stock PCIe GPU or Wi-Fi expansion
+      card is installed.
+    """
+    if getattr(global_constants, "host_is_hackintosh", False) is True:
+        return False
+    if computer is None:
+        return False
+    real_model = getattr(computer, "real_model", None)
+    if not is_t2_mac(real_model) and getattr(computer, "t2_chip", False) is not True:
+        return False
+    if real_model == "MacPro7,1" and macpro71_has_patchable_pcie_expansion(computer):
+        return False
+    return True
+
+
+def root_volume_has_patches_to_revert(xnu_major: int = 0) -> bool:
+    """
+    Return True if the booted volume has a patcher manifest or a broken APFS
+    system volume seal that 'Revert Root Patches' can undo.
+    """
+    if find_any_patcher_manifest() is not None:
+        return True
+    if xnu_major and xnu_major < 20:
+        return False
+    try:
+        output = subprocess.run(
+            ["/usr/sbin/diskutil", "info", "-plist", "/"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ).stdout
+        info = plistlib.loads(output)
+    except Exception:
+        return False
+    return "Broken" in str(info.get("Sealed", ""))
+
 def hexswap(input_hex: str):
     hex_pairs = [input_hex[i : i + 2] for i in range(0, len(input_hex), 2)]
     hex_rev = hex_pairs[::-1]

@@ -203,13 +203,14 @@ class SysPatchDisplayFrame(wx.Frame):
         # fixed.
         needs_root_patches: bool = bool(self.available_patchsets)
         root_volume_dirty:  bool = patches.get(HardwarePatchsetValidation.ROOT_VOLUME_DIRTY, False) is True
+        t2_ssv_protected:   bool = patches.get(HardwarePatchsetValidation.T2_SSV_PROTECTED, False) is True
         has_root_patches:   bool = self.root_volume_patched or root_volume_dirty
         can_unpatch:        bool = (
             not patches[HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE]
-            and needs_root_patches
+            and (needs_root_patches or t2_ssv_protected)
             and has_root_patches
         )
-        if needs_root_patches is False:
+        if needs_root_patches is False and t2_ssv_protected is False:
             logging.info("This Mac needs no root patches, nothing to revert")
         elif has_root_patches is False:
             logging.info("No root patches installed, nothing to revert")
@@ -221,7 +222,7 @@ class SysPatchDisplayFrame(wx.Frame):
         # Everything applicable is already on the volume
         no_new_patches = bool(patches) and not pending_patchsets
 
-        available_label.SetLabel("Root patch status:" if no_new_patches else "Patches that will be installed:")
+        available_label.SetLabel("Root patch status:" if (no_new_patches or t2_ssv_protected) else "Patches that will be installed:")
         available_label.Centre(wx.HORIZONTAL)
 
         if not patches:
@@ -230,8 +231,16 @@ class SysPatchDisplayFrame(wx.Frame):
             # Deselecting every applicable patchset ends up here as well, and "No patches
             # required" is plainly wrong in that case: the patches exist, they were just
             # turned off. The list below names them.
-            no_patches_text = "No patches will be installed" if skipped_patchsets else "No patches required"
-            patch_label = wx.StaticText(frame, label=no_patches_text, pos=(-1, available_label.GetPosition()[1] + 20))
+            if t2_ssv_protected:
+                no_patches_text = "Root patching disabled on T2 Macs\nSigned System Volume stays sealed"
+            else:
+                no_patches_text = "No patches will be installed" if skipped_patchsets else "No patches required"
+            patch_label = wx.StaticText(
+                frame,
+                label=no_patches_text,
+                pos=(-1, available_label.GetPosition()[1] + 20),
+                style=wx.ALIGN_CENTER_HORIZONTAL,
+            )
             patch_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
             patch_label.Centre(wx.HORIZONTAL)
 
@@ -377,7 +386,7 @@ class SysPatchDisplayFrame(wx.Frame):
             patch_label = wx.StaticText(
                 frame,
                 label=status_text,
-                pos=(-1, patch_label.GetPosition().y + 25),
+                pos=(-1, patch_label.GetPosition().y + patch_label.GetSize().height + 8),
                 style=wx.ALIGN_CENTER_HORIZONTAL,
             )
             patch_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
@@ -395,7 +404,7 @@ class SysPatchDisplayFrame(wx.Frame):
         configure_button.Bind(wx.EVT_BUTTON, self.on_configure_patches)
         configure_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         configure_button.Centre(wx.HORIZONTAL)
-        if not self.available_patchsets:
+        if not self.available_patchsets or t2_ssv_protected:
             configure_button.Disable()
 
         # Button: Revert Root Patches
@@ -426,8 +435,9 @@ class SysPatchDisplayFrame(wx.Frame):
         self.return_button = return_button
 
         # Disable buttons if unsupported
-        if not patches:
+        if t2_ssv_protected or not patches:
             start_button.Disable()
+            self.available_patches = False
             if t2_wifi_button is not None and not t2_wifi_staged:
                 t2_wifi_button.SetDefault()
         else:

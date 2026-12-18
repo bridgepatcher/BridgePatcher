@@ -15,7 +15,7 @@ import subprocess
 from .. import constants
 
 from ..datasets import os_data, model_array
-from ..support import install
+from ..support import install, utilities
 
 from ..wx_gui import (
     gui_main_menu,
@@ -349,6 +349,14 @@ class InstallOCFrame(wx.Frame):
 
         if self.result is True:
             if self.constants.update_stage != gui_support.AutoUpdateStages.INACTIVE and self.constants.detected_os >= os_data.os_data.big_sur:
+                if utilities.host_blocks_root_patching(self.constants.computer, self.constants):
+                    self.constants.update_stage = gui_support.AutoUpdateStages.FINISHED
+                    gui_t2_wifi.prompt_if_t2_wifi_unstaged(self, self.constants)
+                    gui_support.RestartHost(self).restart(
+                        message="OpenCore has finished installing to disk.\n\nWould you like to reboot to apply the new OpenCore build?"
+                    )
+                    return
+
                 self.constants.update_stage = gui_support.AutoUpdateStages.ROOT_PATCHING
                 popup_message = wx.MessageDialog(
                     self,

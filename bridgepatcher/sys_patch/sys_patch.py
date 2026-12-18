@@ -68,10 +68,12 @@ from ..support import (
     subprocess_wrapper,
     metallib_handler,
     system_lock,
+    t2_wifi_firmware,
 )
 from .patchsets import (
     HardwarePatchsetDetection,
     HardwarePatchsetSettings,
+    HardwarePatchsetValidation,
     PatchType,
     DynamicPatchset
 )
@@ -1156,6 +1158,11 @@ class PatchSysVolume:
         logging.info(f"- Determining Required Patch set for Darwin {self.constants.detected_os}")
 
         patchset_obj = HardwarePatchsetDetection(self.constants)
+        if patchset_obj.device_properties.get(HardwarePatchsetValidation.T2_SSV_PROTECTED) is True:
+            logging.error("- Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed.")
+            if t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None:
+                logging.info("- Use Stage T2 Wi-Fi Firmware (--stage_t2_wifi_firmware) for SSV-safe Wi-Fi on this Mac.")
+            return
         self.patch_set_dictionary = patchset_obj.patches
         if not self.patch_set_dictionary:
             logging.info("- No Root Patches required for your machine!")

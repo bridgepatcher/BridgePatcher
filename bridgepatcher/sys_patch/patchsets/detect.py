@@ -102,6 +102,7 @@ class HardwarePatchsetValidation(StrEnum):
     UNPATCHING_NOT_POSSIBLE       = "Validation: Unpatching not possible"
     REPATCHING_NOT_SUPPORTED      = "Validation: Revert first to update or reinstall BridgePatcher patches"
     ROOT_VOLUME_DIRTY             = "Validation: The system volume was modified outside of the patcher. Revert the root patches, restart your Mac and patch again."
+    T2_SSV_PROTECTED              = "Validation: Root patching disabled on T2 Macs (SSV stays sealed)"
 
 
 # Root volume manifest written by 'sys_patch.py' after every successful root patch.
@@ -416,6 +417,17 @@ class HardwarePatchsetDetection:
             return True
 
         return False
+
+
+    def _validation_check_t2_root_patching_blocked(self) -> bool:
+        """
+        Block root patching on Apple T2 Macs so SSV stays sealed, while keeping
+        MacPro7,1 with patchable PCIe expansion, T1 Macs, legacy Macs, and
+        Hackintoshes unrestricted. Reverting an already-patched volume stays allowed.
+        """
+        if self._validation is True:
+            return False
+        return utilities.host_blocks_root_patching(self._constants.computer, self._constants)
 
 
     def _validation_check_system_integrity_protection_enabled(self, configs: list[str]) -> bool:
@@ -797,6 +809,7 @@ class HardwarePatchsetDetection:
             HardwarePatchsetValidation.AMFI_ENABLED:                self._validation_check_amfi_enabled(highest_amfi_level),
             HardwarePatchsetValidation.REPATCHING_NOT_SUPPORTED:    self._validation_check_repatching_not_possible(),
             HardwarePatchsetValidation.ROOT_VOLUME_DIRTY:           self._validation_check_root_volume_dirty() if self._validation is False else False,
+            HardwarePatchsetValidation.T2_SSV_PROTECTED:            self._validation_check_t2_root_patching_blocked(),
             HardwarePatchsetValidation.WHATEVERGREEN_MISSING:       self._validation_check_whatevergreen_missing() if has_nvidia_web_drivers is True else False,
             HardwarePatchsetValidation.FORCE_OPENGL_MISSING:        self._validation_check_force_opengl_missing()  if has_nvidia_web_drivers is True else False,
             HardwarePatchsetValidation.FORCE_COMPAT_MISSING:        self._validation_check_force_compat_missing()  if has_nvidia_web_drivers is True else False,

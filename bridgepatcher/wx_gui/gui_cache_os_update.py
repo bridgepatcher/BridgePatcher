@@ -14,7 +14,11 @@ from pathlib import Path
 from .. import constants
 from ..support import kdk_handler, utilities, metallib_handler
 from ..wx_gui import gui_support, gui_download
-from ..sys_patch.patchsets import HardwarePatchsetDetection, HardwarePatchsetSettings
+from ..sys_patch.patchsets import (
+    HardwarePatchsetDetection,
+    HardwarePatchsetSettings,
+    HardwarePatchsetValidation,
+)
 
 
 class OSUpdateFrame(wx.Frame):
@@ -127,6 +131,11 @@ class OSUpdateFrame(wx.Frame):
         except Exception:
             logging.error("Failed to detect required patchsets for the staged update")
             logging.exception("Stack Trace:")
+            self._exit()
+            return
+
+        if self.patch_results.get(HardwarePatchsetValidation.T2_SSV_PROTECTED, False) is True:
+            logging.info("Root patching is disabled on this T2 Mac, skipping resource caching")
             self._exit()
             return
 
