@@ -86,7 +86,7 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2011000"
+        self.patcher_version:                 str = "4.0.0.2012000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
@@ -201,7 +201,7 @@ class Constants:
         self.io80211elcap_version:     str = "2.0.1"  # IO80211ElCap
         self.io80211legacy_version:    str = "1.0.0"  # IO80211FamilyLegacy (Ventura)
         self.ioskywalk_version:        str = "1.2.0"  # IOSkywalkFamily (Ventura)
-        self.airport_atheros_tahoe_version: str = "1.0.1"  # AirPortAtheros40-Tahoe
+        self.airport_atheros_tahoe_version: str = "1.0.2"  # AirPortAtheros40-Tahoe
         self.airport_brcmnic_tahoe_version: str = "1.0.0"  # AirPortBrcmNIC-Tahoe
         self.bigsursdxc_version:       str = "1.0.0"  # BigSurSDXC
         self.monterey_ahci_version:    str = "1.0.0"  # CatalinaAHCI

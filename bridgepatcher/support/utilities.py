@@ -112,6 +112,35 @@ def is_t2_mac(model: str, global_constants=None) -> bool:
     return model in model_array.T2Macs
 
 
+def model_uses_amfipass(model: str, global_constants=None) -> bool:
+    """
+    Return True when BuildSecurity injects AMFIPass.kext for this model.
+
+    T2 Macs never inject AMFIPass (they do not receive root patches on Tahoe).
+    Pre-Sonoma non-T2 Macs always inject it; Sonoma/Sequoia non-T2 Macs
+    (iMac19,1 and iMac19,2) inject it when SIP is lowered for root patching
+    (such as Modern Audio on macOS Tahoe).
+    """
+    from ..datasets import os_data, smbios_data
+
+    if is_t2_mac(model):
+        return False
+    spec = smbios_data.smbios_dictionary.get(model)
+    if spec is None:
+        return False
+    max_os = spec["Max OS Supported"]
+    if max_os < os_data.os_data.sonoma:
+        return True
+    if max_os < os_data.os_data.tahoe and global_constants is not None:
+        return bool(
+            global_constants.sip_status is False
+            or global_constants.custom_sip_value
+            or global_constants.disable_cs_lv
+            or global_constants.disable_amfi
+        )
+    return False
+
+
 def outdated_host_os_warning(global_constants) -> tuple:
     """
     Warn when this Mac runs a macOS older than the last version Apple supports on it.

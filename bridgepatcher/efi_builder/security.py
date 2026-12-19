@@ -150,8 +150,7 @@ class BuildSecurity:
                 logging.error(f"By accident, we executed logic for non-T2 Macs while {self.model} has the T2 chip. Aborting. Try reinstalling BridgePatcher.")
                 sys.exit(3) # sollte normalerweise niemals hier erreichen - falls die Programme durch einen Angreifer ausgetrickst wurde, dass ein T2 Mac nicht ein T2 Mac ist, nur denn wird es hier erreichen
             else:
-                if smbios_data.smbios_dictionary[self.model]["Max OS Supported"] < os_data.os_data.sonoma:
-                    needs_amfipass = True
+                needs_amfipass = utilities.model_uses_amfipass(self.model, self.constants)
 
         # ==============================================================
         # Branch A: T2 Mac Consolidated Security Configuration
@@ -284,19 +283,13 @@ class BuildSecurity:
                         "RSRHelper.kext", self.constants.rsrhelper_version, self.constants.rsrhelper_path
                     )
 
-                # Non-T2 Macs get the same AMFI / Library Validation settings as Dortania's
-                # builder: nothing unless the hardware probes ask for it (disable_cs_lv),
-                # no attestation bypass (-oas_skip_attestation / IAS_ENV_SKIP_ATTESTATION)
-                # and no -amfipassbeta (issue #788).
-                #
-                # amfi=0x80 is decided by the hardware probes in defaults.py (disable_amfi),
-                # not by whether AMFIPass gets injected: AMFIPass only trusts root patches
-                # signed by Dortania's CA, and BridgePatcher signs them with its own
-                # certificate, so AMFIPass alone can't load them (issue #788). That is also
-                # why defaults.py _check_amfipass_supported() no longer resets disable_amfi.
-                # Gating this on 'not needs_amfipass' dropped amfi=0x80 for every
-                # pre-Sonoma Mac (e.g. MacBookPro7,1).
-                if self.constants.disable_cs_lv is True:
+                # Non-T2 Macs rely on AMFIPass.kext when defaults._check_amfipass_supported()
+                # confirms Dortania's PatcherSupportPkg and no legacy/ad-hoc root patches,
+                # omitting amfi=0x80 so third-party binaries are not marked as platform binaries
+                # (#1154). When amfi=0x80 or Library Validation bypass is still requested (e.g.
+                # cross-model builds, legacy BridgePatcher PSP / ad-hoc volumes, or explicit
+                # Settings > Security override), apply the corresponding boot-arg and patches.
+                if self.constants.disable_cs_lv is True or self.constants.disable_amfi is True:
                     if self.constants.disable_amfi is True:
                         logging.info("- Disabling AMFI (non-T2)")
                         self._update_nvram_string(APPLE_NVRAM_UUID, "boot-args", "amfi=0x80")

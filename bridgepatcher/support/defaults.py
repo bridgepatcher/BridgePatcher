@@ -22,7 +22,8 @@ from ..datasets import (
     smbios_data,
     cpu_data,
     os_data,
-    model_array
+    model_array,
+    patcher_support_pkg_data,
 )
 
 
@@ -576,35 +577,49 @@ class GenerateDefaults:
 
     def _check_amfipass_supported(self) -> None:
         """
-        Check if root volume supports AMFIPass
+        Check if the host root volume supports AMFIPass in place of amfi=0x80.
 
-        The basic requirements of this function are:
-        - The host is the target
-        - Root volume doesn't have adhoc signed binaries
+        Dropping amfi=0x80 avoids AMFI stamping third-party binaries (such as
+        VMware Fusion's vmware-vmx or OrbStack Helper) as platform binaries
+        (codeSigningValidationCategory = 1), which triggers fatal EXC_GUARD
+        DEALLOC_GAP kills in Hypervisor.framework on macOS 26.7.3+ (#1154).
 
-        If all of these conditions are met, it is safe to disable AMFI and CS_LV. Otherwise, for safety, leave it be.
-
-        BridgePatcher never meets them: AMFIPass only trusts binaries signed by
-        Dortania's code signing CA (the CA is embedded in AMFIPass itself), while
-        BridgePatcher's PatcherSupportPkg signs its root patches with the
-        BridgePatcher certificate. 'Custom Signature' in the root patch manifest
-        (sys_patch_signed) only says the payload was signed by our CI, not that
-        AMFIPass accepts it - and an unpatched root volume reports it as True too.
-
-        Resetting disable_amfi / disable_cs_lv here dropped amfi=0x80 from every
-        non-T2 Mac that needs root patches (e.g. MacBookPro7,1, issue #788): AMFI
-        then rejected the patched QuartzCore, CoreDisplay, CoreWLAN and IO80211
-        ("code signature validation failed") and the Mac never reached the desktop.
-        So the values set by the hardware probes are kept as they are. Users who
-        need AMFI enabled can still untick "Disable AMFI" in the settings.
-
-        T2 Macs are not affected: their EFI builder does not read disable_amfi
-        or disable_cs_lv.
+        Requirements before clearing disable_amfi / disable_cs_lv:
+        - Target is a non-T2 model that actually injects AMFIPass.kext
+        - Building on the target Mac itself (host_is_target is True)
+        - BridgePatcher installs Dortania's PatcherSupportPkg (signed by
+          Dortania's CA, which the bundled AMFIPass.kext trusts)
+        - The booted root volume does not contain ad-hoc binaries
+          (sys_patch_signed is True) or legacy BridgePatcher-signed
+          PatcherSupportPkg 2.5/2.6/2.11 binaries (#788)
         """
+        if utilities.is_t2_mac(self.model):
+            return
 
-        # Restore the Dortania behaviour below only if BridgePatcher's root patches
-        # are ever signed with a certificate AMFIPass trusts.
-        return
+        if not self.host_is_target:
+            # Unknown whether the target Mac still carries ad-hoc or legacy
+            # BridgePatcher-signed root patches; rebuild on the target host.
+            return
+
+        if not patcher_support_pkg_data.is_dortania_patcher_support_pkg(self.constants.url_patcher_support_pkg):
+            return
+
+        if not utilities.model_uses_amfipass(self.model, self.constants):
+            return
+
+        if self.constants.computer.sys_patch_signed is not True:
+            # Root volume has ad-hoc signed binaries; keep amfi=0x80 until repatched.
+            return
+
+        # If a root patch manifest is already present on disk, verify it came from
+        # Dortania's PatcherSupportPkg (3-part version, e.g. v2.0.10) rather than
+        # BridgePatcher's former self-hosted PSP (v2.5/v2.6/v2.11, #788).
+        if self.constants.computer.sys_patch_version is not None or self.constants.computer.sys_patch_psp_version is not None:
+            if not patcher_support_pkg_data.is_dortania_psp_version(self.constants.computer.sys_patch_psp_version):
+                return
+
+        self.constants.disable_amfi = False
+        self.constants.disable_cs_lv = False
 
 
     def _enforce_secure_boot_consistency(self) -> None:

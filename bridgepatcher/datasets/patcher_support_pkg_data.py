@@ -37,6 +37,38 @@ UNIVERSAL_BINARIES_SHA256 = {
 
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _RELEASES_URL_PATTERN = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/releases(?:/download)?/?$")
+# Dortania's PatcherSupportPkg tags use 3-part versions (1.8.4, 2.0.5, 2.0.10, ...);
+# BridgePatcher's former self-hosted PatcherSupportPkg releases used 2-part versions
+# (2.5, 2.6, 2.11) signed with BridgePatcher's own certificate rather than Dortania's CA.
+_DORTANIA_PSP_VERSION_PATTERN = re.compile(r"^[vV]?(\d+\.\d+\.\d+)$")
+
+
+def is_dortania_patcher_support_pkg(releases_download_url: str) -> bool:
+    """
+    Return True when releases_download_url points to dortania/PatcherSupportPkg.
+
+    AMFIPass.kext embeds Dortania's code signing CA, so AMFIPass can only stand
+    in for amfi=0x80 while root patches come from dortania/PatcherSupportPkg.
+    """
+    if not isinstance(releases_download_url, str):
+        return False
+    match = _RELEASES_URL_PATTERN.match(releases_download_url.strip())
+    return bool(
+        match
+        and match.group(1).lower() == "dortania"
+        and match.group(2) == "PatcherSupportPkg"
+    )
+
+
+def is_dortania_psp_version(version: str | None) -> bool:
+    """
+    Return True when a manifest's PatcherSupportPkg version string identifies a
+    Dortania release (3-part version such as 'v2.0.10') rather than a legacy
+    BridgePatcher-signed PatcherSupportPkg release ('v2.5', 'v2.6', 'v2.11').
+    """
+    if not isinstance(version, str):
+        return False
+    return _DORTANIA_PSP_VERSION_PATTERN.match(version.strip()) is not None
 
 # Lookups are cached per process, build and patch time each ask more than once.
 _release_digest_cache = {}

@@ -8,6 +8,8 @@ import subprocess
 import py_sip_xnu
 import sys
 
+import packaging.version
+
 try:
     from enum import StrEnum
 except ImportError:
@@ -59,7 +61,7 @@ from .hardware.misc import (
 
 from ... import constants
 
-from ...datasets import sip_data
+from ...datasets import patcher_support_pkg_data, sip_data
 from ...datasets.os_data import os_data
 from ...support import (
     global_settings,
@@ -520,16 +522,20 @@ class HardwarePatchsetDetection:
         """
         Override level required based on whether AMFIPass is loaded
 
-        BridgePatcher never lowers it: AMFIPass only trusts binaries signed by
-        Dortania's code signing CA (the CA is embedded in AMFIPass itself), and
-        BridgePatcher's root patches aren't signed by it. Returning NO_CHECK
-        whenever AMFIPass was loaded let root patching run on Macs whose EFI
-        had no amfi=0x80; AMFI then rejected the patched frameworks after the
-        reboot and the Mac never reached the desktop (Issue #788). The boot-args
-        alone now decide - same reason as defaults.py _check_amfipass_supported().
+        AMFIPass embeds Dortania's code signing CA, so it can satisfy root-patch
+        AMFI requirements without amfi=0x80 only while BridgePatcher installs
+        Dortania's PatcherSupportPkg (#788, #1154).
         """
-        # Restore the Dortania behaviour below only if BridgePatcher's root patches
-        # are ever signed with a certificate AMFIPass trusts.
+        if not patcher_support_pkg_data.is_dortania_patcher_support_pkg(self._constants.url_patcher_support_pkg):
+            return level
+
+        amfipass_version = utilities.check_kext_loaded("com.dhinakg.AMFIPass")
+        if amfipass_version:
+            try:
+                if packaging.version.parse(amfipass_version) >= packaging.version.parse(self._constants.amfipass_compatibility_version):
+                    return amfi_detect.AmfiConfigDetectLevel.NO_CHECK
+            except packaging.version.InvalidVersion:
+                logging.warning(f"Ignoring unparseable AMFIPass version string: {amfipass_version!r}")
         return level
 
 

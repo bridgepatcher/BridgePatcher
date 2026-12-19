@@ -19,34 +19,38 @@ patch files PatcherSupportPkg provides:
     Intel Mac, or are kexts kmutil can't link
 
 AMFIPass lets binaries signed by one specific code signing CA through AMFI.
-The AMFIPass bundled in payloads/Kexts only trusts Dortania's CA (it is
-embedded in the kext), while BridgePatcher's PatcherSupportPkg signs root
-patches with the BridgePatcher certificate. So for BridgePatcher, AMFIPass can
-never stand in for amfi=0x80: wherever the root patches need AMFI disabled,
-the EFI has to say so, and the root-patch gate must not let patching run on
-the strength of AMFIPass alone. Otherwise AMFI rejects the patched frameworks
-("code signature validation failed") and the Mac never reaches the desktop -
-that is Issue #788 (MacBookPro7,1, defaults.py dropped amfi=0x80 once the root
-volume reported 'Custom Signature').
+The AMFIPass bundled in payloads/Kexts embeds Dortania's CA. When
+url_patcher_support_pkg points to dortania/PatcherSupportPkg, AMFIPass covers
+Dortania-signed root patches so non-T2 Macs can omit amfi=0x80 (preventing
+EXC_GUARD DEALLOC_GAP kills in Hypervisor.framework on macOS 26.7.3+, #1154),
+while legacy BridgePatcher-signed (v2.5/v2.6/v2.11) and ad-hoc root volumes
+must still keep amfi=0x80 (#788). If url_patcher_support_pkg ever points to a
+repo whose CA is not embedded in AMFIPass, every root-patched non-T2 Mac must
+carry amfi=0x80 and detect.py must not rely on AMFIPass.
 
 Unlike a grep, this script runs the real code:
 
-  payload:amfipass-ca   reads the CA embedded in the bundled AMFIPass. If it
-                        trusts BridgePatcher's CA, AMFIPass-only builds are
-                        fine and the two cases below stand down.
+  payload:amfipass-ca   reads the CA embedded in the bundled AMFIPass and
+                        compares it against the CA of the active
+                        PatcherSupportPkg source in constants.py.
   build:host            every supported model, built on that Mac itself
                         (GenerateDefaults with host_is_target=True; the hardware
-                        probes see the model's stock hardware) for three root
-                        volume states: never patched, patched with signed and
-                        with unsigned payloads. Whenever the probes decide the
-                        root patches need AMFI disabled (disable_amfi and
-                        disable_cs_lv), the built config.plist must have
-                        amfi=0x80 in boot-args - no later step (host checks,
-                        GUI defaults, security.py, build profiles) may drop it.
-  gate:amfipass         detect.py's real AMFI gate with AMFIPass loaded, for
-                        every AMFI level and a table of boot-args: it may only
-                        let root patching run if the boot-args themselves
-                        satisfy the level, not because AMFIPass is loaded.
+                        probes see the model's stock hardware) across four root
+                        volume states: never patched, patched with Dortania
+                        signed payloads, patched with legacy BridgePatcher PSP
+                        payloads, and patched with ad-hoc payloads. When
+                        AMFIPass covers the active PatcherSupportPkg, never-
+                        patched and Dortania-signed volumes must inject
+                        AMFIPass.kext and omit amfi=0x80, while legacy
+                        BridgePatcher and ad-hoc volumes must keep amfi=0x80.
+                        When AMFIPass does not cover the active PSP, every
+                        state must keep amfi=0x80.
+  gate:amfipass         detect.py's real AMFI gate across a table of boot-args:
+                        when AMFIPass covers the active PSP, loaded AMFIPass
+                        must allow patching without amfi=0x80 while missing
+                        AMFIPass or a non-Dortania PSP must still require
+                        boot-args. When AMFIPass does not cover the active PSP,
+                        boot-args alone must decide.
   efi:kernel-patches    every supported model, built for root patching: each
                         enabled Kernel > Patch has Find/Replace (and their
                         masks) of equal length, a Replace, a Find or a Base to
@@ -124,13 +128,13 @@ APPLE_NVRAM_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 DORTANIA_CA = "Dortania Code Signing Certification Authority"
 BRIDGEPATCHER_CA = "BridgePatcher Root CA"
 
-# Root volume states for build:host. sys_patch_signed is what device_probe reads
-# from the root patch manifest; a never-patched volume has no manifest and is
-# treated as signed (device_probe's default when the manifest is missing).
+# Root volume states for build:host:
+# (sys_patch_version, sys_patch_signed, sys_patch_psp_version, amfipass_safe)
 ROOT_VOLUME_STATES = {
-    "never patched":            True,
-    "patched, signed payloads": True,
-    "patched, ad-hoc payloads": False,
+    "never patched":                     (None,             True,  None,      True),
+    "patched, Dortania signed payloads": ("v4.0.0.2011000", True,  "v2.0.10", True),
+    "patched, legacy BridgePatcher PSP": ("v4.0.0.2000003", True,  "v2.6",    False),
+    "patched, ad-hoc payloads":          ("v4.0.0.2011000", False, "v2.0.10", False),
 }
 
 # boot-args / BridgePatcher-Settings combinations for gate:amfipass
@@ -201,6 +205,23 @@ def _amfipass_trusted_cas(root: str, amfipass_zip: Path) -> list:
     return [name for name in (DORTANIA_CA, BRIDGEPATCHER_CA) if name.encode() in data]
 
 
+def _expected_psp_ca(releases_download_url: str):
+    """Expected signing CA name for the configured PatcherSupportPkg source."""
+    import re
+    match = re.fullmatch(
+        r"https://github\.com/([A-Za-z0-9-]+)/PatcherSupportPkg/releases(?:/download)?/?",
+        (releases_download_url or "").strip(),
+    )
+    if not match:
+        return None
+    owner = match.group(1).lower()
+    if owner == "dortania":
+        return DORTANIA_CA
+    if owner == "bridgepatcher":
+        return BRIDGEPATCHER_CA
+    return None
+
+
 def _worker(root: str, case: str, out_path: str) -> None:
     import copy
     import logging
@@ -235,13 +256,16 @@ def _worker(root: str, case: str, out_path: str) -> None:
     problems, checked, errors, notes = [], 0, [], []
 
     try:
-        trusted = _amfipass_trusted_cas(root, Path(constants.Constants().amfipass_path))
+        base_constants = constants.Constants()
+        trusted = _amfipass_trusted_cas(root, Path(base_constants.amfipass_path))
+        expected_ca = _expected_psp_ca(base_constants.url_patcher_support_pkg)
     except Exception as e:
         trusted = None
+        expected_ca = None
         if case == "payload:amfipass-ca":
             errors.append({"case": case, "subject": "AMFIPass", "message": f"can't read the bundled AMFIPass: {e}"[:300]})
 
-    amfipass_covers_us = bool(trusted) and BRIDGEPATCHER_CA in trusted
+    amfipass_covers_us = bool(trusted) and expected_ca is not None and expected_ca in trusted
 
     if case == "payload:amfipass-ca":
         if trusted is not None:
@@ -250,10 +274,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 problems.append(_problem(case, "AMFIPass",
                     "the bundled AMFIPass embeds neither Dortania's nor BridgePatcher's CA - "
                     "update this check to the CA it trusts now"))
-            notes.append(f"AMFIPass trusts: {', '.join(trusted) or 'unknown'}")
-
-    elif amfipass_covers_us and case in ("build:host", "gate:amfipass"):
-        notes.append("AMFIPass trusts BridgePatcher's CA - AMFIPass-only builds are fine, nothing to check")
+            notes.append(f"AMFIPass trusts: {', '.join(trusted) or 'unknown'}; active PatcherSupportPkg expects: {expected_ca or 'unknown'}")
 
     elif case == "build:host":
         from bridgepatcher.efi_builder import build
@@ -293,11 +314,14 @@ def _worker(root: str, case: str, out_path: str) -> None:
         host_dump = example_data.iMac.iMac201_Stock
         models = [m for m in model_array.SupportedSMBIOS if m in smbios_data.smbios_dictionary]
 
-        def new_constants(model, host_is_target, signed=True):
+        def new_constants(model, host_is_target, sys_patch_version=None, signed=True, psp_version=None):
             c = constants.Constants()
             c.computer = copy.deepcopy(host_dump)
             c.computer.real_model = model
+            c.computer.sys_patch_version = sys_patch_version
             c.computer.sys_patch_signed = signed
+            if hasattr(c.computer, "sys_patch_psp_version"):
+                c.computer.sys_patch_psp_version = psp_version
             c.detected_os = os_data.os_data.tahoe
             c.validate = True
             c.custom_model = "" if host_is_target else model
@@ -313,9 +337,9 @@ def _worker(root: str, case: str, out_path: str) -> None:
             if not (probe.disable_amfi and probe.disable_cs_lv):
                 continue  # root patches don't need AMFI disabled on this model
 
-            for state, signed in ROOT_VOLUME_STATES.items():
+            for state, (patch_ver, signed, psp_ver, amfipass_safe) in ROOT_VOLUME_STATES.items():
                 subject = f"{model} ({state})"
-                c = new_constants(model, host_is_target=True, signed=signed)
+                c = new_constants(model, host_is_target=True, sys_patch_version=patch_ver, signed=signed, psp_version=psp_ver)
                 config_path = Path(c.opencore_release_folder) / "EFI" / "OC" / "config.plist"
                 try:
                     defaults.GenerateDefaults(model, True, c)
@@ -332,12 +356,26 @@ def _worker(root: str, case: str, out_path: str) -> None:
                     continue
                 checked += 1
                 boot_args = config.get("NVRAM", {}).get("Add", {}).get(APPLE_NVRAM_UUID, {}).get("boot-args", "")
-                if "amfi=0x80" not in boot_args.split():
-                    problems.append(_problem(case, subject,
-                        "the probes say the root patches need AMFI disabled, but the EFI built on this Mac "
-                        "has no amfi=0x80 - AMFIPass only trusts Dortania-signed binaries, so AMFI rejects "
-                        "BridgePatcher's patched frameworks (Issue #788)",
-                        value=boot_args[:200]))
+                has_amfi_disable = "amfi=0x80" in boot_args.split()
+                has_amfipass = any(
+                    k.get("Enabled") and k.get("BundlePath") == "AMFIPass.kext"
+                    for k in config.get("Kernel", {}).get("Add", [])
+                )
+                if amfipass_covers_us and amfipass_safe:
+                    if not has_amfipass:
+                        problems.append(_problem(case, subject,
+                            "AMFIPass covers Dortania's PatcherSupportPkg, but AMFIPass.kext is not enabled in the built EFI"))
+                    if has_amfi_disable:
+                        problems.append(_problem(case, subject,
+                            "AMFIPass covers Dortania-signed root patches on this volume, but the EFI still sets amfi=0x80 "
+                            "(causes EXC_GUARD DEALLOC_GAP kills in Hypervisor.framework on macOS 26.7.3+, Issue #1154)",
+                            value=boot_args[:200]))
+                else:
+                    if not has_amfi_disable:
+                        problems.append(_problem(case, subject,
+                            "the probes say the root patches need AMFI disabled and AMFIPass cannot cover this root volume "
+                            "state, but the EFI built on this Mac has no amfi=0x80 (Issue #788)",
+                            value=boot_args[:200]))
 
     elif case == "gate:amfipass":
         from bridgepatcher.detections import amfi_detect
@@ -346,26 +384,40 @@ def _worker(root: str, case: str, out_path: str) -> None:
         amfipass_version = constants.Constants().amfipass_version
         levels = [lvl for lvl in amfi_detect.AmfiConfigDetectLevel if lvl != amfi_detect.AmfiConfigDetectLevel.NO_CHECK]
 
-        for boot_args, patcher_args in GATE_TABLE:
-            utilities.get_nvram = lambda *args, ba=boot_args, **kwargs: ba or None
-            utilities.get_patcher_nvram = lambda *args, pa=patcher_args, **kwargs: pa or None
-            utilities.check_kext_loaded = lambda identifier, v=amfipass_version: v if identifier == "com.dhinakg.AMFIPass" else None
-            for level in levels:
-                subject = f"AMFIPass {amfipass_version} loaded, boot-args '{boot_args}', Settings '{patcher_args}', {level.name}"
-                gate = object.__new__(detect.HardwarePatchsetDetection)
-                gate._constants = constants.Constants()
-                try:
-                    blocked = gate._validation_check_amfi_enabled(level)
-                    allowed_by_boot_args = amfi_detect.AmfiConfigurationDetection().check_config(level)
-                except Exception as e:
-                    errors.append({"case": case, "subject": subject, "message": f"{e!r}"[:300]})
-                    continue
-                checked += 1
-                if not blocked and not allowed_by_boot_args:
-                    problems.append(_problem(case, subject,
-                        "detect.py lets root patching run because AMFIPass is loaded, although the boot-args "
-                        "don't allow this AMFI level - AMFIPass doesn't trust BridgePatcher-signed patches, "
-                        "so AMFI rejects them after the reboot (Issue #788)"))
+        scenarios = [
+            (amfipass_version, constants.Constants().url_patcher_support_pkg, amfipass_covers_us),
+            ("", constants.Constants().url_patcher_support_pkg, False),
+        ]
+        if amfipass_covers_us:
+            scenarios.append((amfipass_version, "https://github.com/bridgepatcher/PatcherSupportPkg/releases/download/", False))
+
+        for loaded_ver, psp_url, expect_amfipass_bypass in scenarios:
+            for boot_args, patcher_args in GATE_TABLE:
+                utilities.get_nvram = lambda *args, ba=boot_args, **kwargs: ba or None
+                utilities.get_patcher_nvram = lambda *args, pa=patcher_args, **kwargs: pa or None
+                utilities.check_kext_loaded = lambda identifier, v=loaded_ver: v if identifier == "com.dhinakg.AMFIPass" else ""
+                for level in levels:
+                    subject = f"AMFIPass {loaded_ver or 'not loaded'}, PSP '{psp_url}', boot-args '{boot_args}', Settings '{patcher_args}', {level.name}"
+                    gate = object.__new__(detect.HardwarePatchsetDetection)
+                    gate._constants = constants.Constants()
+                    gate._constants.url_patcher_support_pkg = psp_url
+                    try:
+                        blocked = gate._validation_check_amfi_enabled(level)
+                        allowed_by_boot_args = amfi_detect.AmfiConfigurationDetection().check_config(level)
+                    except Exception as e:
+                        errors.append({"case": case, "subject": subject, "message": f"{e!r}"[:300]})
+                        continue
+                    checked += 1
+                    if expect_amfipass_bypass:
+                        if blocked:
+                            problems.append(_problem(case, subject,
+                                "detect.py blocks root patching even though AMFIPass covers Dortania's PatcherSupportPkg "
+                                "and is loaded (forces users to keep amfi=0x80, Issue #1154)"))
+                    else:
+                        if not blocked and not allowed_by_boot_args:
+                            problems.append(_problem(case, subject,
+                                "detect.py lets root patching run although neither boot-args nor a matching AMFIPass CA "
+                                "allow this AMFI level (Issue #788)"))
 
     elif case in ("efi:kernel-patches", "efi:kexts"):
         from bridgepatcher.efi_builder import build
