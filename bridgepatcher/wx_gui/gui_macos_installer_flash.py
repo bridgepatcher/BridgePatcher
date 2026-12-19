@@ -27,7 +27,8 @@ from ..support import (
     network_handler,
     kdk_handler,
     metallib_handler,
-    subprocess_wrapper
+    subprocess_wrapper,
+    updates,
 )
 
 
@@ -44,6 +45,7 @@ class macOSInstallerFlashFrame(wx.Frame):
         self.available_installers_local: dict = {}
         self.available_disks: dict = {}
         self.prepare_result: bool = False
+        self.installer_commands = None
 
         self.progress_bar_animation: gui_support.GaugePulseCallback = None
 
@@ -582,12 +584,13 @@ class macOSInstallerFlashFrame(wx.Frame):
         self.on_return_to_main_menu()
 
 
-    def _prepare_resources(self, installer_path: str, disk: str, partition: dict = None) -> None:
+    def _prepare_resources(self, installer_path: str, disk: str, partition: dict = None) -> bool:
 
-        def prepare_script(self, installer_path: str, disk: str, partition: dict, constants: constants.Constants):
-            self.prepare_result = macos_installer_handler.InstallerCreation().generate_installer_creation_script(constants.payload_path, installer_path, disk, partition)
+        def prepare_commands(self, installer_path: str, disk: str, partition: dict):
+            self.installer_commands = macos_installer_handler.InstallerCreation().prepare_installer_creation_commands(installer_path, disk, partition)
+            self.prepare_result = self.installer_commands is not None
 
-        thread = threading.Thread(target=prepare_script, args=(self, installer_path, disk, partition, self.constants))
+        thread = threading.Thread(target=prepare_commands, args=(self, installer_path, disk, partition))
         thread.start()
 
         gui_support.wait_for_thread(thread)
@@ -596,15 +599,19 @@ class macOSInstallerFlashFrame(wx.Frame):
 
 
     def _flash_installer(self, disk) -> bool:
+        if not self.installer_commands:
+            logging.error("Installer commands were not prepared")
+            return False
+
+        erase_cmd, createinstallmedia_cmd = self.installer_commands
         utilities.disable_sleep_while_running()
         logging.info("Creating macOS installer")
 
         thread = threading.Thread(target=self._auto_package_handler)
         thread.start()
 
-        # print contents of installer.sh
-        with open(self.constants.installer_sh_path, "r") as f:
-            logging.info(f"installer.sh contents:\n{f.read()}")
+        logging.info(f"Running disk erase command: {erase_cmd}")
+        logging.info(f"Prepared createinstallmedia command: {createinstallmedia_cmd}")
 
         # DEBUG: capture TCC activity for the duration of the privileged-helper run.
         # createinstallmedia's own error text ("Operation not permitted") doesn't say
@@ -621,10 +628,14 @@ class macOSInstallerFlashFrame(wx.Frame):
         except Exception as e:
             logging.info(f"Could not start TCC log capture: {e}")
 
-        args   = ["/bin/sh", self.constants.installer_sh_path]
-        result = subprocess_wrapper.run_as_root(args, capture_output=True, text=True)
-        output = result.stdout
-        error  = result.stderr if result.stderr else ""
+        erase_result = subprocess_wrapper.run_as_root(erase_cmd, capture_output=True, text=True)
+        if erase_result.returncode == 0:
+            result = subprocess_wrapper.run_as_root(createinstallmedia_cmd, capture_output=True, text=True)
+            output = result.stdout or ""
+            error = result.stderr or ""
+        else:
+            output = erase_result.stdout or ""
+            error = erase_result.stderr or ""
 
         tcc_denials = ""
         if tcc_log_proc is not None:
@@ -684,7 +695,27 @@ class macOSInstallerFlashFrame(wx.Frame):
 
         # Download thread will re-enable Idle Sleep after downloading
         utilities.disable_sleep_while_running()
+
+        # Verify against the release's published SHA256 when downloading from a GitHub release
+        if link.startswith("https://github.com/") and "/releases/download/" in link:
+            published, checksum_error = updates.published_sha256(link)
+            if published is None:
+                logging.error(f"Refusing unverified AutoPkg download ({checksum_error})")
+                Path(path).unlink(missing_ok=True)
+                return
+            actual = updates.sha256_of_file(path)
+            if actual != published:
+                logging.error(f"AutoPkg SHA256 mismatch (expected {published}, got {actual})")
+                Path(path).unlink(missing_ok=True)
+                return
+
         if not str(path).endswith(".zip"):
+            return
+        try:
+            utilities.validate_zip_members(Path(self.constants.installer_pkg_zip_path), Path(self.constants.payload_path))
+        except (ValueError, OSError) as exc:
+            logging.error(f"Refusing unsafe AutoPkg ZIP archive: {exc}")
+            Path(self.constants.installer_pkg_zip_path).unlink(missing_ok=True)
             return
         if Path(self.constants.installer_pkg_path).exists():
             subprocess.run(["/bin/rm", self.constants.installer_pkg_path])

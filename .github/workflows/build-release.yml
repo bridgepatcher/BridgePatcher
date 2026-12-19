@@ -420,6 +420,7 @@ jobs:
           --prepare-assets
           $IGNORE_RELEASE_ARGS
           --use-python-openssl
+          --application-signing-identity "$APPLICATION_SIGNING_IDENTITY"
 
       - name: Prepare Application (--prepare-application) (Release)
         if: github.event_name == 'release'

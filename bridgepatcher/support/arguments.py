@@ -439,4 +439,11 @@ If you plan to create the USB for another machine, please select the "Change Mod
             self.constants.allow_oc_everywhere = True
             self.constants.serial_settings = "None"
 
+        outdated_os_warning, app_store_link = utilities.outdated_host_os_warning(self.constants)
+        if outdated_os_warning:
+            for line in outdated_os_warning.splitlines():
+                logging.warning(line)
+            if app_store_link:
+                logging.warning(f"App Store: {app_store_link}")
+
         build.BuildOpenCore(self.constants.custom_model or self.constants.computer.real_model, self.constants)

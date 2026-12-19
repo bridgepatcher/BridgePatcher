@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from .. import constants
 from ..datasets import model_array, os_data, smbios_data
-from ..support import network_handler
+from ..support import network_handler, utilities
 
 
 def smbios_spoof_active(model: str, global_constants: constants.Constants) -> bool:
@@ -420,8 +420,7 @@ class BuildSupport:
         # 2. Check for and extract ZIP if needed
         if kext_path and kext_path.exists() and kext_path.name.endswith('.zip'):
             try:
-                with zipfile.ZipFile(kext_path, 'r') as zip_ref:
-                    zip_ref.extractall(payload_source_dir)
+                utilities.safe_extract_zip(kext_path, payload_source_dir)
             except Exception as e:
                 logging.info(f"- Failed to extract {kext_path.name}: {e}")
         else:
@@ -430,9 +429,8 @@ class BuildSupport:
 
             if potential_zips:
                 try:
-                    with zipfile.ZipFile(potential_zips[0], 'r') as zip_ref:
-                        # Extract directly into the payload folder so we can find it
-                        zip_ref.extractall(payload_source_dir)
+                    # Extract directly into the payload folder so we can find it
+                    utilities.safe_extract_zip(potential_zips[0], payload_source_dir)
                 except Exception as e:
                     logging.info(f"- Failed to extract {potential_zips[0].name}: {e}")
 
@@ -600,16 +598,14 @@ class BuildSupport:
         # 1. First Pass: Handle Zip Extraction routines BEFORE stripping configurations
         for kext in list(self.constants.kexts_path.rglob("*.zip")):
             try:
-                with zipfile.ZipFile(kext) as zip_file:
-                    zip_file.extractall(self.constants.kexts_path)
+                utilities.safe_extract_zip(kext, self.constants.kexts_path)
                 kext.unlink()
             except Exception as e:
                 logging.error(f"Failed handling deferred kext compression: {e}")
 
         for item in list(self.constants.oc_folder.rglob("*.zip")):
             try:
-                with zipfile.ZipFile(item) as zip_file:
-                    zip_file.extractall(self.constants.oc_folder)
+                utilities.safe_extract_zip(item, self.constants.oc_folder)
                 item.unlink()
             except Exception as e:
                 logging.error(f"Failed handling deferred core firmware decompression: {e}")

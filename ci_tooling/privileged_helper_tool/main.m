@@ -15,12 +15,15 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 #include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
-#define UTILITY_VERSION "2.0.0"
+#define UTILITY_VERSION "2.0.1"
 
 #define BRIDGEPATCHER_PHT_ERROR_MISSING_ARGUMENTS           160
 #define BRIDGEPATCHER_PHT_ERROR_SET_UID_MISSING             161
@@ -303,25 +306,155 @@ out:
 }
 #endif /* !DEBUG */
 
-#ifdef DEBUG
-/*
-    Command allowlist (DEBUG builds ONLY)
-    ------------------------------------------------
-    A DEBUG build skips the certificate check, so any local process can talk
-    to this helper. To limit the damage, every command in a DEBUG build is
-    resolved with realpath() and must match one of the binaries the app
-    actually needs. All entries are SIP-protected system paths, so they cannot
-    be swapped out by an unprivileged attacker.
+static BOOL isAppleSignedBinary(NSString *path) {
+    SecStaticCodeRef code = NULL;
+    SecRequirementRef requirement = NULL;
+    BOOL valid = NO;
 
-    Release builds do NOT use this list: there the caller is verified by its
-    signing certificates (see main()), and any command it passes is executed.
-    Everything in this block is compiled out of release builds entirely.
+    if (SecStaticCodeCreateWithPath((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                    kSecCSDefaultFlags, &code) != errSecSuccess) {
+        goto out;
+    }
+    if (SecRequirementCreateWithString(CFSTR("anchor apple"),
+                                       kSecCSDefaultFlags, &requirement) != errSecSuccess) {
+        goto out;
+    }
+    if (SecStaticCodeCheckValidity(code, kSecCSStrictValidate, requirement) == errSecSuccess) {
+        valid = YES;
+    }
+
+out:
+    if (requirement != NULL) CFRelease(requirement);
+    if (code != NULL) CFRelease(code);
+    return valid;
+}
+
+#ifndef DEBUG
+// RSRRepair ships in payloads.dmg, so its path is not fixed - only its name is.
+static BOOL isRSRRepair(NSString *command) {
+    return [[command lastPathComponent] isEqualToString:@"RSRRepair"];
+}
+
+static BOOL isPinnedSignedBinary(NSString *path, NSData *pinnedLeaf) {
+    if (pinnedLeaf == nil) {
+        return NO;
+    }
+    SecStaticCodeRef code = NULL;
+    CFDictionaryRef info = NULL;
+    BOOL valid = NO;
+
+    if (SecStaticCodeCreateWithPath((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                    kSecCSDefaultFlags, &code) != errSecSuccess) {
+        goto out;
+    }
+    if (SecStaticCodeCheckValidity(code, kSecCSStrictValidate, NULL) != errSecSuccess) {
+        goto out;
+    }
+    if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) != errSecSuccess) {
+        goto out;
+    }
+    valid = isPinnedLeafCertificate(leafCertificateData((__bridge NSDictionary *)info), pinnedLeaf);
+
+out:
+    if (info != NULL) CFRelease(info);
+    if (code != NULL) CFRelease(code);
+    return valid;
+}
+
+static BOOL copyFileDescriptor(int source, int destination) {
+    char buffer[65536];
+    for (;;) {
+        ssize_t bytesRead = read(source, buffer, sizeof(buffer));
+        if (bytesRead == 0) {
+            return YES;
+        }
+        if (bytesRead < 0) {
+            if (errno == EINTR) continue;
+            return NO;
+        }
+        ssize_t offset = 0;
+        while (offset < bytesRead) {
+            ssize_t written = write(destination, buffer + offset, (size_t)(bytesRead - offset));
+            if (written < 0) {
+                if (errno == EINTR) continue;
+                return NO;
+            }
+            offset += written;
+        }
+    }
+}
+
+static void removeStagedBinary(NSString *copyPath, NSString *stagingDirectory) {
+    if (copyPath != nil) {
+        unlink(copyPath.fileSystemRepresentation);
+    }
+    if (stagingDirectory != nil) {
+        rmdir(stagingDirectory.fileSystemRepresentation);
+    }
+}
+
+/*
+    Copy a payload tool into a new directory only root can write to, verify the
+    copy and return its path - only the copy is run. nil = refuse.
+
+    The tool itself sits in payloads.dmg, which the app mounts with a shadow file
+    in the user's temporary directory: any process of that user can replace it
+    between the signature check and the launch. The copy can't be replaced.
+*/
+static NSString *stagePinnedSignedBinary(NSString *path, NSData *pinnedLeaf, NSString **stagingDirectory) {
+    *stagingDirectory = nil;
+
+    char directoryTemplate[] = "/private/var/tmp/bridgepatcher-helper.XXXXXX";
+    if (mkdtemp(directoryTemplate) == NULL) {
+        return nil;
+    }
+    NSString *directory = [NSString stringWithUTF8String:directoryTemplate];
+    NSString *copyPath = [directory stringByAppendingPathComponent:[path lastPathComponent]];
+
+    BOOL copied = NO;
+    struct stat st;
+    int source = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (source >= 0 && fstat(source, &st) == 0 && S_ISREG(st.st_mode)) {
+        int destination = open(copyPath.fileSystemRepresentation,
+                               O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+        if (destination >= 0) {
+            // The caller's umask must not decide the mode of what root runs
+            copied = fchmod(destination, 0700) == 0 && copyFileDescriptor(source, destination);
+            if (close(destination) != 0) {
+                copied = NO;
+            }
+        }
+    }
+    if (source >= 0) {
+        close(source);
+    }
+
+    if (!copied || !isPinnedSignedBinary(copyPath, pinnedLeaf)) {
+        removeStagedBinary(copyPath, directory);
+        return nil;
+    }
+    *stagingDirectory = directory;
+    return copyPath;
+}
+#endif
+
+/*
+    Command allowlist (enforced in BOTH release and DEBUG builds)
+    ------------------------------------------------
+    Every command is resolved with realpath() and must match one of the
+    SIP-protected system binaries the app actually needs, or a strictly
+    signature-verified helper binary (RSRRepair pinned to our leaf cert,
+    or Apple-signed createinstallmedia). RSRRepair is run from a verified copy
+    (see stagePinnedSignedBinary()). The build signs it with the app's
+    certificate (ci_tooling/build_modules/disk_images.py).
+
+    Note: In release builds, this acts as defense-in-depth alongside caller
+    validation. Fully eliminating setuid getppid()/execve() caller-swap
+    races requires migrating to an SMAppService/SMJobBless XPC LaunchDaemon
+    that authenticates callers with audit_token_t (kSecGuestAttributeAudit).
 
     Keep this list in sync with the run_as_root() call sites in the Python app.
-    A rejected command returns BRIDGEPATCHER_PHT_ERROR_COMMAND_NOT_ALLOWED. The app treats
-    that as final and does NOT retry the command through an administrator-password
-    prompt - otherwise every command refused here would still run as root, just
-    one password dialog later (see _HELPER_REFUSAL_ERRORS in subprocess_wrapper.py).
+    A rejected command returns BRIDGEPATCHER_PHT_ERROR_COMMAND_NOT_ALLOWED.
 */
 static NSSet<NSString *> *allowedCommands(void) {
     static NSSet *set = nil;
@@ -331,10 +464,11 @@ static NSSet<NSString *> *allowedCommands(void) {
             @"/bin/chmod",
             @"/bin/cp",
             @"/bin/launchctl",
+            @"/bin/ls",
             @"/bin/mkdir",
             @"/bin/mv",
             @"/bin/rm",
-            @"/bin/sh",
+            @"/bin/rmdir",
             @"/sbin/mount",
             @"/sbin/umount",
             @"/usr/bin/chflags",
@@ -348,6 +482,7 @@ static NSSet<NSString *> *allowedCommands(void) {
             @"/usr/bin/tar",
             @"/usr/bin/touch",
             @"/usr/bin/xar",
+            @"/usr/bin/xattr",
             @"/usr/sbin/bless",
             @"/usr/sbin/chown",
             @"/usr/sbin/diskutil",
@@ -359,23 +494,21 @@ static NSSet<NSString *> *allowedCommands(void) {
     return set;
 }
 
+#ifdef DEBUG
 /*
-    Commands that are a direct "run arbitrary code as root" primitive
-    (script interpreter, package installer with its own install scripts).
-    Refused outright in DEBUG builds, because there the caller is not verified.
+    Commands refused outright in DEBUG builds, where the caller certificate
+    is not checked.
 */
 static NSSet<NSString *> *debugForbiddenCommands(void) {
     static NSSet *set = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         set = [NSSet setWithArray:@[
-            @"/bin/sh",
             @"/usr/sbin/installer",
         ]];
     });
     return set;
 }
-
 #endif /* DEBUG */
 
 NSString *resolveCommandPath(const char *rawPath) {
@@ -394,41 +527,37 @@ NSString *resolveCommandPath(const char *rawPath) {
     return [NSString stringWithUTF8String:resolved];
 }
 
-#ifdef DEBUG
+BOOL isCommandAllowed(NSString *command, NSArray<NSString *> *arguments, NSData *pinnedLeaf) {
+    (void)arguments;
 
-BOOL isCommandAllowed(NSString *command, NSArray<NSString *> *arguments, NSDictionary *helperSigningInformation) {
     if ([allowedCommands() containsObject:command]) {
+        #ifdef DEBUG
         if ([debugForbiddenCommands() containsObject:command]) {
             return NO;
         }
-
-        // /bin/sh is only used to run the generated Installer.sh:
-        // exactly one argument, and no options such as -c.
-        if ([command isEqualToString:@"/bin/sh"]) {
-            if (arguments.count != 1 || [arguments[0] hasPrefix:@"-"]) {
-                return NO;
-            }
-        }
+        #endif
         return YES;
     }
 
-    // RSRRepair ships inside the app bundle, so its path is not fixed.
-    // Accept it only if it carries the same signing certificates as this helper.
-    // (Unsigned DEBUG builds have no certificates, so this is always refused there.)
-    if ([[command lastPathComponent] isEqualToString:@"RSRRepair"]) {
-        NSDictionary *commandSigningInformation = getSigningInformationFromPath(command);
-        NSArray *helperCertificates  = helperSigningInformation[@"certificates"];
-        NSArray *commandCertificates = commandSigningInformation[@"certificates"];
-        if (helperCertificates.count > 0 &&
-            commandCertificates.count > 0 &&
-            [helperCertificates isEqualToArray:commandCertificates]) {
-            return YES;
-        }
+    // Apple's createinstallmedia lives inside an Install macOS *.app bundle.
+    // Accept only a genuine Apple-signed createinstallmedia binary.
+    if ([[command lastPathComponent] isEqualToString:@"createinstallmedia"] &&
+        isAppleSignedBinary(command)) {
+        return YES;
     }
+
+    // RSRRepair ships in payloads.dmg. Accept only if strictly valid and signed
+    // with this helper's pinned leaf certificate.
+    #ifndef DEBUG
+    if (isRSRRepair(command) && isPinnedSignedBinary(command, pinnedLeaf)) {
+        return YES;
+    }
+    #else
+    (void)pinnedLeaf;
+    #endif
 
     return NO;
 }
-#endif /* DEBUG */
 
 
 int main(int argc, const char * argv[]) {
@@ -458,10 +587,11 @@ int main(int argc, const char * argv[]) {
             return BRIDGEPATCHER_PHT_ERROR_SET_UID_FAILED;
         }
 
+        NSData *pinnedLeaf = nil;
+
         #ifdef DEBUG
         // Certificate check is skipped in debug mode, so any local process can
-        // talk to this helper. The DEBUG-only command allowlist below is what
-        // limits the damage.
+        // talk to this helper. The command allowlist below limits the damage.
         // DO NOT USE IN PRODUCTION - prefer a self-signed release build.
         NSString *parentProcessPath = getParentProcessPath();
         if (parentProcessPath == nil) {
@@ -474,7 +604,7 @@ int main(int argc, const char * argv[]) {
         #else
         // Pin to our own (validated) leaf certificate, then require the caller
         // to match it - see "Caller pinning" at the top of this file.
-        NSData *pinnedLeaf = validatedSelfLeafCertificate(processPath);
+        pinnedLeaf = validatedSelfLeafCertificate(processPath);
         if (pinnedLeaf == nil) {
             return BRIDGEPATCHER_PHT_ERROR_SIGNING_INFORMATION_MISSING;
         }
@@ -499,16 +629,23 @@ int main(int argc, const char * argv[]) {
             [arguments addObject:argument];
         }
 
-        #ifdef DEBUG
-        // Only DEBUG builds restrict the command set - release builds already
-        // verified the caller's signing certificates above.
-        if (!isCommandAllowed(command, arguments, processSigningInformation)) {
+        if (!isCommandAllowed(command, arguments, pinnedLeaf)) {
             return BRIDGEPATCHER_PHT_ERROR_COMMAND_NOT_ALLOWED;
+        }
+
+        NSString *launchPath = command;
+        #ifndef DEBUG
+        NSString *stagingDirectory = nil;
+        if (isRSRRepair(command)) {
+            launchPath = stagePinnedSignedBinary(command, pinnedLeaf, &stagingDirectory);
+            if (launchPath == nil) {
+                return BRIDGEPATCHER_PHT_ERROR_COMMAND_NOT_ALLOWED;
+            }
         }
         #endif
 
         NSTask *task = [[NSTask alloc] init];
-        [task setLaunchPath:command];
+        [task setLaunchPath:launchPath];
         [task setArguments:arguments];
         // Do not inherit the caller's environment into a root process
         // (DYLD_*, PATH, BASH_ENV, TMPDIR, ... are all attacker-controlled).
@@ -517,6 +654,11 @@ int main(int argc, const char * argv[]) {
         }];
         [task launch];
         [task waitUntilExit];
+        #ifndef DEBUG
+        if (stagingDirectory != nil) {
+            removeStagedBinary(launchPath, stagingDirectory);
+        }
+        #endif
         return [task terminationStatus];
     }
     return BRIDGEPATCHER_PHT_ERROR_CATCH_ALL; // Should never reach here

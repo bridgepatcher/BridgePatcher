@@ -3,6 +3,7 @@ gui_update.py: Generate UI for updating the patcher
 """
 
 import os
+import re
 import wx
 import sys
 import time
@@ -24,6 +25,7 @@ from ..wx_gui import (
 from ..support import (
     network_handler,
     updates,
+    utilities,
     subprocess_wrapper,
     global_settings
 )
@@ -132,6 +134,7 @@ class UpdateFrame(wx.Frame):
         # Filled in by the worker threads, read by _workflow_thread()
         self._install_status: str = ""
         self._install_error: str = ""
+        self._verified_pkg_sha256: str = ""
 
         logging.info(f"Update URL: {url}")
         logging.info(f"Update Version: {version_label}")
@@ -506,6 +509,8 @@ class UpdateFrame(wx.Frame):
         attested, attestation_error = updates.verify_package_attestation(self.url, actual)
         if not attested:
             return False, attestation_error
+        if not self.url.endswith(".zip"):
+            self._verified_pkg_sha256 = actual
         return True, ""
 
     def _extract_update(self) -> bool:
@@ -513,6 +518,12 @@ class UpdateFrame(wx.Frame):
         if not self.url.endswith(".zip"):
             return True
         logging.info("Extracting update")
+        try:
+            utilities.validate_zip_members(self.download_path, self.update_work_dir)
+        except (ValueError, OSError) as exc:
+            logging.error(f"Refusing unsafe update ZIP archive: {exc}")
+            self._install_error = f"Failed to extract update: unsafe archive entry ({exc})"
+            return False
         if Path(self.pkg_download_path).exists():
             subprocess.run(["/bin/rm", "-rf", str(self.pkg_download_path)])
 
@@ -524,6 +535,7 @@ class UpdateFrame(wx.Frame):
             subprocess_wrapper.log(result)
             self._install_error = f"Failed to extract update. Error: {self._to_text(result.stderr) or 'package not found in archive'}"
             return False
+        self._verified_pkg_sha256 = updates.sha256_of_file(self.pkg_download_path)
         return True
 
     @staticmethod
@@ -578,7 +590,7 @@ class UpdateFrame(wx.Frame):
         _newest = max(_candidates, key=self._info_plist_ctime)
         return _newest if self._info_plist_ctime(_newest) >= 0 else _candidates[0]
 
-    def _installer_running(self) -> bool:
+    def _installer_running(self, pkg_path: Path = None) -> bool:
         """
         True while any process that is installing our package is alive.
 
@@ -592,12 +604,12 @@ class UpdateFrame(wx.Frame):
         if result.returncode != 0:
             return False
         own_pid = str(os.getpid())
-        pkg_path = str(self.pkg_download_path)
+        target_pkg = str(pkg_path or self.pkg_download_path)
         for line in result.stdout.splitlines():
             pid, _, command = line.strip().partition(" ")
             if pid == own_pid:
                 continue
-            if pkg_path in command and "installer" in command:
+            if target_pkg in command and "installer" in command:
                 return True
         return False
 
@@ -605,7 +617,7 @@ class UpdateFrame(wx.Frame):
         # st_ctime changes on every write, even though the installer keeps the payload's mtime.
         return any(self._info_plist_ctime(_app) >= started - 5 for _app in self._installed_app_candidates())
 
-    def _wait_for_install(self, started: float, timeout: int = 900, start_grace: int = 30) -> bool:
+    def _wait_for_install(self, started: float, timeout: int = 900, start_grace: int = 30, pkg_path: Path = None) -> bool:
         """
         Wait until the package install has really finished and report whether the
         new bundle landed on disk.
@@ -624,7 +636,7 @@ class UpdateFrame(wx.Frame):
         start_deadline = time.time() + start_grace
         seen_running = False
         while time.time() < deadline:
-            if self._installer_running():
+            if self._installer_running(pkg_path=pkg_path):
                 seen_running = True
             elif self._app_was_rewritten(started):
                 # Installer process gone and the new bundle is on disk: done.
@@ -639,30 +651,60 @@ class UpdateFrame(wx.Frame):
     def _install_update(self) -> None:
         logging.info(f"Installing update: {self.pkg_download_path}")
         started = time.time()
-        result = subprocess_wrapper.run_as_root(["/usr/sbin/installer", "-pkg", str(self.pkg_download_path), "-target", "/"], capture_output=True)
-        output = f"{self._to_text(result.stdout)}\n{self._to_text(result.stderr)}"
+        try:
+            with utilities.root_owned_staging_dir("update-pkg-") as stage_dir:
+                staged_pkg = stage_dir / self.pkg_download_path.name
+                cp_res = subprocess_wrapper.run_as_root(
+                    ["/bin/cp", str(self.pkg_download_path), str(staged_pkg)],
+                    capture_output=True,
+                )
+                if cp_res.returncode != 0:
+                    cp_output = f"{self._to_text(cp_res.stdout)}\n{self._to_text(cp_res.stderr)}"
+                    if "user cancel" in cp_output.lower():
+                        logging.info("User cancelled update")
+                        self._install_status = "cancelled"
+                        return
+                    logging.error("Failed to stage update package into root-owned directory")
+                    self._install_status = "handoff"
+                    return
+                subprocess_wrapper.run_as_root(["/usr/sbin/chown", "root:wheel", str(staged_pkg)], capture_output=True)
+                subprocess_wrapper.run_as_root(["/bin/chmod", "0644", str(staged_pkg)], capture_output=True)
 
-        if result.returncode != 0:
-            # osascript and Authorization Services say "canceled", our own paths "cancelled"
-            if "user cancel" in output.lower():
-                logging.info("User cancelled update")
-                self._install_status = "cancelled"
-                return
-            if result.returncode in subprocess_wrapper._HELPER_REFUSAL_ERRORS:
-                # Expected with a Debug build of the Privileged Helper Tool, which refuses
-                # /usr/sbin/installer by design, and refusals are final (no other root path
-                # is tried, see run_as_root()). Not an error: the macOS Installer takes over.
-                logging.info("Privileged Helper Tool does not run /usr/sbin/installer in this build, handing the update to the macOS Installer")
-            else:
-                logging.critical("The app failed to update via the builtin updater.")
-                subprocess_wrapper.log(result)
-            self._install_status = "handoff"
-            return
+                expected_digest = self._verified_pkg_sha256 or self.expected_sha256
+                if not expected_digest or updates.sha256_of_file(staged_pkg) != expected_digest:
+                    logging.critical("Staged update package SHA256 mismatch - possible tampering, aborting install")
+                    self._install_status = "failed"
+                    self._install_error = "Update package failed integrity verification after staging."
+                    return
 
-        # Only trust the result once the installer has finished and the new bundle
-        # is actually on disk.
-        if not self._wait_for_install(started):
-            logging.error(f"Installer reported success, but {self._installed_app_path() / 'Contents' / 'Info.plist'} was not (re)written")
+                result = subprocess_wrapper.run_as_root(["/usr/sbin/installer", "-pkg", str(staged_pkg), "-target", "/"], capture_output=True)
+                output = f"{self._to_text(result.stdout)}\n{self._to_text(result.stderr)}"
+
+                if result.returncode != 0:
+                    # osascript and Authorization Services say "canceled", our own paths "cancelled"
+                    if "user cancel" in output.lower():
+                        logging.info("User cancelled update")
+                        self._install_status = "cancelled"
+                        return
+                    if result.returncode in subprocess_wrapper._HELPER_REFUSAL_ERRORS:
+                        # Expected with a Debug build of the Privileged Helper Tool, which refuses
+                        # /usr/sbin/installer by design, and refusals are final (no other root path
+                        # is tried, see run_as_root()). Not an error: the macOS Installer takes over.
+                        logging.info("Privileged Helper Tool does not run /usr/sbin/installer in this build, handing the update to the macOS Installer")
+                    else:
+                        logging.critical("The app failed to update via the builtin updater.")
+                        subprocess_wrapper.log(result)
+                    self._install_status = "handoff"
+                    return
+
+                # Only trust the result once the installer has finished and the new bundle
+                # is actually on disk.
+                if not self._wait_for_install(started, pkg_path=staged_pkg):
+                    logging.error(f"Installer reported success, but {self._installed_app_path() / 'Contents' / 'Info.plist'} was not (re)written")
+                    self._install_status = "handoff"
+                    return
+        except PermissionError as exc:
+            logging.error(f"Could not create root-owned staging directory for update: {exc}")
             self._install_status = "handoff"
             return
 
@@ -684,9 +726,15 @@ class UpdateFrame(wx.Frame):
         temporary directory removed when this app quits, which happens right after
         the package has been handed to the Installer.
         """
-        target = Path.home() / "Downloads" / f"{constants.APP_NAME}-{self.version_label}.pkg"
+        downloads_dir = (Path.home() / "Downloads").resolve()
+        safe_version = re.sub(r"[^A-Za-z0-9._-]", "_", str(self.version_label or "")).strip("._-") or "update"
+        target = downloads_dir / f"{constants.APP_NAME}-{safe_version}.pkg"
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.resolve(strict=False).parent != downloads_dir:
+                raise ValueError(f"Refusing handoff path outside Downloads: {target}")
+            downloads_dir.mkdir(parents=True, exist_ok=True)
+            if target.is_symlink():
+                raise ValueError(f"Refusing symlink at handoff destination: {target}")
             if target.exists():
                 target.unlink()
             shutil.copy2(self.pkg_download_path, target)

@@ -4,8 +4,8 @@ kdk_handler.py: Module for parsing and determining best Kernel Debug Kit for hos
 
 import logging
 import plistlib
+import re
 import requests
-import tempfile
 import subprocess
 import packaging.version
 
@@ -19,7 +19,8 @@ from ..volume   import generate_copy_arguments
 
 from . import (
     network_handler,
-    subprocess_wrapper
+    subprocess_wrapper,
+    utilities,
 )
 
 KDK_INSTALL_PATH: str  = "/Library/Developer/KDKs"
@@ -27,6 +28,26 @@ KDK_INFO_PLIST:   str  = "KDKInfo.plist"
 KDK_API_LINK:     str  = "https://dortania.github.io/KdkSupportPkg/manifest.json"
 
 KDK_ASSET_LIST:   list = None
+
+_KDK_VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
+_KDK_BUILD_RE   = re.compile(r"^[0-9A-Za-z]+$")
+
+
+def _valid_kdk_entry(entry) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    version = entry.get("version")
+    build = entry.get("build")
+    url = entry.get("url")
+    if not isinstance(version, str) or not _KDK_VERSION_RE.fullmatch(version):
+        return False
+    if not isinstance(build, str) or not _KDK_BUILD_RE.fullmatch(build):
+        return False
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    if not isinstance(entry.get("fileSize"), int) or entry["fileSize"] < 0:
+        return False
+    return True
 
 
 class KernelDebugKitObject:
@@ -125,8 +146,17 @@ class KernelDebugKitObject:
             logging.error("Could not fetch KDK list")
             return None
 
-        KDK_ASSET_LIST = results.json()
+        try:
+            raw_entries = results.json()
+        except ValueError:
+            logging.error("KDK API returned invalid JSON")
+            return None
 
+        if not isinstance(raw_entries, list):
+            logging.error("KDK API returned unexpected format")
+            return None
+
+        KDK_ASSET_LIST = [entry for entry in raw_entries if _valid_kdk_entry(entry)]
         return KDK_ASSET_LIST
 
 
@@ -566,7 +596,7 @@ class KernelDebugKitUtilities:
 
     def install_kdk_pkg(self, kdk_path: Path) -> bool:
         """
-        Installs provided KDK packages
+        Installs provided KDK package after verifying its Apple signature.
 
         Parameters:
             kdk_path (Path): Path to KDK package
@@ -575,12 +605,21 @@ class KernelDebugKitUtilities:
             bool: True if successful, False if not
         """
 
+        kdk_path = Path(kdk_path)
+        if kdk_path.is_symlink() or not kdk_path.is_file():
+            logging.error(f"Refusing KDK package that is missing or a symlink: {kdk_path}")
+            return False
+
+        if not utilities.verify_apple_pkg_signature(kdk_path):
+            logging.error(f"Refusing to install KDK package without valid Apple signature: {kdk_path}")
+            return False
+
         logging.info(f"Installing KDK package: {kdk_path.name}")
         logging.info("- This may take a while...")
 
         # TODO: Check whether enough disk space is available
 
-        result = subprocess_wrapper.run_as_root(["/usr/sbin/installer", "-pkg", kdk_path, "-target", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        result = subprocess_wrapper.run_as_root(["/usr/sbin/installer", "-pkg", str(kdk_path), "-target", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode != 0:
             logging.info("Failed to install KDK:")
             subprocess_wrapper.log(result)
@@ -599,28 +638,46 @@ class KernelDebugKitUtilities:
             bool: True if successful, False if not
         """
 
+        kdk_path = Path(kdk_path)
+        if kdk_path.is_symlink() or not kdk_path.is_file():
+            logging.error(f"Refusing KDK disk image that is missing or a symlink: {kdk_path}")
+            return False
+
         logging.info("Extracting downloaded KDK disk image")
-        with tempfile.TemporaryDirectory() as mount_point:
-            result = subprocess_wrapper.run_as_root(["/usr/bin/hdiutil", "attach", kdk_path, "-mountpoint", mount_point, "-nobrowse"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if result.returncode != 0:
-                logging.info("Failed to mount KDK:")
-                subprocess_wrapper.log(result)
-                return False
-
-            kdk_pkg_path = Path(f"{mount_point}/KernelDebugKit.pkg")
-            if not kdk_pkg_path.exists():
-                logging.warning("Failed to find KDK package in DMG, likely corrupted!!!")
-                self._unmount_disk_image(mount_point)
-                return False
-
-
-            if only_install_backup is False:
-                if self.install_kdk_pkg(kdk_pkg_path) is False:
-                    self._unmount_disk_image(mount_point)
+        try:
+            with utilities.root_owned_staging_dir("kdk-mount-") as mount_root:
+                mount_point = mount_root / "mnt"
+                mkdir_res = subprocess_wrapper.run_as_root(["/bin/mkdir", "-m", "0755", str(mount_point)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                if mkdir_res.returncode != 0:
+                    logging.error("Failed to create root-owned KDK mount point")
                     return False
 
-            self._create_backup(kdk_pkg_path, Path(f"{kdk_path.parent}/{KDK_INFO_PLIST}"))
-            self._unmount_disk_image(mount_point)
+                result = subprocess_wrapper.run_as_root(["/usr/bin/hdiutil", "attach", str(kdk_path), "-mountpoint", str(mount_point), "-nobrowse"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                if result.returncode != 0:
+                    logging.info("Failed to mount KDK:")
+                    subprocess_wrapper.log(result)
+                    return False
+
+                try:
+                    kdk_pkg_path = mount_point / "KernelDebugKit.pkg"
+                    if kdk_pkg_path.is_symlink() or not kdk_pkg_path.is_file():
+                        logging.warning("Failed to find valid KDK package in DMG, likely corrupted!!!")
+                        return False
+
+                    if not utilities.verify_apple_pkg_signature(kdk_pkg_path):
+                        logging.error("Refusing KDK package from DMG: Apple signature check failed")
+                        return False
+
+                    if only_install_backup is False:
+                        if self.install_kdk_pkg(kdk_pkg_path) is False:
+                            return False
+
+                    self._create_backup(kdk_pkg_path, Path(f"{kdk_path.parent}/{KDK_INFO_PLIST}"))
+                finally:
+                    self._unmount_disk_image(mount_point)
+        except PermissionError as exc:
+            logging.error(f"Failed to prepare root-owned mount directory for KDK: {exc}")
+            return False
 
         logging.info("Successfully installed KDK")
         return True
@@ -632,7 +689,7 @@ class KernelDebugKitUtilities:
         Parameters:
             mount_point (Path): Path to mount point
         """
-        subprocess.run(["/usr/bin/hdiutil", "detach", mount_point], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess_wrapper.run_as_root(["/usr/bin/hdiutil", "detach", str(mount_point)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
     def _create_backup(self, kdk_path: Path, kdk_info_plist: Path) -> None:
@@ -644,31 +701,56 @@ class KernelDebugKitUtilities:
             kdk_info_plist (Path): Path to KDK Info.plist
         """
 
-        if not kdk_path.exists():
-            logging.warning("KDK does not exist, cannot create backup")
+        kdk_path = Path(kdk_path)
+        kdk_info_plist = Path(kdk_info_plist)
+
+        if kdk_path.is_symlink() or not kdk_path.is_file():
+            logging.warning("KDK does not exist or is a symlink, cannot create backup")
             return
-        if not kdk_info_plist.exists():
-            logging.warning("KDK Info.plist does not exist, cannot create backup")
+        if kdk_info_plist.is_symlink() or not kdk_info_plist.is_file():
+            logging.warning("KDK Info.plist does not exist or is a symlink, cannot create backup")
             return
 
-        kdk_info_dict = plistlib.load(kdk_info_plist.open("rb"))
+        try:
+            with kdk_info_plist.open("rb") as plist_file:
+                kdk_info_dict = plistlib.load(plist_file)
+        except Exception as exc:
+            logging.warning(f"Failed to parse KDK Info.plist: {exc}")
+            return
 
-        if 'version' not in kdk_info_dict or 'build' not in kdk_info_dict:
+        if not isinstance(kdk_info_dict, dict):
             logging.warning("Malformed KDK Info.plist provided, cannot create backup")
             return
 
-        if not Path(KDK_INSTALL_PATH).exists():
+        kdk_version = kdk_info_dict.get("version")
+        kdk_build = kdk_info_dict.get("build")
+        if not isinstance(kdk_version, str) or not _KDK_VERSION_RE.fullmatch(kdk_version):
+            logging.warning(f"Refusing unsafe KDK version in KDKInfo.plist: {kdk_version!r}")
+            return
+        if not isinstance(kdk_build, str) or not _KDK_BUILD_RE.fullmatch(kdk_build):
+            logging.warning(f"Refusing unsafe KDK build in KDKInfo.plist: {kdk_build!r}")
+            return
+
+        install_root = Path(KDK_INSTALL_PATH)
+        if not install_root.exists():
             subprocess_wrapper.run_as_root(["/bin/mkdir", "-p", KDK_INSTALL_PATH], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-        kdk_dst_name = f"KDK_{kdk_info_dict['version']}_{kdk_info_dict['build']}.pkg"
-        kdk_dst_path = Path(f"{KDK_INSTALL_PATH}/{kdk_dst_name}")
+        resolved_root = install_root.resolve()
+        kdk_dst_name = f"KDK_{kdk_version}_{kdk_build}.pkg"
+        kdk_dst_path = resolved_root / kdk_dst_name
+        if kdk_dst_path.resolve(strict=False).parent != resolved_root:
+            logging.error(f"Refusing KDK backup path escaping {resolved_root}: {kdk_dst_path}")
+            return
+        if kdk_dst_path.is_symlink():
+            logging.error(f"Refusing symlink at KDK backup destination: {kdk_dst_path}")
+            return
 
         logging.info(f"Creating backup: {kdk_dst_name}")
         if kdk_dst_path.exists():
             logging.info("Backup already exists, skipping")
             return
 
-        result = subprocess_wrapper.run_as_root(generate_copy_arguments(kdk_path, kdk_dst_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        result = subprocess_wrapper.run_as_root(generate_copy_arguments(str(kdk_path), str(kdk_dst_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode != 0:
             logging.info("Failed to create KDK backup:")
             subprocess_wrapper.log(result)

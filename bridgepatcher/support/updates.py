@@ -159,6 +159,21 @@ def _api_asset_digest(release: Optional[dict], asset_name: str) -> Optional[str]
     return None
 
 
+def github_asset_sha256(download_url: str) -> Optional[str]:
+    """
+    Look up GitHub's own SHA256 digest for a release asset download URL.
+    Returns lowercase hex digest, or None if unavailable.
+    """
+    if "/" not in str(download_url or ""):
+        return None
+    base_url, asset_name = str(download_url).rsplit("/", 1)
+    asset_name = unquote(asset_name)
+    if not base_url or not asset_name:
+        return None
+    release = _release_metadata(base_url)
+    return _api_asset_digest(release, asset_name)
+
+
 # Accept header that makes the API asset URL serve the file itself (a redirect to
 # release-assets.githubusercontent.com) instead of the asset's JSON description
 API_ASSET_DOWNLOAD_HEADERS = {"Accept": "application/octet-stream"}

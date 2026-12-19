@@ -10,7 +10,7 @@ import subprocess
 import re
 import os
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..datasets import os_data
 
@@ -53,30 +53,148 @@ class InstallerCreation():
         pass
 
 
-    def _install_via_manual_extraction(self, pkg_path: str) -> bool:
+    @staticmethod
+    def _is_safe_relative_member(member: str, dest_dir: Path) -> bool:
+        """
+        Return True iff archive member path stays within dest_dir without traversal.
+        """
+        if not member or "\x00" in member or member.startswith(("/", "\\")) or "\\" in member:
+            return False
+        parts = PurePosixPath(member).parts
+        if not parts or any(part == ".." for part in parts):
+            return False
+        resolved_dest = dest_dir.resolve()
+        target = (resolved_dest / Path(*parts)).resolve(strict=False)
+        return target == resolved_dest or target.is_relative_to(resolved_dest)
+
+
+    @classmethod
+    def _validate_xar_entries(cls, pkg_path: Path, dest_dir: Path) -> bool:
+        """
+        Inspect a flat PKG's xar table of contents before root extraction.
+        """
+        result = subprocess.run(
+            ["/usr/bin/xar", "-tf", str(pkg_path)],
+            capture_output=True, text=True, timeout=120
+        )
+        if result.returncode != 0:
+            logging.error(f"xar table-of-contents check failed: {result.stderr.strip()}")
+            return False
+        entries = [line for line in result.stdout.splitlines() if line]
+        if not entries:
+            logging.error("xar archive contains no entries")
+            return False
+        for entry in entries:
+            if not cls._is_safe_relative_member(entry, dest_dir):
+                logging.error(f"Refusing unsafe xar entry: {entry}")
+                return False
+        return True
+
+
+    @classmethod
+    def _validate_tar_entries(cls, payload_path: Path, dest_dir: Path) -> bool:
+        """
+        Inspect a PKG Payload archive before root extraction into dest_dir.
+
+        Rejects absolute paths, '..' traversal, device nodes/FIFOs, and
+        symlinks or hardlinks whose targets resolve outside dest_dir.
+        """
+        list_res = subprocess.run(
+            ["/usr/bin/tar", "-tf", str(payload_path)],
+            capture_output=True, text=True, timeout=300
+        )
+        if list_res.returncode != 0:
+            logging.error(f"tar listing failed: {list_res.stderr.strip()}")
+            return False
+        entries = [line for line in list_res.stdout.splitlines() if line]
+        if not entries:
+            logging.error("Payload tar archive contains no entries")
+            return False
+        for entry in entries:
+            if not cls._is_safe_relative_member(entry, dest_dir):
+                logging.error(f"Refusing unsafe Payload entry: {entry}")
+                return False
+
+        verbose_res = subprocess.run(
+            ["/usr/bin/tar", "-tvf", str(payload_path)],
+            capture_output=True, text=True, timeout=300
+        )
+        if verbose_res.returncode != 0:
+            logging.error(f"tar verbose listing failed: {verbose_res.stderr.strip()}")
+            return False
+
+        resolved_dest = dest_dir.resolve()
+        verbose_lines = [line for line in verbose_res.stdout.splitlines() if line]
+        if len(verbose_lines) != len(entries):
+            logging.error("tar listing mismatch between -tf and -tvf")
+            return False
+
+        for entry, vline in zip(entries, verbose_lines):
+            mode_type = vline[0]
+            if mode_type in ("b", "c", "p"):
+                logging.error(f"Refusing special file in Payload: {entry}")
+                return False
+            if mode_type == "l":
+                marker = f" {entry} -> "
+                if marker not in vline:
+                    logging.error(f"Could not parse symlink target in Payload: {entry}")
+                    return False
+                link_target = vline.split(marker, 1)[1]
+                if not link_target or link_target.startswith(("/", "\\")):
+                    logging.error(f"Refusing absolute symlink in Payload: {entry} -> {link_target}")
+                    return False
+                link_parent = (resolved_dest / Path(*PurePosixPath(entry).parts)).parent
+                resolved_target = (link_parent / link_target).resolve(strict=False)
+                if resolved_target != resolved_dest and not resolved_target.is_relative_to(resolved_dest):
+                    logging.error(f"Refusing escaping symlink in Payload: {entry} -> {link_target}")
+                    return False
+            elif mode_type == "h":
+                marker = f" {entry} link to "
+                if marker not in vline:
+                    logging.error(f"Could not parse hardlink target in Payload: {entry}")
+                    return False
+                link_target = vline.split(marker, 1)[1]
+                if not cls._is_safe_relative_member(link_target, dest_dir):
+                    logging.error(f"Refusing escaping hardlink in Payload: {entry} -> {link_target}")
+                    return False
+
+        return True
+
+
+    def _install_via_manual_extraction(self, pkg_path: str, stage_dir: Path = None) -> bool:
         """
         Fallback installer using xar + tar to bypass the macOS restriction that
         prevents /usr/sbin/installer from installing an InstallAssistant.pkg whose
         version matches the running OS (returns 'The upgrade failed').
 
-        Unpacks the PKG with xar, locates the sub-package Payload, and extracts
-        it directly into /Applications.
+        Unpacks a verified Apple PKG inside a root-owned staging directory,
+        validates archive paths before extraction, and extracts Payload into /Applications.
 
         Parameters:
             pkg_path (str): Absolute path to InstallAssistant.pkg
+            stage_dir (Path): Optional existing root-owned staging directory holding pkg_path
 
         Returns:
             bool: True if successful, False otherwise
         """
-        import tempfile
-
         logging.info("Trying manual extraction fallback (xar + tar) for InstallAssistant.pkg")
 
-        work_dir = tempfile.mkdtemp()
-        try:
-            # Step 1: expand the flat PKG with xar
+        def _extract_staged(staged_pkg: Path, root_stage: Path) -> bool:
+            work_dir = root_stage / "expanded"
+            mkdir_res = subprocess_wrapper.run_as_root(
+                ["/bin/mkdir", "-m", "0755", str(work_dir)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+            if mkdir_res.returncode != 0:
+                logging.error("Failed to create root-owned extraction directory")
+                return False
+
+            if not self._validate_xar_entries(staged_pkg, work_dir):
+                return False
+
+            # Step 1: expand the verified flat PKG with xar into root-owned work_dir
             xar_result = subprocess_wrapper.run_as_root(
-                ["/usr/bin/xar", "-xf", pkg_path, "-C", work_dir],
+                ["/usr/bin/xar", "-xf", str(staged_pkg), "-C", str(work_dir)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
             if xar_result.returncode != 0:
@@ -85,11 +203,18 @@ class InstallerCreation():
 
             # Step 2: find the Payload file (may be nested inside a sub-package dir)
             payload_path = None
-            import os as _os
-            for root, dirs, files in _os.walk(work_dir):
+            resolved_work = work_dir.resolve()
+            for root, dirs, files in os.walk(work_dir, followlinks=False):
                 for name in files:
                     if name == "Payload":
-                        payload_path = Path(root) / name
+                        candidate = Path(root) / name
+                        if candidate.is_symlink():
+                            logging.error(f"Refusing symlink Payload at {candidate}")
+                            return False
+                        if not candidate.resolve(strict=True).is_relative_to(resolved_work):
+                            logging.error(f"Payload escapes extraction directory: {candidate}")
+                            return False
+                        payload_path = candidate
                         break
                 if payload_path:
                     break
@@ -100,37 +225,64 @@ class InstallerCreation():
 
             logging.info(f"Found Payload at: {payload_path}")
 
+            if not self._validate_tar_entries(payload_path, Path(APPLICATION_SEARCH_PATH)):
+                return False
+
             # Step 3: extract Payload into /Applications using tar
             tar_result = subprocess_wrapper.run_as_root(
-                ["/usr/bin/tar", "-xf", str(payload_path), "-C", "/Applications"],
+                ["/usr/bin/tar", "-xf", str(payload_path), "-C", APPLICATION_SEARCH_PATH],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
             if tar_result.returncode != 0:
                 logging.error(f"tar extraction failed: {tar_result.stderr.decode(errors='replace').strip()}")
                 return False
 
-        finally:
-            # Clean up the temp directory as root, since the files inside are root-owned
-            subprocess_wrapper.run_as_root(["/bin/rm", "-rf", work_dir])
+            logging.info("InstallAssistant manually extracted to /Applications")
+            return True
 
-        logging.info("InstallAssistant manually extracted to /Applications")
-        return True
+        if stage_dir is not None:
+            return _extract_staged(Path(pkg_path), stage_dir)
+
+        source_pkg = Path(pkg_path)
+        if source_pkg.is_symlink() or not source_pkg.is_file():
+            logging.error(f"Refusing invalid InstallAssistant.pkg path: {source_pkg}")
+            return False
+
+        try:
+            with utilities.root_owned_staging_dir("install-assistant-") as own_stage:
+                staged_pkg = own_stage / "InstallAssistant.pkg"
+                cp_res = subprocess_wrapper.run_as_root(
+                    ["/bin/cp", str(source_pkg), str(staged_pkg)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
+                if cp_res.returncode != 0:
+                    logging.error("Failed to stage InstallAssistant.pkg")
+                    return False
+                subprocess_wrapper.run_as_root(["/usr/sbin/chown", "root:wheel", str(staged_pkg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                subprocess_wrapper.run_as_root(["/bin/chmod", "0644", str(staged_pkg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if not utilities.verify_apple_pkg_signature(staged_pkg):
+                    return False
+                return _extract_staged(staged_pkg, own_stage)
+        except PermissionError as exc:
+            logging.error(f"Could not create root-owned staging directory: {exc}")
+            return False
 
 
     def install_macOS_installer(self, download_path: str) -> bool:
         """
-        Installs InstallAssistant.pkg
+        Installs InstallAssistant.pkg after staging it in a root-owned directory
+        and verifying its Apple Software Update package signature.
 
         Parameters:
-            download_path (str): Path to InstallAssistant.pkg
+            download_path (str): Directory containing InstallAssistant.pkg
 
         Returns:
             bool: True if successful, False otherwise
         """
 
         pkg_file = Path(download_path) / "InstallAssistant.pkg"
-        if not pkg_file.is_file():
-            logging.error(f"InstallAssistant.pkg not found at {pkg_file}")
+        if pkg_file.is_symlink() or not pkg_file.is_file():
+            logging.error(f"InstallAssistant.pkg not found or is a symlink at {pkg_file}")
             return False
 
         try:
@@ -149,85 +301,82 @@ class InstallerCreation():
             return False
 
         logging.info("Extracting macOS installer from InstallAssistant.pkg")
-        pkg_path = str(pkg_file)
-        result = subprocess_wrapper.run_as_root(
-            ["/usr/sbin/installer", "-pkg", pkg_path, "-target", "/"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        if result.returncode != 0:
-            stderr_text = result.stderr.decode(errors="replace").strip() if result.stderr else ""
-            logging.warning(
-                f"installer failed (exit {result.returncode}): {stderr_text or '(empty)'}. "
-                f"Trying manual extraction fallback..."
-            )
-            # On macOS 26 Tahoe (and when the running OS matches the installer version),
-            # /usr/sbin/installer returns 'The upgrade failed'. Fall back to manual extraction.
-            return self._install_via_manual_extraction(pkg_path)
+        try:
+            with utilities.root_owned_staging_dir("install-assistant-") as stage_dir:
+                staged_pkg = stage_dir / "InstallAssistant.pkg"
+                cp_res = subprocess_wrapper.run_as_root(
+                    ["/bin/cp", str(pkg_file), str(staged_pkg)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
+                if cp_res.returncode != 0:
+                    logging.error("Failed to stage InstallAssistant.pkg for installation")
+                    return False
+                subprocess_wrapper.run_as_root(["/usr/sbin/chown", "root:wheel", str(staged_pkg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                subprocess_wrapper.run_as_root(["/bin/chmod", "0644", str(staged_pkg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+                if not utilities.verify_apple_pkg_signature(staged_pkg):
+                    logging.error("Refusing to install InstallAssistant.pkg: Apple signature check failed")
+                    return False
+
+                result = subprocess_wrapper.run_as_root(
+                    ["/usr/sbin/installer", "-pkg", str(staged_pkg), "-target", "/"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
+                if result.returncode != 0:
+                    stderr_text = result.stderr.decode(errors="replace").strip() if result.stderr else ""
+                    logging.warning(
+                        f"installer failed (exit {result.returncode}): {stderr_text or '(empty)'}. "
+                        f"Trying manual extraction fallback..."
+                    )
+                    # On macOS 26 Tahoe (and when the running OS matches the installer version),
+                    # /usr/sbin/installer returns 'The upgrade failed'. Fall back to manual extraction.
+                    return self._install_via_manual_extraction(str(staged_pkg), stage_dir=stage_dir)
+        except PermissionError as exc:
+            logging.error(f"Could not stage InstallAssistant.pkg safely: {exc}")
+            return False
 
         logging.info("InstallAssistant installed")
         return True
 
 
-
-    def generate_installer_creation_script(self, tmp_location: str, installer_path: str, disk: str, partition: dict = None) -> bool:
+    def prepare_installer_creation_commands(self, installer_path: str, disk: str, partition: dict = None):
         """
-        Creates installer.sh to be piped to the elevated helper and run as admin
+        Prepare validated argv lists to erase the target volume and run createinstallmedia.
 
-        Script includes:
-        - Format provided disk as HFS+ GPT (or only the selected partition)
-        - Run createinstallmedia on the resulting volume
-
-        Implementing this into a single installer.sh script allows us to only call
-        the elevated helper once to avoid nagging the user about permissions
+        Avoids generating or executing a shell script from a user-writable temp
+        directory and never interpolates installer bundle paths into a shell.
 
         Parameters:
-            tmp_location (str): Path to temporary directory
-            installer_path (str): Path to InstallAssistant.pkg
+            installer_path (str): Path to 'Install macOS *.app'
             disk (str): Disk to install to (ex. /dev/disk4)
             partition (dict): Optional partition entry from list_disk_to_format().
-                              When set, only this partition is erased and the
-                              rest of the disk is left untouched.
 
         Returns:
-            bool: True if successful, False otherwise
+            tuple[list[str], list[str]] | None: (erase_argv, createinstallmedia_argv), or None on failure
         """
-
         erase_command = self._generate_erase_command(disk, partition)
         if erase_command is None:
-            return False
-
-        script_location = Path(tmp_location) / Path("Installer.sh")
+            return None
 
         prepared = self._prepare_createinstallmedia(installer_path)
         if prepared is None:
-            return False
+            return None
         createinstallmedia_path, extra_args = prepared
 
-        additional_args = ""
-        if extra_args:
-            additional_args = f" --applicationpath '{extra_args[1]}'"
-
-        if script_location.exists():
-            script_location.unlink()
-        script_location.touch()
-
-        with script_location.open("w") as script:
-            script.write(f'''#!/bin/bash
-erase_disk='{erase_command}'
-if $erase_disk; then
-    "{createinstallmedia_path}" --volume /Volumes/BridgePatcher-Installer --nointeraction{additional_args}
-fi
-            ''')
-        if Path(script_location).exists():
-            return True
-        return False
+        createinstallmedia_command = [
+            createinstallmedia_path,
+            "--volume", "/Volumes/BridgePatcher-Installer",
+            "--nointeraction",
+            *extra_args,
+        ]
+        return erase_command, createinstallmedia_command
 
 
     def _prepare_createinstallmedia(self, installer_path: str):
         """
         Copy the installer into our temp directory and verify createinstallmedia
 
-        Shared by USB installer creation (Installer.sh) and installer image (ISO) creation
+        Shared by USB installer creation and installer image (ISO) creation
 
         Parameters:
             installer_path (str): Path to 'Install macOS *.app'
@@ -259,7 +408,7 @@ fi
             space_available = utilities.get_free_space()
             space_needed = Path(ia_tmp).stat().st_size
             if space_available < space_needed:
-                logging.info("Not enough free space to create installer.sh")
+                logging.info("Not enough free space to prepare macOS installer")
                 logging.info(f"{utilities.human_fmt(space_available)} available, {utilities.human_fmt(space_needed)} required")
                 return None
 
@@ -292,19 +441,19 @@ fi
 
     def _generate_erase_command(self, disk: str, partition: dict = None):
         """
-        Build the diskutil command used to prepare the target for createinstallmedia
+        Build the diskutil argv list used to prepare the target for createinstallmedia
 
         - Whole disk: eraseDisk (new GPT + ESP + HFS+ volume)
         - Partition:  eraseVolume, or deleteContainer for APFS physical stores
                       (eraseVolume refuses to reformat an APFS container's backing partition)
 
-        Identifiers are validated strictly as the script is executed as root.
+        Identifiers are validated strictly as the command is executed as root.
         """
         if partition is None:
             if not re.fullmatch(r"/dev/disk[0-9]+", disk):
                 logging.error(f"Refusing to erase unexpected disk identifier: {disk}")
                 return None
-            return f"/usr/sbin/diskutil eraseDisk HFS+ BridgePatcher-Installer {disk}"
+            return ["/usr/sbin/diskutil", "eraseDisk", "HFS+", "BridgePatcher-Installer", disk]
 
         identifier = partition.get("identifier", "")
         if not re.fullmatch(r"disk[0-9]+s[0-9]+", identifier) or not identifier.startswith(disk[5:] + "s"):
@@ -312,8 +461,8 @@ fi
             return None
 
         if partition.get("content") == "Apple_APFS":
-            return f"/usr/sbin/diskutil apfs deleteContainer /dev/{identifier} BridgePatcher-Installer"
-        return f"/usr/sbin/diskutil eraseVolume HFS+ BridgePatcher-Installer /dev/{identifier}"
+            return ["/usr/sbin/diskutil", "apfs", "deleteContainer", f"/dev/{identifier}", "BridgePatcher-Installer"]
+        return ["/usr/sbin/diskutil", "eraseVolume", "HFS+", "BridgePatcher-Installer", f"/dev/{identifier}"]
 
 
     def _booted_physical_partitions(self) -> set:

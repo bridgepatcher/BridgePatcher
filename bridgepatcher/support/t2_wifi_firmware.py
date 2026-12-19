@@ -293,16 +293,24 @@ def verify_firmware_dir(subdir: str, firmware_dir: Path) -> FirmwareVerification
     return best_failure
 
 
-def resolve_target_root(target_root: Path) -> Path:
+def resolve_target_root(target_root: Path, require_mounted_volume: bool = True) -> Path:
     """
     Resolve a staging target root safely.
 
     For '/' returns Path('/'). For a mounted APFS System volume (e.g. /Volumes/Tahoe),
     automatically switches to its writable sibling Data volume (/Volumes/Tahoe - Data)
     when present so SSV is never touched.
+
+    When require_mounted_volume is True (default for privileged staging), targets
+    other than '/' must be an existing, non-symlink mounted volume under /Volumes/
+    so callers cannot direct privileged root file operations at arbitrary user-owned
+    directories.
     """
     if target_root == Path("/"):
         return Path("/")
+
+    if target_root.is_symlink():
+        raise ValueError(f"Refusing symlink target root: {target_root}")
 
     resolved = target_root.resolve()
     if resolved == Path("/"):
@@ -311,12 +319,21 @@ def resolve_target_root(target_root: Path) -> Path:
     if _is_within(resolved, Path("/System/Library")) or _is_within(resolved, Path("/usr/share")):
         raise ValueError(f"Refusing to stage firmware under protected system path: {resolved}")
 
+    if require_mounted_volume:
+        volumes_root = Path("/Volumes").resolve()
+        if resolved == volumes_root or not _is_within(resolved, volumes_root) or not os.path.ismount(resolved):
+            raise ValueError(
+                f"Refusing to stage firmware outside '/' or a mounted volume under /Volumes: {resolved}"
+            )
+
     sibling_data = resolved.parent / f"{resolved.name} - Data"
     is_system_vol = (resolved / "System/Library/CoreServices/SystemVersion.plist").is_file()
     if is_system_vol:
-        if sibling_data.is_dir():
-            logging.info(f"- Target {resolved} is a sealed System volume; targeting Data volume {sibling_data}")
-            return sibling_data.resolve()
+        if sibling_data.is_dir() and not sibling_data.is_symlink():
+            resolved_sibling = sibling_data.resolve()
+            if not require_mounted_volume or os.path.ismount(resolved_sibling):
+                logging.info(f"- Target {resolved} is a sealed System volume; targeting Data volume {sibling_data}")
+                return resolved_sibling
         if not os.access(resolved, os.W_OK):
             raise ValueError(
                 f"{resolved} is a read-only macOS System volume and its Data volume "
@@ -1274,6 +1291,99 @@ def discover_apple_ota_urls(subdir: str) -> list[tuple[str, str, str]]:
     return [(os_ver, build, url) for _, _, os_ver, build, url in candidates]
 
 
+def _parse_positive_int(raw: str | None) -> int:
+    if not raw:
+        return 0
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return 0
+    return max(0, value)
+
+
+def _probe_remote_ota_range(session: requests.Session, url: str) -> tuple[str, int]:
+    """
+    Resolve the final trusted Apple CDN URL and archive size, verifying HTTP byte-range
+    support. Uses a fast HEAD check when the server advertises Accept-Ranges: bytes and
+    Content-Length, and falls back to a 1-byte GET Range probe when mobile hotspots or
+    carrier proxies strip HEAD range headers (or reject HEAD with 405/501).
+    """
+    resolved_url = url
+    content_len = 0
+    try:
+        with session.head(url, timeout=_HTTP_TIMEOUT, allow_redirects=True) as head:
+            if head.status_code not in (405, 501):
+                head.raise_for_status()
+                if not _is_trusted_apple_ota_url(head.url):
+                    raise ValueError(f"Refused redirect to untrusted OTA URL: {head.url}")
+                resolved_url = head.url
+                content_len = _parse_positive_int(head.headers.get("Content-Length"))
+                accept_tokens = [tok.strip().lower() for tok in head.headers.get("Accept-Ranges", "").split(",")]
+                if content_len > 0 and "bytes" in accept_tokens:
+                    return resolved_url, content_len
+    except requests.RequestException as exc:
+        raise ValueError(f"Failed contacting Apple update CDN: {exc}") from exc
+
+    # HEAD omitted Accept-Ranges: bytes or Content-Length (common on phone hotspots /
+    # carrier proxies) or returned 405/501; verify actual 206 Partial Content support
+    # with a 1-byte probe without downloading the full archive.
+    try:
+        with session.get(
+            resolved_url,
+            headers={"Range": "bytes=0-0"},
+            timeout=_HTTP_TIMEOUT,
+            allow_redirects=True,
+            stream=True,
+        ) as probe:
+            if not _is_trusted_apple_ota_url(probe.url):
+                raise ValueError(f"Refused redirect to untrusted OTA URL: {probe.url}")
+            if probe.status_code != 206:
+                raise ValueError(
+                    f"Apple update CDN did not support byte-range requests (HTTP {probe.status_code}). "
+                    "Some phone hotspots or carrier proxies block partial downloads; try a standard Wi-Fi or wired network."
+                )
+
+            probe_cl = probe.headers.get("Content-Length")
+            if probe_cl is not None:
+                try:
+                    probe_cl_int: int | None = int(probe_cl.strip())
+                except ValueError:
+                    probe_cl_int = None
+                if probe_cl_int is not None and probe_cl_int > 1:
+                    raise ValueError("Apple update CDN returned more than 1 byte for a 1-byte Range probe.")
+
+            cr_match = re.match(
+                r"^\s*bytes\s+0-0/(\d+|\*)\s*$",
+                probe.headers.get("Content-Range", ""),
+                re.IGNORECASE,
+            )
+            if cr_match is None:
+                raise ValueError("Apple update CDN returned HTTP 206 without a valid Content-Range header.")
+
+            total_token = cr_match.group(1)
+            total_len = _parse_positive_int(total_token) if total_token != "*" else content_len
+            if total_len <= 0:
+                raise ValueError("Apple update CDN did not report archive Content-Length.")
+
+            sample = b""
+            for chunk in probe.iter_content(chunk_size=2):
+                if not chunk:
+                    continue
+                sample += chunk
+                if len(sample) > 1:
+                    raise ValueError("Apple update CDN returned more than 1 byte for a 1-byte Range probe.")
+            if len(sample) != 1:
+                raise ValueError("Apple update CDN returned an empty 1-byte Range probe response.")
+
+            logging.info(
+                f"- Apple CDN HEAD omitted Accept-Ranges/Content-Length; "
+                f"verified byte-range support via 1-byte Range probe ({total_len} bytes)"
+            )
+            return probe.url, total_len
+    except requests.RequestException as exc:
+        raise ValueError(f"Failed probing Apple update CDN byte-range support: {exc}") from exc
+
+
 def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path) -> tuple[Path, int]:
     """
     Extract usr/share/firmware/wifi/<subdir> directly from an official Apple OTA .zip URL
@@ -1289,19 +1399,7 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
 
     with requests.Session() as meta_sess:
         meta_sess.headers["User-Agent"] = network_handler.USER_AGENT
-        try:
-            head = meta_sess.head(url, timeout=_HTTP_TIMEOUT, allow_redirects=True)
-            head.raise_for_status()
-        except requests.RequestException as exc:
-            raise ValueError(f"Failed contacting Apple update CDN: {exc}") from exc
-        if not _is_trusted_apple_ota_url(head.url):
-            raise ValueError(f"Refused redirect to untrusted OTA URL: {head.url}")
-        resolved_url = head.url
-        content_len = int(head.headers.get("Content-Length") or 0)
-        if content_len <= 0:
-            raise ValueError("Apple update CDN did not report archive Content-Length.")
-        if head.headers.get("Accept-Ranges", "").lower() != "bytes":
-            raise ValueError("Apple update CDN did not advertise byte-range support.")
+        resolved_url, content_len = _probe_remote_ota_range(meta_sess, url)
 
         rfh = _HttpRangeFile(meta_sess, resolved_url, content_len)
         with zipfile.ZipFile(rfh, "r") as zf:
@@ -1544,7 +1642,7 @@ def stage_firmware(
         return False, f"Refusing to stage {chip} firmware: {hardware_message}"
 
     try:
-        resolved_target = resolve_target_root(target_root)
+        resolved_target = resolve_target_root(target_root, require_mounted_volume=use_root)
         dest_root = resolved_target / LOCAL_WIFI_FIRMWARE_ROOT
         dest_dir = dest_root / subdir
         _validate_dest_parent(resolved_target, dest_dir)
@@ -1653,37 +1751,65 @@ def stage_firmware(
                     if item.is_file():
                         os.chmod(item, 0o644)
             else:
-                # Use only tools in the Privileged Helper Tool allowlist (/bin/mkdir,
-                # /bin/chmod, /bin/rm, /bin/cp, /usr/sbin/chown) and batch file chmods
-                # into a single invocation so fallback authorization prompts stay minimal.
-                manifest_files = [str(dest_dir / filename) for filename in sorted(matched_manifest)]
-                commands: list[list[str]] = []
-                if not dest_root.is_dir():
-                    commands.append(["/bin/mkdir", "-p", str(dest_root)])
-                    commands.append(["/bin/chmod", "0755", str(dest_root)])
-                if dest_dir.exists() or dest_dir.is_symlink():
-                    commands.append(["/bin/rm", "-rf", str(dest_dir)])
-                commands.extend([
-                    ["/bin/cp", "-R", str(staging_dir), str(dest_dir)],
-                    ["/usr/sbin/chown", "-R", "root:wheel", str(dest_dir)],
-                    ["/bin/chmod", "0755", str(dest_dir)],
-                    ["/bin/chmod", "0644", *manifest_files],
-                ])
-                for cmd in commands:
-                    res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                    if res.returncode != 0:
-                        subprocess_wrapper.log(res)
-                        raw_out = res.stdout
-                        if isinstance(raw_out, bytes):
-                            raw_out = raw_out.decode(errors="replace")
-                        if raw_out and "User canceled" in raw_out:
-                            return False, "Administrator authorization was canceled; firmware was not staged."
-                        return False, f"Failed while staging {subdir} into {dest_dir} (command: {cmd[0]})."
+                # Stage into a root-owned 0755 directory and re-verify before copying
+                # into dest_dir so another process of the same user cannot swap files
+                # between verification and the privileged install.
+                with utilities.root_owned_staging_dir("t2-wifi-") as root_stage:
+                    root_staged_dir = root_stage / subdir
+                    stage_commands = [
+                        ["/bin/cp", "-RP", str(staging_dir), str(root_staged_dir)],
+                        ["/usr/sbin/chown", "-R", "root:wheel", str(root_staged_dir)],
+                        ["/bin/chmod", "0755", str(root_staged_dir)],
+                    ]
+                    for cmd in stage_commands:
+                        res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                        if res.returncode != 0:
+                            subprocess_wrapper.log(res)
+                            raw_out = res.stdout.decode(errors="replace") if isinstance(res.stdout, bytes) else res.stdout
+                            if raw_out and "User canceled" in raw_out:
+                                return False, "Administrator authorization was canceled; firmware was not staged."
+                            return False, f"Failed while staging {subdir} into root staging directory (command: {cmd[0]})."
+
+                    staged_check = verify_firmware_dir(subdir, root_staged_dir)
+                    if not staged_check.ok:
+                        return False, f"Root staging verification failed for {subdir}: {'; '.join(staged_check.errors[:5])}"
+
+                    _validate_dest_parent(resolved_target, dest_dir)
+                    manifest_files = [str(dest_dir / filename) for filename in sorted(matched_manifest)]
+                    commands: list[list[str]] = []
+                    if not dest_root.is_dir():
+                        commands.append(["/bin/mkdir", "-p", str(dest_root)])
+                        commands.append(["/bin/chmod", "0755", str(dest_root)])
+                    if dest_dir.exists() or dest_dir.is_symlink():
+                        commands.append(["/bin/rm", "-rf", str(dest_dir)])
+                    commands.extend([
+                        ["/bin/cp", "-RP", str(root_staged_dir), str(dest_dir)],
+                        ["/usr/sbin/chown", "-R", "root:wheel", str(dest_dir)],
+                        ["/bin/chmod", "0755", str(dest_dir)],
+                        ["/bin/chmod", "0644", *manifest_files],
+                    ])
+                    for cmd in commands:
+                        res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                        if res.returncode != 0:
+                            subprocess_wrapper.log(res)
+                            raw_out = res.stdout
+                            if isinstance(raw_out, bytes):
+                                raw_out = raw_out.decode(errors="replace")
+                            if raw_out and "User canceled" in raw_out:
+                                return False, "Administrator authorization was canceled; firmware was not staged."
+                            return False, f"Failed while staging {subdir} into {dest_dir} (command: {cmd[0]})."
     except (ValueError, OSError) as exc:
         return False, f"Failed while staging {subdir} into {dest_dir}: {exc}"
 
     post_dest = verify_firmware_dir(subdir, dest_dir)
     if not post_dest.ok:
+        if use_root and os.geteuid() != 0:
+            subprocess_wrapper.run_as_root(["/bin/rm", "-rf", str(dest_dir)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        elif dest_dir.exists() or dest_dir.is_symlink():
+            if dest_dir.is_symlink() or dest_dir.is_file():
+                dest_dir.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(dest_dir, ignore_errors=True)
         return False, f"Post-stage verification failed for {dest_dir}: {'; '.join(post_dest.errors[:5])}"
 
     rev_suffix = f" ({post_dest.revision})" if post_dest.revision and post_dest.revision != "default" else ""

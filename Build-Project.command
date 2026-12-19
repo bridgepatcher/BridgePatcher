@@ -736,7 +736,7 @@ def main() -> None:
         # 1. Assets
         if (args.run_as_individual_steps is False) or (args.run_as_individual_steps and args.prepare_assets):
             status = f"[1/{TOTAL_STEPS}] Generating disk images"
-            disk_images.GenerateDiskImages(args.reset_dmg_cache).generate()
+            disk_images.GenerateDiskImages(args.reset_dmg_cache, signing_identity=application_signing_identity).generate()
 
         # 2. Application
         if (args.run_as_individual_steps is False) or (args.run_as_individual_steps and args.prepare_application):

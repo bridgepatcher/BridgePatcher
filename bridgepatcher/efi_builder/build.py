@@ -6,7 +6,6 @@ import copy
 import pickle
 import shutil
 import logging
-import zipfile
 import plistlib
 import sys
 import webbrowser
@@ -152,7 +151,11 @@ class BuildOpenCore:
                     "SyncRuntimePermissions": False,
                     "DevirtualiseMmio": False,
                     "ProtectSecureBoot": True,
-                    "ForceBooterSignature": True,
+                    # Do not shim Mac EFI hibernation wake on T2 Macs: LauncherPath=Default
+                    # hashes \EFI\OC\OpenCore.efi (626 KB), mismatching the 24 KB Bootstrap
+                    # shim booted via Option -> EFI Boot / bless, and T2 hibernation wake
+                    # is explicitly disabled below (#1081).
+                    "ForceBooterSignature": False,
                 })
                 # T2 defaults to native SMBIOS pass-through. smbios.BuildSMBIOS.set_smbios()
                 # enables PlatformInfo updates only when a spoof mode or custom serial is
@@ -186,6 +189,15 @@ class BuildOpenCore:
                     # RMRRs and SEPM/BCE/ADIO/ANS2 require AppleVTD DMA once the iGPU loads.
                     "DisableIoMapperMapping": False,
                 })
+                self.config.setdefault("Misc", {}).setdefault("Boot", {}).update({
+                    # Real Mac EFI manages hibernation itself; with HibernateMode=Auto,
+                    # OpenCore's OcActivateHibernateWake synthesizes volatile boot-signature
+                    # and boot-image-key from RTC even when waking via Option -> EFI Boot or
+                    # after battery drain (when SMC HBKP is cleared), pushing Tahoe boot.efi
+                    # CheckHibernate into FND.2 dehibernation (#1081).
+                    "HibernateMode": "None",
+                    "HibernateSkipsPicker": False,
+                })
                 self.config.setdefault("Misc", {}).setdefault("Security", {})["SecureBootModel"] = "Disabled"
                 self.config.setdefault("UEFI", {}).setdefault("ProtocolOverrides", {})["DataHub"] = False
                 self.config.setdefault("UEFI", {}).setdefault("APFS", {})["EnableJumpstart"] = False
@@ -207,7 +219,21 @@ class BuildOpenCore:
                 if "7C436110-AB2A-4BBB-A880-FE41995C9F82" not in self.config["NVRAM"]["Delete"]:
                     self.config["NVRAM"]["Delete"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"] = []
 
-                for target_arg in ["boot-args", "csr-active-config", "amfi-allow-arguments"]:
+                # Clear legacy boot variables and any stale macOS hibernation state before
+                # boot.efi runs: with HibernateMode=None alone, a leftover boot-image without
+                # boot-signature/boot-image-key makes boot.efi CheckHibernate hit #[EB|H:FAIL]
+                # -> #[EB|STOP] 0x1C (forced cold reboot). Deleting all four keys ensures
+                # CheckHibernate sees r12 == 0 (#[EB|H:NOT]) and cold-boots cleanly on the
+                # first pass (#1081).
+                for target_arg in [
+                    "boot-args",
+                    "csr-active-config",
+                    "amfi-allow-arguments",
+                    "boot-image",
+                    "boot-image-key",
+                    "boot-signature",
+                    "IOHibernateRTCVariables",
+                ]:
                     if target_arg not in self.config["NVRAM"]["Delete"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]:
                         self.config["NVRAM"]["Delete"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"].append(target_arg)
 
@@ -343,7 +369,7 @@ class BuildOpenCore:
             raise FileNotFoundError(f"OpenCore payload missing: {self.constants.opencore_zip_source}")
         logging.info(f"- Using OpenCore payload {self.constants.opencore_zip_name} ({'T2' if self.constants.opencore_build_for_t2 else 'non-T2'} target)")
         shutil.copy(self.constants.opencore_zip_source, self.constants.build_path)
-        zipfile.ZipFile(self.constants.opencore_zip_copied).extractall(self.constants.build_path)
+        utilities.safe_extract_zip(Path(self.constants.opencore_zip_copied), Path(self.constants.build_path))
 
         if staging_folder != Path(self.constants.opencore_release_folder):
             staging_folder.rename(self.constants.opencore_release_folder)

@@ -363,7 +363,7 @@ class macOSInstallerDownloadFrame(wx.Frame):
             self._validate_installer(expected_checksum, download_obj.checksum)
 
     def _validate_installer(self, expected_checksum: str, calculated_checksum: str) -> None:
-        if expected_checksum != calculated_checksum:
+        if not expected_checksum or not calculated_checksum or expected_checksum.lower() != calculated_checksum.lower():
             logging.error(f"Checksum validation failed: Expected {expected_checksum}, got {calculated_checksum}")
             wx.MessageBox("Checksum validation failed!\n\nThis generally happens when downloading on unstable connections such as WiFi or cellular.\n\nPlease try redownloading again on a stable connection (ie. Ethernet)", "Corrupted Installer!", wx.OK | wx.ICON_ERROR)
             self.on_return_to_main_menu()

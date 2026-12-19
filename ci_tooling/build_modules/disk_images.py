@@ -3,7 +3,9 @@ disk_images.py: Fetch and generate disk images (Universal-Binaries.dmg, payloads
 """
 
 import os
+import shutil
 import hashlib
+import tempfile
 import subprocess
 import rich
 from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
@@ -13,17 +15,27 @@ from bridgepatcher import constants
 from bridgepatcher.datasets import patcher_support_pkg_data
 from bridgepatcher.support import network_handler, subprocess_wrapper
 
+from .sign_notarize import SignAndNotarize
+
 class GenerateDiskImages:
 
     # Smallest size (bytes) a downloaded resource can plausibly have.
     # Anything below this is an error page or a truncated transfer, not a disk image.
     MINIMUM_RESOURCE_SIZE: int = 1024 * 1024  # 1 MB
 
-    def __init__(self, reset_dmg_cache: bool = False) -> None:
+    # Payload tools the Privileged Helper Tool runs as root. It only runs them if they are
+    # signed with the exact certificate the helper itself is signed with
+    # (isPinnedSignedBinary() in ci_tooling/privileged_helper_tool/main.m).
+    PINNED_PAYLOAD_TOOLS: tuple = (
+        Path("payloads/Tools/RSRRepair"),
+    )
+
+    def __init__(self, reset_dmg_cache: bool = False, signing_identity: str | None = None) -> None:
         """
         Initialize
         """
         self.reset_dmg_cache = reset_dmg_cache
+        self.signing_identity = signing_identity
 
     def _detach_mounts_under(self, path: Path) -> None:
         """
@@ -111,7 +123,9 @@ class GenerateDiskImages:
         """
 
         if Path("./payloads.dmg").exists():
-            if self.reset_dmg_cache is False:
+            # A cached image may hold the tools unsigned or signed with another certificate,
+            # which the helper would refuse. Regenerating is quick (the folder is small).
+            if self.reset_dmg_cache is False and self.signing_identity is None:
                 rich.print("- payloads.dmg already exists, skipping creation")
                 return
 
@@ -289,6 +303,52 @@ class GenerateDiskImages:
 
             rich.print(f"[green]- Downloaded {resource} ({resource_size / (1024 * 1024):.1f} MB, SHA256 verified)[/green]")
 
+    def _sign_pinned_payload_tools(self) -> Path | None:
+        """
+        Sign the payload tools the Privileged Helper Tool runs (PINNED_PAYLOAD_TOOLS)
+        with the app's signing identity, before they go into payloads.dmg
+
+        The copies in the repository are ad-hoc signed, so the helper refused every
+        'RSRRepair --install' with BRIDGEPATCHER_PHT_ERROR_COMMAND_NOT_ALLOWED.
+        Signing with the hardened runtime and without entitlements also drops the
+        get-task-allow entitlement of the ad-hoc signature.
+
+        The originals are backed up and put back by _restore_pinned_payload_tools(),
+        so the tracked files stay unchanged. Returns the backup directory, or None
+        if nothing was signed (no signing identity: the helper refuses the tools
+        anyway, as it refuses the unsigned app).
+        """
+        if not self.signing_identity:
+            rich.print("[yellow]- No signing identity, payload tools stay unsigned (the helper tool will refuse RSRRepair)[/yellow]")
+            return None
+
+        backup_dir = Path(tempfile.mkdtemp(prefix="bridgepatcher-payload-tools-"))
+        try:
+            for tool in self.PINNED_PAYLOAD_TOOLS:
+                if not tool.is_file():
+                    raise FileNotFoundError(f"Payload tool missing: {tool}")
+                shutil.copy2(tool, backup_dir / tool.name)
+                SignAndNotarize(
+                    path=tool,
+                    signing_identity=self.signing_identity,
+                ).sign_and_notarize()
+        except Exception:
+            self._restore_pinned_payload_tools(backup_dir)
+            raise
+        return backup_dir
+
+    def _restore_pinned_payload_tools(self, backup_dir: Path | None) -> None:
+        """
+        Put back the original payload tools saved by _sign_pinned_payload_tools()
+        """
+        if backup_dir is None:
+            return
+        for tool in self.PINNED_PAYLOAD_TOOLS:
+            original = backup_dir / tool.name
+            if original.is_file():
+                shutil.copy2(original, tool)
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
     @staticmethod
     def _sha256_of_file(path: Path) -> str:
         digest = hashlib.sha256()
@@ -307,11 +367,17 @@ class GenerateDiskImages:
         except Exception as e:
             rich.print("[red] Deleting the extra binaries failed unexpectedly.[/red]")
             return
+        # Not caught: an image with tools the helper refuses would break RSRRepair again
+        # without anyone noticing, so a signing failure has to stop the build.
+        backup_dir = self._sign_pinned_payload_tools()
         try:
-            self._generate_payloads_dmg()
-        except Exception as e:
-            rich.print("[red] Generating the necessary dmg files have failed unexpectedly.[/red]")
-            return
+            try:
+                self._generate_payloads_dmg()
+            except Exception as e:
+                rich.print("[red] Generating the necessary dmg files have failed unexpectedly.[/red]")
+                return
+        finally:
+            self._restore_pinned_payload_tools(backup_dir)
         try:
             self._download_resources()
         except Exception as e:

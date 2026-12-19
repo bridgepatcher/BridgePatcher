@@ -48,6 +48,16 @@ keystore stuck or panic the Mac (which then halts until a forced power-off):
                              below 25.0.0); there older versions hung AppleKeyStore
   t2tahoefixup-known-panic   the EFI ships a version with a known kernel panic
 
+Stale macOS hibernation state on T2 Macs can push Tahoe's boot.efi into a
+broken dehibernation path or a forced cold reboot (#1081):
+
+  t2-hibernate-mode          HibernateMode is not None or HibernateSkipsPicker
+                             is not False
+  t2-force-booter-signature  ForceBooterSignature is True on a T2 target
+  t2-hibernate-nvram-delete  NVRAM > Delete > Apple GUID omits boot-image,
+                             boot-image-key, boot-signature, or
+                             IOHibernateRTCVariables
+
 Memory errors in T2TahoeFixup's code are covered by check_t2tahoefixup_panics.py,
 and its board lists by check_t2tahoefixup.py. Bugs in the kext itself have to be
 fixed in cook0001/T2TahoeFixup.
@@ -87,6 +97,7 @@ from pathlib import Path, PurePosixPath
 CASES = ["default", "debug-options"]
 
 APPLE_NVRAM_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
+T2_HIBERNATE_DELETE_KEYS = ("boot-image", "boot-image-key", "boot-signature", "IOHibernateRTCVariables")
 DB_REBOOT_ALWAYS = 0x100000
 SHUTDOWN_FIX     = "T2ShutdownFix.efi"
 OPEN_RUNTIME     = "OpenRuntime.efi"
@@ -289,6 +300,49 @@ def _load_order(drivers: list) -> list:
             [d.get("Path") for d in drivers if d.get("LoadEarly") is not True])
 
 
+def _check_t2_hibernate(case: str, model: str, config: dict) -> list:
+    """
+    Verify T2 EFI configs discard stale hibernation state cleanly (#1081).
+    """
+    if case != "default":
+        return []
+    problems = []
+    boot = config.get("Misc", {}).get("Boot", {})
+    quirks = config.get("Booter", {}).get("Quirks", {})
+    delete_apple = set(config.get("NVRAM", {}).get("Delete", {}).get(APPLE_NVRAM_UUID, []) or [])
+
+    if boot.get("HibernateMode") != "None" or boot.get("HibernateSkipsPicker") is not False:
+        problems.append(_problem(
+            case,
+            model,
+            "t2-hibernate-mode",
+            f"Misc > Boot has HibernateMode={boot.get('HibernateMode')!r}, "
+            f"HibernateSkipsPicker={boot.get('HibernateSkipsPicker')!r}: on T2 MacBooks, "
+            "HibernateMode=Auto synthesizes volatile boot-signature/boot-image-key from RTC "
+            "even after SMC HBKP is cleared, pushing boot.efi into broken dehibernation (#1081)",
+        ))
+    if quirks.get("ForceBooterSignature") is True:
+        problems.append(_problem(
+            case,
+            model,
+            "t2-force-booter-signature",
+            "Booter > Quirks > ForceBooterSignature is True on a T2 target while hibernation "
+            "wake is disabled (and LauncherPath=Default hashes OpenCore.efi rather than the "
+            "24 KB boot.efi/BOOTx64.efi shim)",
+        ))
+    missing_delete = [k for k in T2_HIBERNATE_DELETE_KEYS if k not in delete_apple]
+    if missing_delete:
+        problems.append(_problem(
+            case,
+            model,
+            "t2-hibernate-nvram-delete",
+            f"NVRAM > Delete > {APPLE_NVRAM_UUID} is missing {', '.join(missing_delete)}: "
+            "with HibernateMode=None alone, a leftover boot-image triggers boot.efi "
+            "#[EB|H:FAIL] -> #[EB|STOP] 0x1C (forced cold reboot) (#1081)",
+        ))
+    return problems
+
+
 def _check_config(case: str, model: str, config: dict, drivers_dir: Path) -> list:
     problems = []
 
@@ -299,6 +353,7 @@ def _check_config(case: str, model: str, config: dict, drivers_dir: Path) -> lis
             "halts until a forced power-off, which wedges the T2 keystore so the next boot panics with "
             "'sks request timeout' as well"))
 
+    problems.extend(_check_t2_hibernate(case, model, config))
     problems.extend(_check_t2tahoefixup(case, model, config, boot_args, drivers_dir.parent / "Kexts"))
 
     if case != "default":

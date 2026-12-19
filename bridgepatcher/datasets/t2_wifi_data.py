@@ -8,7 +8,7 @@ Tracking issue: https://github.com/bridgepatcher/BridgePatcher/issues/1020
 
 # Hardware-verified on macOS Tahoe 26.7.3 (SSV intact):
 # - BCM4355 (C-4355__s-C1): MacBookAir8,1 / MacBookAir8,2 (verified on MacBookAir8,2)
-# - BCM4377b (C-4377__s-B3): MacBookPro15,4 / MacBookPro16,3 / MacBookAir9,1 (verified on MacBookAir9,1)
+# - BCM4377b (C-4377__s-B3): MacBookPro15,4 / MacBookPro16,3 / MacBookAir9,1 (verified on MacBookAir9,1 and MacBookPro15,4)
 # Maps model -> (chip_name, firmware_subdir)
 T2_DROPPED_WIFI_VERIFIED_MODELS: dict[str, tuple[str, str]] = {
     "MacBookAir8,1":  ("BCM4355",  "C-4355__s-C1"),

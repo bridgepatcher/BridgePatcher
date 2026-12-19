@@ -51,7 +51,7 @@ class BuildWirelessNetworking:
         - BCM4355 (MacBookAir8,1 / MacBookAir8,2): hardware-verified on MacBookAir8,2;
           injects T2WLANInjector.kext + T2WLANHashstore.kext (MinKernel 25.0.0).
         - BCM4377b (MacBookPro15,4 / MacBookPro16,3 / MacBookAir9,1): hardware-verified
-          on MacBookAir9,1 using Sequoia 15.7.7 (24G720) C-4377__s-B3 donor firmware;
+          on MacBookAir9,1 and MacBookPro15,4 using Sequoia 15.7.7 (24G720) C-4377__s-B3 donor firmware;
           injects T2WLANInjector.kext + T2WLANHashstore.kext (MinKernel 25.0.0).
         """
         spec = t2_wifi_firmware.get_model_wifi_spec(self.model)

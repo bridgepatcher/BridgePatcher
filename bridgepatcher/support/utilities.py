@@ -6,18 +6,22 @@ import os
 import re
 import sys
 import math
+import stat
 import atexit
 import shutil
 import logging
+import secrets
+import zipfile
 import argparse
 import binascii
 import plistlib
+import contextlib
 import subprocess
 import ctypes
 import fcntl
 import py_sip_xnu
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .. import constants
 
@@ -106,6 +110,79 @@ def is_t2_mac(model: str, global_constants=None) -> bool:
     global_constants is kept only for call-site compatibility.
     """
     return model in model_array.T2Macs
+
+
+def outdated_host_os_warning(global_constants) -> tuple:
+    """
+    Warn when this Mac runs a macOS older than the last version Apple supports on it.
+
+    Only checks the Mac BridgePatcher is running on: when building for another
+    model (Change Model / --model), the host's macOS says nothing about the target,
+    so no warning is returned. Models Apple still supports (Max OS Supported is
+    max_os) have no "last supported" version and are skipped too.
+
+    On unsupported T2 Macs the message also explains that a Tahoe installation
+    does not update the T2 bridgeOS firmware.
+
+    Returns:
+        tuple: (message, App Store link or None). message is "" when there is
+               nothing to warn about.
+    """
+    from ..datasets import os_data, smbios_data
+
+    # Hackintoshes match a real model's SMBIOS, but none of this advice applies to them
+    if getattr(global_constants, "host_is_hackintosh", False):
+        return ("", None)
+
+    computer = global_constants.computer
+    real_model = getattr(computer, "real_model", None)
+    custom_model = global_constants.custom_model
+
+    if custom_model and custom_model != real_model:
+        return ("", None)
+    if real_model not in smbios_data.smbios_dictionary:
+        return ("", None)
+
+    last_supported = smbios_data.smbios_dictionary[real_model]["Max OS Supported"]
+    detected_os = global_constants.detected_os
+    if last_supported == os_data.os_data.max_os or not detected_os or detected_os >= last_supported:
+        return ("", None)
+
+    last_name = f"macOS {os_data.os_conversion.convert_kernel_to_marketing_name(last_supported)} {os_data.os_conversion.kernel_to_os(last_supported)}"
+    current_name = f"macOS {os_data.os_conversion.convert_kernel_to_marketing_name(detected_os)} {os_data.os_conversion.kernel_to_os(detected_os)}"
+    app_store_link = os_data.app_store_installer_links.get(last_supported)
+
+    message = (
+        f"This Mac ({real_model}) is running {current_name}, but the last macOS version Apple "
+        f"officially supports on it is {last_name}.\n\n"
+        f"Updating natively to {last_name} first is recommended: it brings the latest firmware "
+        f"and security updates that newer macOS versions expect."
+    )
+
+    # BridgePatcher's own installer download covers Big Sur and newer; on old
+    # hosts the App Store can fail because of outdated root certificates
+    if last_supported >= os_data.os_data.big_sur:
+        message += (
+            f"\n\nIf the App Store can't download {last_name} on this Mac, use "
+            "Create macOS Installer in the main menu instead."
+        )
+
+    if is_t2_mac(real_model):
+        message += (
+            "\n\nBefore you start - update T2 bridgeOS firmware\n\n"
+            "Unsupported T2 Macs do not receive T2 bridgeOS (iBridge) firmware updates during a "
+            "macOS Tahoe installation. If your Mac is coming directly from an older macOS version "
+            f"(such as {current_name}), running Tahoe on an outdated "
+            "bridgeOS can break GUI password prompts, System Settings / iCloud sign-in, Touch ID, "
+            "and iPhone Mirroring (even when login and Terminal sudo still work).\n\n"
+            "Check your current T2 firmware version in Terminal with "
+            "'system_profiler SPiBridgeDataType'. Before installing macOS Tahoe, update your T2 "
+            f"firmware to the latest release by installing or updating natively to {last_name} "
+            "first (for example via Option + Command + R Internet Recovery), or by running a "
+            "DFU Revive / Restore from a second Mac."
+        )
+
+    return (message, app_store_link)
 
 
 def macpro71_has_patchable_pcie_expansion(computer) -> bool:
@@ -1084,3 +1161,130 @@ def gui_running() -> bool:
         # Closing also releases the lock if we got it
         os.close(lock_file)
     return False
+
+
+def validate_zip_members(zip_path: Path, dest_dir: Path) -> None:
+    """
+    Validate all entries in a ZIP archive before extraction.
+
+    Rejects absolute paths, parent-directory traversal ('..'), Windows drive
+    prefixes/backslashes, symlink entries, and any resolved path escaping dest_dir.
+    """
+    resolved_dest = Path(dest_dir).resolve()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if not name or "\x00" in name:
+                raise ValueError(f"Invalid archive member name in {zip_path.name}: {name!r}")
+            if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
+                raise ValueError(f"Refusing symlink entry in archive {zip_path.name}: {name}")
+            if name.startswith(("/", "\\")) or "\\" in name:
+                raise ValueError(f"Refusing unsafe path in archive {zip_path.name}: {name}")
+            parts = PurePosixPath(name).parts
+            if not parts or any(part == ".." for part in parts):
+                raise ValueError(f"Refusing traversal path in archive {zip_path.name}: {name}")
+            target = (resolved_dest / Path(*parts)).resolve(strict=False)
+            if target != resolved_dest and not target.is_relative_to(resolved_dest):
+                raise ValueError(f"Archive entry escapes destination directory: {name}")
+
+
+def safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
+    """
+    Validate every member of zip_path and extract into dest_dir.
+    """
+    zip_path = Path(zip_path)
+    dest_dir = Path(dest_dir)
+    validate_zip_members(zip_path, dest_dir)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(dest_dir)
+
+
+def verify_apple_pkg_signature(pkg_path: Path) -> bool:
+    """
+    Verify that pkg_path is a regular file (not a symlink) carrying a valid
+    Apple Software Update / Apple Root CA installer signature.
+    """
+    pkg_path = Path(pkg_path)
+    if pkg_path.is_symlink() or not pkg_path.is_file():
+        logging.error(f"Refusing package that is missing or a symlink: {pkg_path}")
+        return False
+
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/pkgutil", "--check-signature", str(pkg_path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.error(f"Failed to verify signature of {pkg_path.name}: {exc}")
+        return False
+
+    output = f"{result.stdout or ''}\n{result.stderr or ''}"
+    if result.returncode != 0:
+        logging.error(f"Package signature check failed for {pkg_path.name}: {output.strip()}")
+        return False
+
+    is_apple_software = "Status: signed Apple Software" in output
+    is_apple_dev_id = (
+        "Status: signed by a developer certificate issued by Apple for distribution" in output
+        and "1. Developer ID Installer: Apple Inc." in output
+    )
+    if not (is_apple_software or is_apple_dev_id) or "Apple Root CA" not in output:
+        logging.error(f"Package is not signed by Apple: {pkg_path.name}")
+        return False
+
+    return True
+
+
+@contextlib.contextmanager
+def root_owned_staging_dir(prefix: str = "stage-"):
+    """
+    Create a unique root:wheel 0755 staging directory under system_lock.STATE_DIRECTORY.
+
+    Files copied into this directory cannot be modified, unlinked, or replaced with
+    symlinks by non-root processes, closing same-user TOCTOU windows between
+    verification (SHA-256 / pkgutil signature) and privileged execution.
+    """
+    from . import subprocess_wrapper, system_lock
+
+    state_dir = Path(system_lock.STATE_DIRECTORY)
+    if state_dir.exists() or state_dir.is_symlink():
+        if not system_lock.path_is_root_only(state_dir):
+            raise PermissionError(f"State directory is not root-only: {state_dir}")
+    else:
+        for cmd in (
+            ["/bin/mkdir", "-p", str(state_dir)],
+            ["/usr/sbin/chown", "root:wheel", str(state_dir)],
+            ["/bin/chmod", "755", str(state_dir)],
+        ):
+            res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if res.returncode != 0:
+                raise PermissionError(f"Failed to initialize root state directory: {state_dir}")
+        if not system_lock.path_is_root_only(state_dir):
+            raise PermissionError(f"State directory is not root-only after creation: {state_dir}")
+
+    safe_prefix = re.sub(r"[^A-Za-z0-9._-]", "_", prefix) or "stage-"
+    staging_dir = state_dir / f"{safe_prefix}{secrets.token_hex(12)}"
+    created = False
+    try:
+        for cmd in (
+            ["/bin/mkdir", "-m", "0755", str(staging_dir)],
+            ["/usr/sbin/chown", "root:wheel", str(staging_dir)],
+            ["/bin/chmod", "0755", str(staging_dir)],
+        ):
+            res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if res.returncode != 0:
+                raise PermissionError(f"Failed to create root staging directory: {staging_dir}")
+            if cmd[0] == "/bin/mkdir":
+                created = True
+        if not system_lock.path_is_root_only(staging_dir):
+            raise PermissionError(f"Staging directory is not root-only: {staging_dir}")
+        yield staging_dir
+    finally:
+        if created or staging_dir.exists() or staging_dir.is_symlink():
+            subprocess_wrapper.run_as_root(
+                ["/bin/rm", "-rf", str(staging_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )

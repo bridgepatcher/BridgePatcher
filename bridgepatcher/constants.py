@@ -529,10 +529,6 @@ class Constants:
     def link_rate_driver_path(self):
         return self.payload_path / Path("Drivers/FixPCIeLinkRate.efi")
 
-    @property
-    def installer_sh_path(self):
-        return self.payload_path / Path("Installer.sh")
-
     # Kexts
     @property
     def payload_kexts_path(self):

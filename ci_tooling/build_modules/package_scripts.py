@@ -217,22 +217,23 @@ class ZSHFunctions:
         _script += "function _removeFile() {\n"
         _script += "    local file=$1\n\n"
 
-        _script += "    if [[ ! -e $file ]]; then\n"
-        _script += "        # Check if file is a symbolic link\n"
-        _script += "        if [[ -L $file ]]; then\n"
-        _script += "            echo \"Removing symbolic link: $file\"\n"
-        _script += "            /bin/rm -f $file\n"
-        _script += "        fi\n"
+        _script += "    if [[ -L \"$file\" ]]; then\n"
+        _script += "        echo \"Removing symbolic link: $file\"\n"
+        _script += "        /bin/rm -f \"$file\"\n"
+        _script += "        return\n"
+        _script += "    fi\n\n"
+
+        _script += "    if [[ ! -e \"$file\" ]]; then\n"
         _script += "        return\n"
         _script += "    fi\n\n"
 
         _script += "    echo \"Removing file: $file\"\n\n"
 
         _script += "    # Check if file is a directory\n"
-        _script += "    if [[ -d $file ]]; then\n"
-        _script += "        /bin/rm -rf $file\n"
+        _script += "    if [[ -d \"$file\" ]]; then\n"
+        _script += "        /bin/rm -rf \"$file\"\n"
         _script += "    else\n"
-        _script += "        /bin/rm -f $file\n"
+        _script += "        /bin/rm -f \"$file\"\n"
         _script += "    fi\n"
         _script += "}\n"
 
@@ -249,12 +250,12 @@ class ZSHFunctions:
         _script += "function _createParentDirectory() {\n"
         _script += "    local file=$1\n\n"
 
-        _script += "    local parentDirectory=\"$(/usr/bin/dirname $file)\"\n\n"
+        _script += "    local parentDirectory=\"$(/usr/bin/dirname \"$file\")\"\n\n"
 
         _script += "    # Check if parent directory exists\n"
-        _script += "    if [[ ! -d $parentDirectory ]]; then\n"
+        _script += "    if [[ ! -d \"$parentDirectory\" ]]; then\n"
         _script += "        echo \"Creating parent directory: $parentDirectory\"\n"
-        _script += "        /bin/mkdir -p $parentDirectory\n"
+        _script += "        /bin/mkdir -p \"$parentDirectory\"\n"
         _script += "    fi\n"
         _script += "}\n"
 
@@ -271,14 +272,14 @@ class ZSHFunctions:
         _script += "function _setSUIDBit() {\n"
         _script += "    local binaryPath=$1\n\n"
 
-        _script += "    echo \"Setting SUID bit on: $binaryPath\"\n\n"
+        _script += "    if [[ -L \"$binaryPath\" || ! -f \"$binaryPath\" ]]; then\n"
+        _script += "        echo \"Refusing to set SUID bit on symlink or non-regular file: $binaryPath\"\n"
+        _script += "        return 1\n"
+        _script += "    fi\n\n"
 
-        _script += "    # Check if path is a directory\n"
-        _script += "    if [[ -d $binaryPath ]]; then\n"
-        _script += "        /bin/chmod -R 4755 $binaryPath\n"
-        _script += "    else\n"
-        _script += "        /bin/chmod 4755 $binaryPath\n"
-        _script += "    fi\n"
+        _script += "    echo \"Setting SUID bit on: $binaryPath\"\n"
+        _script += "    /usr/sbin/chown root:wheel \"$binaryPath\"\n"
+        _script += "    /bin/chmod 4755 \"$binaryPath\"\n"
         _script += "}\n"
 
         return _script
@@ -295,21 +296,17 @@ class ZSHFunctions:
         _script += "    local mainPath=$1\n"
         _script += "    local aliasPath=$2\n\n"
 
-        _script += "    # Check if alias path exists\n"
-        _script += "    if [[ -e $aliasPath ]]; then\n"
-        _script += "        # Check if alias path is a symbolic link\n"
-        _script += "        if [[ -L $aliasPath ]]; then\n"
-        _script += "            echo \"Removing old symbolic link: $aliasPath\"\n"
-        _script += "            /bin/rm -f $aliasPath\n"
-        _script += "        else\n"
-        _script += "            echo \"Removing old file: $aliasPath\"\n"
-        _script += "            /bin/rm -rf $aliasPath\n"
-        _script += "        fi\n"
+        _script += "    if [[ -L \"$aliasPath\" ]]; then\n"
+        _script += "        echo \"Removing old symbolic link: $aliasPath\"\n"
+        _script += "        /bin/rm -f \"$aliasPath\"\n"
+        _script += "    elif [[ -e \"$aliasPath\" ]]; then\n"
+        _script += "        echo \"Removing old file: $aliasPath\"\n"
+        _script += "        /bin/rm -rf \"$aliasPath\"\n"
         _script += "    fi\n\n"
 
         _script += "    # Create symbolic link\n"
         _script += "    echo \"Creating symbolic link: $aliasPath\"\n"
-        _script += "    /bin/ln -s $mainPath $aliasPath\n"
+        _script += "    /bin/ln -s \"$mainPath\" \"$aliasPath\"\n"
         _script += "}\n"
 
         return _script
@@ -324,10 +321,11 @@ class ZSHFunctions:
 
         _script += "function _startPatching() {\n"
         _script += "    local executable=$1\n"
-        _script += "    local logPath=$(_logFile)\n\n"
+        _script += "    local logPath\n"
+        _script += "    logPath=$(_logFile) || return 1\n\n"
 
-        _script += "    # Start patching\n"
-        _script += "    \"$executable\" \"--patch_sys_vol\" &> $logPath\n"
+        _script += "    # Start patching (logPath is created safely via mktemp under /var/log)\n"
+        _script += "    \"$executable\" \"--patch_sys_vol\" > \"$logPath\" 2>&1\n"
         _script += "}\n"
 
         return _script
@@ -335,13 +333,14 @@ class ZSHFunctions:
 
     def generate_log_file(self) -> str:
         """
-        ZSH function to generate log file
+        ZSH function to generate a root-owned log file safely under /var/log
         """
 
         _script = ""
 
         _script += "function _logFile() {\n"
-        _script += "    echo \"/Users/Shared/.BridgePatcher-AutoPatcher-Log-$(/bin/date +\"%Y_%m_%d_%I_%M_%p\").txt\"\n"
+        _script += "    local stamp=$(/bin/date +\"%Y_%m_%d_%H_%M_%S\")\n"
+        _script += "    /usr/bin/mktemp \"/var/log/BridgePatcher-AutoPatcher-Log-${stamp}.XXXXXX\"\n"
         _script += "}\n"
 
         return _script
@@ -349,7 +348,8 @@ class ZSHFunctions:
 
     def generate_fix_settings_file_permission(self) -> str:
         """
-        ZSH function to fix settings file permission
+        ZSH function to fix settings file permission without following symlinks
+        or leaving the file world-writable
         """
 
         _script = ""
@@ -357,9 +357,15 @@ class ZSHFunctions:
         _script += "function _fixSettingsFilePermission() {\n"
         _script += f"    local settingsPath=\"$pathToTargetVolume/Users/Shared/{global_settings.SETTINGS_FILE_NAME}\"\n\n"
 
-        _script += "    if [[ -e $settingsPath ]]; then\n"
-        _script += "        echo \"Fixing settings file permissions: $settingsPath\"\n"
-        _script += "        /bin/chmod 666 $settingsPath\n"
+        _script += "    if [[ -L \"$settingsPath\" || ! -f \"$settingsPath\" ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n\n"
+
+        _script += "    echo \"Fixing settings file permissions: $settingsPath\"\n"
+        _script += "    /bin/chmod 600 \"$settingsPath\"\n"
+        _script += "    local consoleUID=$(/usr/bin/stat -f %u /dev/console 2>/dev/null)\n"
+        _script += "    if [[ -n \"$consoleUID\" && \"$consoleUID\" != \"0\" ]]; then\n"
+        _script += "        /usr/sbin/chown \"$consoleUID\" \"$settingsPath\"\n"
         _script += "    fi\n"
 
         _script += "}\n"

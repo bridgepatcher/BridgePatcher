@@ -3,16 +3,24 @@ metallib_handler.py: Library for handling Metal libraries
 """
 
 import logging
+import re
 import subprocess
 import packaging.version
 
 from typing  import cast, Optional
 from pathlib import Path
 
-from .  import network_handler, subprocess_wrapper
+from .  import network_handler, subprocess_wrapper, updates, utilities
 from .. import constants
 
 from ..datasets import os_data
+
+_METALLIB_BUILD_RE = re.compile(r"^[0-9A-Za-z]+$")
+_ALLOWED_METALLIB_URL_PREFIXES = (
+    "https://github.com/dortania/MetallibSupportPkg/releases/download/",
+    "https://github.com/pyquick/MetallibSupportPkg/releases/download/",
+    "https://github.com/bridgepatcher/",
+)
 
 
 # Packages built from github.com/pyquick/MetallibSupportPkg (which METALLIB_API_LINK below
@@ -89,7 +97,9 @@ class MetalLibraryObject:
         for key in ("build", "version", "url"):
             if not isinstance(entry.get(key), str) or not entry[key]:
                 return False
-        if not entry["url"].startswith("https://github.com/"):
+        if not _METALLIB_BUILD_RE.fullmatch(entry["build"]):
+            return False
+        if not entry["url"].startswith(_ALLOWED_METALLIB_URL_PREFIXES):
             return False
         try:
             packaging.version.Version(entry["version"])
@@ -321,7 +331,8 @@ class MetalLibraryObject:
 
     def install_metallib(self, metallib: str = None) -> bool:
         """
-        Install MetallibSupportPkg PKG
+        Install MetallibSupportPkg PKG after staging in a root-owned directory
+        and verifying its SHA256 against GitHub's release asset digest.
         """
 
         if not self.success:
@@ -332,13 +343,42 @@ class MetalLibraryObject:
             logging.info("No installation required, metallib already installed")
             return True
 
-        pkg_path = str(metallib if metallib else self.constants.metallib_download_path)
+        pkg_file = Path(metallib if metallib else self.constants.metallib_download_path)
+        if pkg_file.is_symlink() or not pkg_file.is_file():
+            logging.error(f"Refusing MetallibSupportPkg that is missing or a symlink: {pkg_file}")
+            return False
 
-        result = subprocess_wrapper.run_as_root([
-            "/usr/sbin/installer", "-pkg", pkg_path, "-target", "/"
-        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if result.returncode != 0:
-            subprocess_wrapper.log(result)
+        try:
+            with utilities.root_owned_staging_dir("metallib-pkg-") as stage_dir:
+                staged_pkg = stage_dir / "MetallibSupportPkg.pkg"
+                cp_res = subprocess_wrapper.run_as_root(
+                    ["/bin/cp", str(pkg_file), str(staged_pkg)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
+                if cp_res.returncode != 0:
+                    logging.error("Failed to stage MetallibSupportPkg.pkg")
+                    return False
+                subprocess_wrapper.run_as_root(["/usr/sbin/chown", "root:wheel", str(staged_pkg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                subprocess_wrapper.run_as_root(["/bin/chmod", "0644", str(staged_pkg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+                if self.metallib_url:
+                    expected_sha = updates.github_asset_sha256(self.metallib_url)
+                    if expected_sha is None:
+                        logging.error(f"Could not obtain GitHub SHA256 digest for {self.metallib_url}; refusing unverified install")
+                        return False
+                    actual_sha = updates.sha256_of_file(staged_pkg)
+                    if actual_sha != expected_sha:
+                        logging.error(f"MetallibSupportPkg SHA256 mismatch (expected {expected_sha}, got {actual_sha})")
+                        return False
+
+                result = subprocess_wrapper.run_as_root([
+                    "/usr/sbin/installer", "-pkg", str(staged_pkg), "-target", "/"
+                ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if result.returncode != 0:
+                    subprocess_wrapper.log(result)
+                    return False
+        except PermissionError as exc:
+            logging.error(f"Could not create root-owned staging directory for MetallibSupportPkg: {exc}")
             return False
 
         return True

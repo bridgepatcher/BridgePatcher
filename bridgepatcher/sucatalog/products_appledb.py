@@ -6,7 +6,9 @@ import datetime
 import hashlib
 import logging
 import os
+import sys
 import zoneinfo
+from urllib.parse import urlsplit, urlunsplit
 
 import packaging.version
 from functools import cached_property
@@ -18,6 +20,30 @@ from ..support import network_handler
 logger = logging.getLogger(__name__)
 
 APPLEDB_API_URL = "https://api.appledb.dev/ios/macOS/main.json"
+_ALLOWED_APPLE_INSTALLER_HOSTS = frozenset({
+    "swcdn.apple.com",
+    "updates.cdn-apple.com",
+    "updates-http.cdn-apple.com",
+    "swdist.apple.com",
+})
+
+
+def _normalize_apple_installer_url(url: str) -> str | None:
+    """
+    Accept only official Apple software-update CDN URLs over HTTPS.
+    Upgrades plain HTTP links on allowed Apple CDN hosts to HTTPS.
+    """
+    if not isinstance(url, str) or not url:
+        return None
+    parts = urlsplit(url.strip())
+    host = (parts.hostname or "").lower()
+    if host not in _ALLOWED_APPLE_INSTALLER_HOSTS:
+        return None
+    if parts.scheme == "http":
+        parts = parts._replace(scheme="https")
+    elif parts.scheme != "https":
+        return None
+    return urlunsplit(parts)
 
 # AppleDB gets Safari's user agent, like every other request (network_handler.USER_AGENT)
 APPLEDB_USER_AGENT = network_handler.SAFARI_USER_AGENT
@@ -37,8 +63,16 @@ class AppleDBProducts:
         self.max_ia: os_data = max_install_assistant_version
         self.data = []
 
-        # Allow environment configuration overrides to support isolated testing or offline mocks
-        api_url = os.environ.get("APPLEDB_API_URL_OVERRIDE", APPLEDB_API_URL)
+        # Allow environment override only when running from source or in developer mode
+        api_url = APPLEDB_API_URL
+        override_url = os.environ.get("APPLEDB_API_URL_OVERRIDE")
+        if override_url:
+            is_dev = getattr(sys, "frozen", False) is False or getattr(global_constants, "True_Developer_Mode", False) is True
+            override_parts = urlsplit(override_url.strip())
+            if is_dev and override_parts.scheme in ("http", "https") and override_parts.netloc:
+                api_url = override_url.strip()
+            else:
+                logger.warning("Ignoring APPLEDB_API_URL_OVERRIDE outside developer/source mode or with invalid scheme")
 
         try:
             response = network_handler.NetworkUtilities().get(
@@ -178,12 +212,17 @@ class AppleDBProducts:
                     if not isinstance(link, dict) or not link.get("active") or not link.get("url"):
                         continue
 
+                    normalized_url = _normalize_apple_installer_url(link["url"])
+                    if normalized_url is None:
+                        logger.warning(f"Ignoring non-Apple installer URL: {link['url']}")
+                        continue
+
                     # Validate URL string integrity using the network utility layers
-                    if not network_handler.NetworkUtilities(link["url"]).validate_link():
+                    if not network_handler.NetworkUtilities(normalized_url).validate_link():
                         continue
 
                     details["InstallAssistant"] |= {
-                        "URL": link["url"],
+                        "URL": normalized_url,
                         "Size": source.get("size", 0),
                         "Checksum": source.get("hashes"),
                     }
