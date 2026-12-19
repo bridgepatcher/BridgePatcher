@@ -387,14 +387,12 @@ If you plan to create the USB for another machine, please select the "Change Mod
         if self.args.disable_sip:
             logging.info("- Set Disable SIP configuration")
             self.constants.sip_status = False
-        else:
-            self.constants.sip_status = True  # Override Defaults detected
+            self.constants.custom_sip_value = None
+            self.constants.secure_status = False
 
         if self.args.disable_smb:
             logging.info("- Set Disable SecureBootModel configuration")
             self.constants.secure_status = False
-        else:
-            self.constants.secure_status = True  # Override Defaults detected
 
         if self.args.vault:
             logging.info("- Set Vault configuration")
