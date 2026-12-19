@@ -7,6 +7,7 @@ import pickle
 import shutil
 import logging
 import plistlib
+import struct
 import sys
 import webbrowser
 import subprocess
@@ -37,6 +38,16 @@ from ..datasets import (
     os_data,
     smbios_data
 )
+
+# Clean-room 32-byte BridgeVersion.bin floor payload (8 x little-endian uint32):
+# header 0x00000101, major 15, minor 16, build 0, followed by 16 zero bytes.
+# On T2 Macs, a fresh BridgeOSBootSessionUUID (forced power-off, battery/AC loss,
+# or SMC reset) leaves SEP SKS (EP 7) gated until Apple UEFI MacBoot (#[MB:C])
+# commits a BridgeVersion.bin next to the launched EFI binary (#1081, #1037).
+# Using 15.16.0.0 stays below every shipping T2 bridgeOS build, so it works across
+# all T2 models and cross-host builds without tripping AppleFailedBootPolicy.
+T2_BRIDGE_VERSION_BIN: bytes = struct.pack("<IIIIIIII", 0x00000101, 15, 16, 0, 0, 0, 0, 0)
+
 
 # von def rmtree_handler(func, path, exc_info) -> None: verabscheiden und zu def rmtree_handler(func, path, exc: BaseException) -> None: wechseln, um Kompabilität mit Python 3.13+ zu verbessern und Python 3.14-Kompabilität zu ermöglichen
 def rmtree_handler(func, path, exc: BaseException) -> None:
@@ -313,6 +324,9 @@ class BuildOpenCore:
                 logging.exception("Stack Trace:")
                 sys.exit(3)
 
+        if is_t2:
+            self._write_t2_bridge_version()
+
         # Work-around ocvalidate
         # Auch behebt einen Fehler, indem Windows 10/11 per Boot Camp-Installation verschwindet wegen zu viele Malen \EFI\Microsoft\Boot\bootmgfw.efi erstellt werden oder das \EFI\Microsoft\Boot\bootmgfw.efi erstellen in config.plist, auch wenn es schon da steht.
         if self.constants.validate is False:
@@ -378,6 +392,26 @@ class BuildOpenCore:
         logging.info("- Adding config.plist for OpenCore")
         shutil.copy(self.constants.plist_template, self.constants.oc_folder)
         self.config = plistlib.load(Path(self.constants.plist_path).open("rb"))
+
+    def _write_t2_bridge_version(self) -> None:
+        """
+        Write a deterministic 32-byte 15.16.0.0 BridgeVersion.bin next to every
+        EFI entry binary staged for a T2 target.
+        """
+        release_dir = Path(self.constants.opencore_release_folder)
+        targets = [
+            release_dir / "System" / "Library" / "CoreServices" / "BridgeVersion.bin",
+            release_dir / "EFI" / "OC" / "BridgeVersion.bin",
+        ]
+        # Dual DisplayPort T2 iMacs (iMacPro1,1, iMac20,1, iMac20,2) stage
+        # diags.efi at ESP root \boot.efi (LauncherPath = \boot.efi).
+        if (release_dir / "boot.efi").exists():
+            targets.append(release_dir / "BridgeVersion.bin")
+
+        logging.info("- Adding T2 BridgeVersion.bin (15.16.0.0 floor)")
+        for target in targets:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(T2_BRIDGE_VERSION_BIN)
 
     def _save_config(self) -> None:
         """

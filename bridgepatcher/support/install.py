@@ -507,7 +507,7 @@ class tui_disk_installation:
         # (symlinks are followed by "cp -r") or run its own code as root (replaced disklabel).
         # Root is only a fallback for an ESP the user can't write to, see _run_on_esp().
         try:
-            for leftover in ("EFI/OC", "System", "boot.efi"):
+            for leftover in ("EFI/OC", "System", "boot.efi", "BridgeVersion.bin"):
                 if (mount_path / leftover).exists():
                     logging.info(f"Removing existing {leftover}")
                     self._run_on_esp(["/bin/rm", "-rf", str(mount_path / leftover)])
@@ -531,6 +531,10 @@ class tui_disk_installation:
                 logging.info("Copying boot.efi to the EFI partition")
                 self._copy_to_esp(self.constants.opencore_release_folder / "boot.efi", mount_path / "boot.efi")
 
+            if (self.constants.opencore_release_folder / "BridgeVersion.bin").exists():
+                logging.info("Copying BridgeVersion.bin to the EFI partition")
+                self._copy_to_esp(self.constants.opencore_release_folder / "BridgeVersion.bin", mount_path / "BridgeVersion.bin")
+
             if self.constants.boot_efi is True:
                 logging.info("Converting Bootstrap to BOOTx64.efi")
                 if (mount_path / "EFI/BOOT").exists():
@@ -538,6 +542,8 @@ class tui_disk_installation:
 
                 self._run_on_esp(["/bin/mkdir", "-p", str(mount_path / "EFI/BOOT")])
                 self._run_on_esp(["/bin/mv", str(mount_path / "System/Library/CoreServices/boot.efi"), str(mount_path / "EFI/BOOT/BOOTx64.efi")])
+                if (mount_path / "System/Library/CoreServices/BridgeVersion.bin").exists():
+                    self._run_on_esp(["/bin/mv", str(mount_path / "System/Library/CoreServices/BridgeVersion.bin"), str(mount_path / "EFI/BOOT/BridgeVersion.bin")])
                 self._run_on_esp(["/bin/rm", "-rf", str(mount_path / "System")])
 
         except Exception as e:

@@ -58,6 +58,18 @@ broken dehibernation path or a forced cold reboot (#1081):
                              boot-image-key, boot-signature, or
                              IOHibernateRTCVariables
 
+On a fresh BridgeOSBootSessionUUID (forced power-off, battery/AC loss, or SMC
+reset), T2 bridgeOS keeps SEP SKS (EP 7) gated until Apple UEFI MacBoot
+(#[MB:C]) commits a BridgeVersion.bin next to the launched EFI binary (#1081,
+#1037):
+
+  t2-bridge-version-missing  System/Library/CoreServices/BridgeVersion.bin,
+                             EFI/OC/BridgeVersion.bin, or (for Dual DisplayPort
+                             T2 iMacs with root boot.efi) BridgeVersion.bin is
+                             absent from the built T2 EFI
+  t2-bridge-version-invalid  BridgeVersion.bin does not match the 32-byte
+                             15.16.0.0 floor payload
+
 Memory errors in T2TahoeFixup's code are covered by check_t2tahoefixup_panics.py,
 and its board lists by check_t2tahoefixup.py. Bugs in the kext itself have to be
 fixed in cook0001/T2TahoeFixup.
@@ -98,6 +110,7 @@ CASES = ["default", "debug-options"]
 
 APPLE_NVRAM_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 T2_HIBERNATE_DELETE_KEYS = ("boot-image", "boot-image-key", "boot-signature", "IOHibernateRTCVariables")
+T2_BRIDGE_VERSION_BIN = struct.pack("<IIIIIIII", 0x00000101, 15, 16, 0, 0, 0, 0, 0)
 DB_REBOOT_ALWAYS = 0x100000
 SHUTDOWN_FIX     = "T2ShutdownFix.efi"
 OPEN_RUNTIME     = "OpenRuntime.efi"
@@ -343,6 +356,53 @@ def _check_t2_hibernate(case: str, model: str, config: dict) -> list:
     return problems
 
 
+def _check_t2_bridge_version(case: str, model: str, release_dir: Path) -> list:
+    """
+    Verify T2 EFI builds place the 32-byte 15.16.0.0 BridgeVersion.bin next to
+    each staged EFI entry binary (#1081, #1037).
+    """
+    if case != "default":
+        return []
+    required = [
+        "System/Library/CoreServices/BridgeVersion.bin",
+        "EFI/OC/BridgeVersion.bin",
+    ]
+    if (release_dir / "boot.efi").is_file():
+        required.append("BridgeVersion.bin")
+
+    missing = []
+    invalid = []
+    for rel in required:
+        path = release_dir / rel
+        if not path.is_file():
+            missing.append(rel)
+            continue
+        data = path.read_bytes()
+        if data != T2_BRIDGE_VERSION_BIN:
+            invalid.append(f"{rel} ({len(data)} bytes)")
+
+    problems = []
+    if missing:
+        problems.append(_problem(
+            case,
+            model,
+            "t2-bridge-version-missing",
+            f"Built T2 EFI is missing {', '.join(missing)}: without BridgeVersion.bin next to "
+            "the launched EFI binary, Apple UEFI MacBoot skips #[MB:C] on a fresh "
+            "BridgeOSBootSessionUUID (forced power-off, battery/AC loss, or SMC reset) and "
+            "leaves SEP SKS (EP 7) gated (#1081, #1037)",
+        ))
+    if invalid:
+        problems.append(_problem(
+            case,
+            model,
+            "t2-bridge-version-invalid",
+            f"Unexpected BridgeVersion.bin payload in {', '.join(invalid)}: expected the "
+            f"32-byte 15.16.0.0 floor struct ({T2_BRIDGE_VERSION_BIN.hex()})",
+        ))
+    return problems
+
+
 def _check_config(case: str, model: str, config: dict, drivers_dir: Path) -> list:
     problems = []
 
@@ -418,7 +478,8 @@ def _worker(root: str, case: str, out_path: str) -> None:
             c.power_button_nmi = True
             c.kext_debug = True
 
-        efi = Path(c.opencore_release_folder) / "EFI" / "OC"
+        release_dir = Path(c.opencore_release_folder)
+        efi = release_dir / "EFI" / "OC"
         config_path = efi / "config.plist"
         if config_path.exists():
             config_path.unlink()
@@ -440,6 +501,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
             errors.append({"case": case, "subject": model,
                            "message": "power button NMI is on but the build has no debug= boot-arg to check"})
         problems.extend(_check_config(case, model, config, efi / "Drivers"))
+        problems.extend(_check_t2_bridge_version(case, model, release_dir))
 
         # The same binary ships to every model: check each distinct copy once
         shipped = efi / "Drivers" / SHUTDOWN_FIX
