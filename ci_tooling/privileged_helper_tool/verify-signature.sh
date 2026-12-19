@@ -11,7 +11,8 @@
 #     SHA-256 you pass / wrote down when creating it)
 #   - the app satisfies the exact requirement the helper
 #     enforces, incl. the hardened runtime
-#   - the helper is root:wheel 4755
+#   - the helper is root:wheel 755 (non-setuid) and its
+#     LaunchDaemon plist is root:wheel 644
 #
 # Usage:
 #   ./verify-signature.sh [app] [helper] [expected SHA-256]
@@ -110,10 +111,22 @@ else
 fi
 
 helperMode=$(/usr/bin/stat -f "%Su:%Sg %Lp" "$helperPath" 2>/dev/null)
-if [[ "$helperMode" == "root:wheel 4755" ]]; then
+if [[ "$helperMode" == "root:wheel 755" ]]; then
     echo "[ok] Helper permissions: $helperMode"
 else
-    _fail "Helper permissions are \"$helperMode\", expected \"root:wheel 4755\""
+    _fail "Helper permissions are \"$helperMode\", expected \"root:wheel 755\""
+fi
+
+plistPath="/Library/LaunchDaemons/com.bridgepatcher.privileged-helper.plist"
+if [[ -L "$plistPath" || ! -f "$plistPath" ]]; then
+    _fail "LaunchDaemon plist missing or symlink: $plistPath"
+else
+    plistMode=$(/usr/bin/stat -f "%Su:%Sg %Lp" "$plistPath" 2>/dev/null)
+    if [[ "$plistMode" == "root:wheel 644" ]]; then
+        echo "[ok] LaunchDaemon plist permissions: $plistMode"
+    else
+        _fail "LaunchDaemon plist permissions are \"$plistMode\", expected \"root:wheel 644\""
+    fi
 fi
 
 echo

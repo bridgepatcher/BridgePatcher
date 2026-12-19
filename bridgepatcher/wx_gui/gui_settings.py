@@ -1101,11 +1101,9 @@ Hardware Information:
         Best-effort recovery when the Developer Mode marker file can't be
         touched/removed as the current user. Uses macOS Authorization
         Services for a one-off privileged fix via a native admin prompt,
-        through utilities.get_admin_permission(), as
-        subprocess_wrapper.repair_privileged_helper_permissions()
-        already does to fix the Privileged Helper Tool's own permissions -
-        deliberately not routed through the helper tool itself, since this
-        needs to work even if the helper tool is unrelated/unavailable.
+        through utilities.get_admin_permission() - deliberately not routed
+        through the helper daemon itself, since this needs to work even if
+        the helper daemon is unavailable.
 
         Returns True if the privileged command ran successfully (not a
         guarantee the marker file now matches the requested state - the

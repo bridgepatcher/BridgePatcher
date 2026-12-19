@@ -67,6 +67,8 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 
 > **💡 Recommended Download**: Always download pre-compiled releases directly from [Releases](https://github.com/bridgepatcher/BridgePatcher/releases) for maximum stability, bundled payloads, and proper packaging.
 
+> **Installing macOS Tahoe on T2 Macs:** Start the Tahoe installer from bootable install media (such as a USB installer built with **Create macOS Installer**) via OpenCore (`EFI Boot`), rather than launching `Install macOS Tahoe.app` directly from inside Sequoia or Sonoma. `T2TahoeFixup` intentionally loads only on macOS 26 Tahoe (`MinKernel 25.0.0`) so native Sequoia/Sonoma dual-boots keep authentic hardware identity untouched; running `Install macOS Tahoe.app` under Darwin 24 or earlier reports `"not compatible with this Mac"` by design.
+
 > **Progress:**
 - [X] In-place upgrades and clean installs (separate APFS volume recommended on T2)
 - [X] Installer boots & internal T2 storage mounts properly

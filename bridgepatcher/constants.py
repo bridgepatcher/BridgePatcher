@@ -86,7 +86,7 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2012000"
+        self.patcher_version:                 str = "4.0.0.2013000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
@@ -325,7 +325,7 @@ class Constants:
 
         ## FeatureUnlock Settings
         self.fu_status:    bool = False  # Enable FeatureUnlock
-        self.fu_arguments: str  = None   # Set FeatureUnlock arguments
+        self.fu_arguments: Optional[str] = None  # Set FeatureUnlock arguments
 
         ## Security Settings
         self.sip_status:     bool = True  #  System Integrity Protection
@@ -384,7 +384,7 @@ class Constants:
         self.allow_nvme_fixing:      bool = True  #  Allow NVMe Kernel Space Patches
         self.apfs_trim_timeout:      bool = True  #  Set APFS Trim timeout
         self.disable_internal_ssd:   bool = False #  T2 only: hide the internal SSD (ANS2) from macOS via AppleANS2Disabler, to boot from an external USB SSD
-        self.custom_sip_value:        int = None  #  Set custom SIP value
+        self.custom_sip_value: Optional[str] = None  # Set custom SIP value
 
         ## Non-Metal OS support
         self.legacy_accel_support = [

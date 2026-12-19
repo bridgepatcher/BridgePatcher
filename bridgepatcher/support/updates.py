@@ -19,7 +19,6 @@ from packaging import version
 from datetime import date
 from . import attestation
 from . import network_handler
-from . import subprocess_wrapper
 from . import global_settings
 from . import update_channel_availability
 from . import project_status
@@ -634,22 +633,6 @@ class CheckBinaryUpdates:
         # regular check, see gui_main_menu.py and arguments.py _check_updates_handler().
         self.network_failed: bool = False
 
-    def _ensure_privileged_helper_permissions(self) -> None:
-        """
-        Ensure the Privileged Helper Tool still has its expected 4755
-        (setuid root, rwxr-xr-x) permissions before we reach out to check
-        for updates, repairing them first if needed.
-
-        Only prompts for a password when a repair is actually needed, so
-        this doesn't nag the user with a sudo prompt on every check.
-        """
-        if subprocess_wrapper.privileged_helper_needs_setuid_repair():
-            logging.info("Privileged Helper Tool permissions need repair, requesting administrator password")
-            subprocess_wrapper.repair_privileged_helper_permissions()
-        else: # behebt eine Sicherheitslücke, die erlaubt Angreifern, Reparierung von Priveleged Helper Tool zu erzwingen, um Root-Rechte zu erhalten
-            logging.info("Privileged Helper Tool permissions are already correct, no repair needed")
-            return
-
     def check_if_newer(self, version_to_check: Union[str, version.Version]) -> bool:
         """
         Check if the provided version is newer than the local version
@@ -740,10 +723,7 @@ class CheckBinaryUpdates:
         ("the app will still automatically check for updates, but will not
         apply them automatically").
 
-        repair_helper=False skips the Privileged Helper Tool permission repair,
-        which asks for the administrator password. For checks nobody started
-        (update-check LaunchAgent): the check itself doesn't need the helper, and
-        installing a found update repairs it first anyway (run_as_root()).
+        repair_helper is retained as an ignored keyword argument for caller compatibility.
         """
 
         # Running from source (BridgePatcher-GUI.command / python3 from the
@@ -779,10 +759,7 @@ class CheckBinaryUpdates:
         if include_prerelease is None:
             include_prerelease = global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is True
 
-        # Self-heal the Privileged Helper Tool's permissions before doing anything
-        # network-related below. No-op (no prompt) unless a repair is actually needed.
-        if repair_helper is True:
-            self._ensure_privileged_helper_permissions()
+        _ = repair_helper
 
         self.last_error = None
         self.network_failed = False

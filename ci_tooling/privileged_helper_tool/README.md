@@ -3,13 +3,17 @@
 `com.bridgepatcher.privileged-helper` is BridgePatcher's Privileged Helper Tool.
 
 The architecture is as such:
-1. The main application (BridgePatcher.app) will send arguments to the privileged helper tool to execute.
-2. The privileged helper tool checks the code signature of the calling process: it must be the app (identifier
+1. The main application (BridgePatcher.app) connects in-process over XPC to the Mach service
+   `com.bridgepatcher.privileged-helper` and sends the command and arguments to execute.
+2. The privileged helper daemon authenticates the connecting peer using its kernel-delivered
+   `audit_token_t` (`kSecGuestAttributeAudit`): it must be the app (identifier
    `com.bridgepatcher.bridgepatcher`), signed with exactly the certificate the helper itself is signed with,
    validly signed and using the hardened runtime (see "What the helper checks" below).
-3. The privileged helper tool will then execute the command and return the output to the main application.
+3. The privileged helper daemon checks the command against its allowlist, runs it as root with a
+   sanitized environment, and returns the exit status and output over XPC.
 
-The helper tool is able to execute code as root by using the "Set UID" bit present on the file.
+The helper runs on demand as a root LaunchDaemon (`/Library/LaunchDaemons/com.bridgepatcher.privileged-helper.plist`)
+with standard `0755` permissions (no setuid bit).
 
 
 ## Running from source
@@ -46,7 +50,7 @@ A self signed release build keeps the caller check without paying for an Apple D
 
 1. Its own signature must validate. Its **leaf certificate** becomes the pin. If it was built with
    `make CERT_SHA256=...`, that certificate must also have exactly this SHA-256, otherwise the helper refuses to run.
-2. The **running** parent process must satisfy
+2. The **running** XPC peer (identified by its kernel `audit_token_t`) must satisfy
 
    ```
    identifier "com.bridgepatcher.bridgepatcher"
@@ -139,8 +143,9 @@ python3 Build-Project.command --application-signing-identity "BridgePatcher Self
 A self signed *code signing* certificate cannot sign installer packages (that needs a "Developer ID Installer"
 certificate), so the `.pkg` files stay unsigned - leave `--installer-signing-identity` empty.
 
-Install `dist/BridgePatcher.pkg`. It puts the app into `/Library/Application Support/albert-mueller/` and the
-helper into `/Library/PrivilegedHelperTools/` with the setuid bit.
+Install `dist/BridgePatcher.pkg`. It puts the app into `/Library/Application Support/albert-mueller/`,
+the helper binary into `/Library/PrivilegedHelperTools/` (`0755`), and its LaunchDaemon plist into
+`/Library/LaunchDaemons/` (`0644`).
 
 ### 3b. Sign and install the helper by hand (helper only)
 
@@ -149,10 +154,10 @@ certificate, or the helper will refuse it (error 167).
 
 ```
 security unlock-keychain ~/Library/Keychains/bridgepatcher-signing.keychain-db
-codesign -f -s "BridgePatcher Self Signed" --options runtime io.github.bridgepatcher.privileged-helper
+codesign -f -s "BridgePatcher Self Signed" --options runtime com.bridgepatcher.privileged-helper
 security lock-keychain ~/Library/Keychains/bridgepatcher-signing.keychain-db
-codesign --verify --strict -vv io.github.bridgepatcher.privileged-helper
-sudo ./install.sh                      # refuses unsigned/ad-hoc binaries, sets root:wheel 4755
+codesign --verify --strict -vv com.bridgepatcher.privileged-helper
+sudo ./install.sh                      # refuses unsigned/ad-hoc binaries, sets root:wheel 0755 and bootstraps LaunchDaemon
 ```
 
 macOS 10.15 and older: add `--timestamp=none` to `codesign`.
@@ -196,9 +201,9 @@ Maintainers: commit the rebuilt helper binary, otherwise the packaged builds kee
 
 ### Troubleshooting
 
-| Helper exit code | Meaning | Fix |
+| Helper error code | Meaning | Fix |
 |---|---|---|
-| 161 / 162 | setuid bit missing / not effective | `sudo ./install.sh`, or reinstall the package |
+| 161 / 162 | helper daemon not running as root / LaunchDaemon not bootstrapped | `sudo ./install.sh`, or reinstall the package |
 | 165 | the helper itself is unsigned, ad-hoc signed or its signature is broken | sign it (3a/3b) and reinstall |
 | 167 | the app is not signed with the helper's certificate, has another identifier, or was modified | re-sign app and helper with the same identity; `./verify-signature.sh` shows which side differs |
 | 172 | the app was signed without the hardened runtime | re-sign the app with `--options runtime` (Build-Project.command does this) |

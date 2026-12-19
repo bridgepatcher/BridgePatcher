@@ -81,6 +81,7 @@ class GeneratePackage:
         self._files = {
             f"./dist/{constants.APP_BUNDLE_NAME}": f"{constants.APP_INSTALL_DIRECTORY}/{constants.APP_BUNDLE_NAME}",
             "./ci_tooling/privileged_helper_tool/com.bridgepatcher.privileged-helper": "/Library/PrivilegedHelperTools/com.bridgepatcher.privileged-helper",
+            "./ci_tooling/privileged_helper_tool/com.bridgepatcher.privileged-helper.plist": "/Library/LaunchDaemons/com.bridgepatcher.privileged-helper.plist",
             # Background update check, see support/arguments.py _check_updates_handler()
             "./payloads/Launch Services/com.bridgepatcher.bridgepatcher.update-check.plist": "/Library/LaunchAgents/com.bridgepatcher.bridgepatcher.update-check.plist",
         }

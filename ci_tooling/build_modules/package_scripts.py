@@ -16,6 +16,9 @@ SIGN_IN_URL = "http://captive.apple.com/hotspot-detect.html"
 DORTANIA_DOMAIN = "com.dortania.opencore-legacy-patcher"
 LEGACY_DOMAIN   = "com.albert-mueller.opencore-legacy-patcher"
 NEW_DOMAIN      = "com.bridgepatcher.bridgepatcher"
+HELPER_LABEL    = "com.bridgepatcher.privileged-helper"
+HELPER_PATH     = f"Library/PrivilegedHelperTools/{HELPER_LABEL}"
+HELPER_PLIST    = f"Library/LaunchDaemons/{HELPER_LABEL}.plist"
 
 # Install locations, relative to the target volume
 _INSTALL_DIRECTORY   = constants.APP_INSTALL_DIRECTORY.lstrip("/")
@@ -262,24 +265,74 @@ class ZSHFunctions:
         return _script
 
 
-    def generate_set_suid_bit(self) -> str:
+    def generate_install_helper_daemon(self) -> str:
         """
-        ZSH function to set SUID bit
+        ZSH function to set permissions on the Privileged Helper Tool binary and
+        its LaunchDaemon plist (0755 / 0644, no setuid bit) and register the
+        on-demand XPC LaunchDaemon with launchd.
         """
 
         _script = ""
 
-        _script += "function _setSUIDBit() {\n"
-        _script += "    local binaryPath=$1\n\n"
+        _script += "function _installHelperDaemon() {\n"
+        _script += "    local binaryPath=$1\n"
+        _script += "    local plistPath=$2\n"
+        _script += f"    local label=\"{HELPER_LABEL}\"\n\n"
 
         _script += "    if [[ -L \"$binaryPath\" || ! -f \"$binaryPath\" ]]; then\n"
-        _script += "        echo \"Refusing to set SUID bit on symlink or non-regular file: $binaryPath\"\n"
+        _script += "        echo \"Refusing to configure symlink or non-regular helper binary: $binaryPath\"\n"
+        _script += "        return 1\n"
+        _script += "    fi\n"
+        _script += "    if [[ -L \"$plistPath\" || ! -f \"$plistPath\" ]]; then\n"
+        _script += "        echo \"Refusing to configure symlink or non-regular LaunchDaemon plist: $plistPath\"\n"
         _script += "        return 1\n"
         _script += "    fi\n\n"
 
-        _script += "    echo \"Setting SUID bit on: $binaryPath\"\n"
+        _script += "    echo \"Setting helper daemon permissions: $binaryPath (0755), $plistPath (0644)\"\n"
         _script += "    /usr/sbin/chown root:wheel \"$binaryPath\"\n"
-        _script += "    /bin/chmod 4755 \"$binaryPath\"\n"
+        _script += "    /bin/chmod 0755 \"$binaryPath\"\n"
+        _script += "    /usr/sbin/chown root:wheel \"$plistPath\"\n"
+        _script += "    /bin/chmod 0644 \"$plistPath\"\n\n"
+
+        _script += "    if [[ $pathToTargetVolume != \"/\" ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n\n"
+
+        # If this package is being installed by the running helper daemon during an
+        # in-app update, booting it out here would terminate /usr/sbin/installer
+        # mid-install. Only reload when the daemon is not currently running; a
+        # running daemon detects the replaced binary and exits once its reply flushes.
+        _script += "    local statusOutput\n"
+        _script += "    if ! statusOutput=$(/bin/launchctl print \"system/$label\" 2>/dev/null); then\n"
+        _script += "        echo \"Bootstrapping privileged helper daemon: $plistPath\"\n"
+        _script += "        /bin/launchctl bootstrap system \"$plistPath\" || return 1\n"
+        _script += "    elif print -r -- \"$statusOutput\" | /usr/bin/grep -q \"state = not running\"; then\n"
+        _script += "        echo \"Reloading idle privileged helper daemon: $plistPath\"\n"
+        _script += "        /bin/launchctl bootout \"system/$label\" 2>/dev/null || true\n"
+        _script += "        /bin/launchctl bootstrap system \"$plistPath\" || { /bin/sleep 1; /bin/launchctl bootstrap system \"$plistPath\"; } || return 1\n"
+        _script += "    else\n"
+        _script += "        echo \"Privileged helper daemon is active; updated binary takes effect once it exits\"\n"
+        _script += "    fi\n"
+        _script += "    return 0\n"
+        _script += "}\n"
+
+        return _script
+
+
+    def generate_unload_helper_daemon(self) -> str:
+        """
+        ZSH function to unload the Privileged Helper XPC LaunchDaemon before uninstalling.
+        """
+
+        _script = ""
+
+        _script += "function _unloadHelperDaemon() {\n"
+        _script += f"    local label=\"{HELPER_LABEL}\"\n"
+        _script += "    if [[ $pathToTargetVolume != \"/\" ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n"
+        _script += "    /bin/launchctl bootout \"system/$label\" 2>/dev/null || true\n"
+        _script += "    return 0\n"
         _script += "}\n"
 
         return _script
@@ -853,7 +906,7 @@ class ZSHFunctions:
         _script = ""
 
         _script += "function _main() {\n"
-        _script += "    _setSUIDBit \"$pathToTargetVolume/$helperPath\"\n"
+        _script += "    _installHelperDaemon \"$pathToTargetVolume/$helperPath\" \"$pathToTargetVolume/$helperPlistPath\"\n"
         _script += "    _createAlias \"$pathToTargetVolume/$mainAppPath\" \"$pathToTargetVolume/$shimAppPath\"\n"
         _script += "    _linkLegacyInstallDirectory\n"
         _script += "    _migrateLaunchServices\n"
@@ -876,6 +929,7 @@ class ZSHFunctions:
         _script = ""
 
         _script += "function _main() {\n"
+        _script += "    _unloadHelperDaemon\n"
         _script += "    _unloadUpdateCheckAgent\n"
         _script += "    _cleanLaunchService\n"
         _script += "    _cleanLegacyHelper\n"
@@ -901,7 +955,8 @@ class GenerateScripts:
         self.files = [
             SHIM_APP_PATH,
             MAIN_APP_PATH,
-            "Library/PrivilegedHelperTools/io.github.bridgepatcher.privileged-helper",
+            HELPER_PATH,
+            HELPER_PLIST,
             f"Library/LaunchAgents/{NEW_DOMAIN}.update-check.plist",
         ]
 
@@ -914,6 +969,7 @@ class GenerateScripts:
             "Library/PrivilegedHelperTools/com.albert-mueller.opencore-legacy-patcher.privileged-helper",
             # Helper path before the rename to BridgePatcher (only this fork ever wrote it)
             "Library/PrivilegedHelperTools/com.albert-mueller.opencore-patcher-t2.privileged-helper",
+            "Library/PrivilegedHelperTools/io.github.bridgepatcher.privileged-helper",
             # App bundle and /Applications link before the rename to BridgePatcher
             # (also removes the compatibility link the former OpenCore-Patcher-T2.pkg left)
             LEGACY_SHIM_APP_PATH,
@@ -1055,9 +1111,9 @@ class GenerateScripts:
         _script += f"# {'AutoPkg Assets' if is_autopkg else 'BridgePatcher'} Post Install Script\n"
         _script += self._generate_header_bar()
         if is_autopkg:
-            _script += "# Set UID, create alias, start patching, and reboot.\n"
+            _script += "# Install helper daemon, create alias, start patching, and reboot.\n"
         else:
-            _script += "# Set SUID bit on helper tool, and create app alias.\n"
+            _script += "# Install helper daemon and create app alias.\n"
         _script += self._generate_header_bar()
         _script += "\n\n"
 
@@ -1068,7 +1124,8 @@ class GenerateScripts:
         _script += self._generate_label_bar()
         _script += "\n"
 
-        _script += "helperPath=\"Library/PrivilegedHelperTools/com.bridgepatcher.privileged-helper\"\n"
+        _script += f"helperPath=\"{HELPER_PATH}\"\n"
+        _script += f"helperPlistPath=\"{HELPER_PLIST}\"\n"
         _script += f"mainAppPath=\"{MAIN_APP_PATH}\"\n"
         _script += f"shimAppPath=\"{SHIM_APP_PATH}\"\n"
         if is_autopkg:
@@ -1080,7 +1137,7 @@ class GenerateScripts:
         _script += self._generate_label_bar()
         _script += "\n"
 
-        _script += self.zsh_functions.generate_set_suid_bit()
+        _script += self.zsh_functions.generate_install_helper_daemon()
         _script += "\n"
         _script += self.zsh_functions.generate_create_alias()
         _script += "\n"
@@ -1159,6 +1216,8 @@ class GenerateScripts:
         _script += self.zsh_functions.generate_script_remove_file()
         _script += "\n"
         _script += self.zsh_functions.generate_clean_launch_service()
+        _script += "\n"
+        _script += self.zsh_functions.generate_unload_helper_daemon()
         _script += "\n"
         _script += self.zsh_functions.generate_unload_update_check_agent()
         _script += "\n"

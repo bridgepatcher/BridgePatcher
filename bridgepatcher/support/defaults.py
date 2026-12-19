@@ -639,6 +639,14 @@ class GenerateDefaults:
             logging.info("- SIP is lowered for root patching, disabling SecureBootModel (overrides stored GUI setting)")
             self.constants.secure_status = False
 
+    # Persisted GUI:* attributes whose default on Constants is None.
+    # getattr() returns None before _load_gui_defaults() runs, so type(default)
+    # is NoneType and would otherwise reject every stored non-None value.
+    _NULLABLE_GUI_TYPES = {
+        "custom_sip_value": str,
+        "fu_arguments": str,
+    }
+
     def _load_gui_defaults(self) -> None:
         """
         Load GUI defaults from global settings
@@ -663,22 +671,43 @@ class GenerateDefaults:
             if not key.startswith("GUI:"):
                 continue
 
-            constants_key = key.replace("GUI:", "")
+            constants_key = key.removeprefix("GUI:")
 
             if plist[key] == "PYTHON_NONE_VALUE":
                 plist[key] = None
 
             if hasattr(self.constants, constants_key):
-                # Check if type is different
-                original_type = type(getattr(self.constants, constants_key))
-                new_type = type(plist[key])
+                current_value = getattr(self.constants, constants_key)
+                expected_type = self._NULLABLE_GUI_TYPES.get(constants_key, type(current_value))
+                new_value = plist[key]
+                new_type = type(new_value)
 
-                # FIX: Only flag a mismatch if the types don't match AND the incoming value isn't None
-                if original_type != new_type and plist[key] is not None:
-                    logging.error(f"Global settings type mismatch for {constants_key}: {original_type} vs {new_type}")
+                if new_value is None:
+                    if constants_key not in self._NULLABLE_GUI_TYPES and current_value is not None:
+                        logging.error(f"Global settings type mismatch for {constants_key}: {expected_type} vs {new_type}")
+                        logging.error(f"Removing {key} from global settings")
+                        global_settings.GlobalEnviromentSettings().delete_property(key)
+                        continue
+                elif new_type is not expected_type:
+                    logging.error(f"Global settings type mismatch for {constants_key}: {expected_type} vs {new_type}")
                     logging.error(f"Removing {key} from global settings")
                     global_settings.GlobalEnviromentSettings().delete_property(key)
                     continue
 
-                logging.info(f"Setting {constants_key} to {plist[key]}")
-                setattr(self.constants, constants_key, plist[key])
+                if constants_key == "custom_sip_value" and new_value is not None:
+                    stripped = new_value.strip()
+                    hex_digits = stripped[2:] if stripped.startswith(("0x", "0X")) else stripped
+                    parsed_sip = (
+                        int(hex_digits, 16)
+                        if hex_digits and all(c in "0123456789abcdefABCDEF" for c in hex_digits)
+                        else -1
+                    )
+                    if not 0 < parsed_sip <= 0xFFFFFFFF:
+                        logging.error(f"Invalid global settings value for {constants_key}: {new_value!r}")
+                        logging.error(f"Removing {key} from global settings")
+                        global_settings.GlobalEnviromentSettings().delete_property(key)
+                        continue
+                    new_value = hex(parsed_sip)
+
+                logging.info(f"Setting {constants_key} to {new_value}")
+                setattr(self.constants, constants_key, new_value)

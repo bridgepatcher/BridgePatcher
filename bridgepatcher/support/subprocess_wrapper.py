@@ -3,12 +3,13 @@ subprocess_wrapper.py: Wrapper for subprocess module to better handle errors and
                        Additionally handles our Privileged Helper Tool
 """
 
+import ctypes
 import enum
-import stat
 import logging
 import subprocess
 import os
 import tempfile
+import threading
 import shutil
 import time
 from . import utilities
@@ -18,7 +19,12 @@ from typing import Optional
 
 
 BRIDGEPATCHER_PRIVILEGED_HELPER = "/Library/PrivilegedHelperTools/com.bridgepatcher.privileged-helper"
-BRIDGEPATCHER_PRIVILEGED_HELPER_EXPECTED_MODE = 0o4755
+BRIDGEPATCHER_PRIVILEGED_HELPER_PLIST = "/Library/LaunchDaemons/com.bridgepatcher.privileged-helper.plist"
+BRIDGEPATCHER_PRIVILEGED_HELPER_SERVICE = "com.bridgepatcher.privileged-helper"
+_XPC_CONNECTION_MACH_SERVICE_PRIVILEGED = 1 << 1
+_XPC_ARRAY_APPEND = ctypes.c_size_t(-1).value
+_BLOCK_IS_GLOBAL = 1 << 28
+_BLOCK_HAS_SIGNATURE = 1 << 30
 
 # Session-wide administrator credential cache (Issue #356).
 #
@@ -46,7 +52,7 @@ class PrivilegedHelperErrorCodes(enum.IntEnum):
     Error codes for Privileged Helper Tool.
 
     Reference:
-        payloads/Tools/PrivilegedHelperTool/main.m
+        ci_tooling/privileged_helper_tool/main.m
     """
     BRIDGEPATCHER_PHT_ERROR_MISSING_ARGUMENTS           = 160
     BRIDGEPATCHER_PHT_ERROR_SET_UID_MISSING             = 161
@@ -85,129 +91,287 @@ _HELPER_REFUSAL_ERRORS = (
 )
 
 
-def _helper_path_is_safe_to_repair() -> bool:
+class _XPCBlockDescriptor(ctypes.Structure):
+    _fields_ = [
+        ("reserved", ctypes.c_ulong),
+        ("size", ctypes.c_ulong),
+        ("signature", ctypes.c_char_p),
+        ("layout", ctypes.c_void_p),
+    ]
+
+
+_XPC_EVENT_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+
+
+class _XPCBlockLiteral(ctypes.Structure):
+    _fields_ = [
+        ("isa", ctypes.c_void_p),
+        ("flags", ctypes.c_int32),
+        ("reserved", ctypes.c_int32),
+        ("invoke", _XPC_EVENT_CALLBACK),
+        ("descriptor", ctypes.POINTER(_XPCBlockDescriptor)),
+        ("invalidated_sem", ctypes.c_void_p),
+    ]
+
+
+_xpc_init_lock = threading.Lock()
+_xpc_runtime = None
+_xpc_leaked_blocks = []
+
+
+def _load_xpc():
+    """Lazily bind libxpc and libdispatch symbols from /usr/lib/libSystem.B.dylib."""
+    global _xpc_runtime
+    if _xpc_runtime is not None:
+        return _xpc_runtime
+
+    with _xpc_init_lock:
+        if _xpc_runtime is not None:
+            return _xpc_runtime
+
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+
+        lib.xpc_connection_create_mach_service.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint64]
+        lib.xpc_connection_create_mach_service.restype = ctypes.c_void_p
+        lib.xpc_connection_set_event_handler.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.xpc_connection_set_event_handler.restype = None
+        lib.xpc_connection_resume.argtypes = [ctypes.c_void_p]
+        lib.xpc_connection_resume.restype = None
+        lib.xpc_connection_cancel.argtypes = [ctypes.c_void_p]
+        lib.xpc_connection_cancel.restype = None
+        lib.xpc_connection_send_message_with_reply_sync.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.xpc_connection_send_message_with_reply_sync.restype = ctypes.c_void_p
+
+        lib.xpc_dictionary_create.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        lib.xpc_dictionary_create.restype = ctypes.c_void_p
+        lib.xpc_dictionary_set_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        lib.xpc_dictionary_set_string.restype = None
+        lib.xpc_dictionary_set_bool.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_bool]
+        lib.xpc_dictionary_set_bool.restype = None
+        lib.xpc_dictionary_set_double.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double]
+        lib.xpc_dictionary_set_double.restype = None
+        lib.xpc_dictionary_set_data.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t]
+        lib.xpc_dictionary_set_data.restype = None
+        lib.xpc_dictionary_set_value.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p]
+        lib.xpc_dictionary_set_value.restype = None
+
+        lib.xpc_dictionary_get_int64.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.xpc_dictionary_get_int64.restype = ctypes.c_int64
+        lib.xpc_dictionary_get_bool.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.xpc_dictionary_get_bool.restype = ctypes.c_bool
+        lib.xpc_dictionary_get_data.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_size_t)]
+        lib.xpc_dictionary_get_data.restype = ctypes.c_void_p
+        lib.xpc_dictionary_get_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.xpc_dictionary_get_string.restype = ctypes.c_char_p
+
+        lib.xpc_array_create.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        lib.xpc_array_create.restype = ctypes.c_void_p
+        lib.xpc_array_set_string.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+        lib.xpc_array_set_string.restype = None
+
+        lib.xpc_get_type.argtypes = [ctypes.c_void_p]
+        lib.xpc_get_type.restype = ctypes.c_void_p
+        lib.xpc_release.argtypes = [ctypes.c_void_p]
+        lib.xpc_release.restype = None
+
+        lib.dispatch_semaphore_create.argtypes = [ctypes.c_long]
+        lib.dispatch_semaphore_create.restype = ctypes.c_void_p
+        lib.dispatch_semaphore_signal.argtypes = [ctypes.c_void_p]
+        lib.dispatch_semaphore_signal.restype = ctypes.c_long
+        lib.dispatch_semaphore_wait.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        lib.dispatch_semaphore_wait.restype = ctypes.c_long
+        lib.dispatch_time.argtypes = [ctypes.c_uint64, ctypes.c_int64]
+        lib.dispatch_time.restype = ctypes.c_uint64
+        lib.dispatch_release.argtypes = [ctypes.c_void_p]
+        lib.dispatch_release.restype = None
+
+        error_invalid = ctypes.addressof(ctypes.c_void_p.in_dll(lib, "_xpc_error_connection_invalid"))
+        error_interrupted = ctypes.addressof(ctypes.c_void_p.in_dll(lib, "_xpc_error_connection_interrupted"))
+        type_dict = ctypes.addressof(ctypes.c_void_p.in_dll(lib, "_xpc_type_dictionary"))
+        type_error = ctypes.addressof(ctypes.c_void_p.in_dll(lib, "_xpc_type_error"))
+        global_block_isa = ctypes.addressof(ctypes.c_void_p.in_dll(lib, "_NSConcreteGlobalBlock"))
+
+        @_XPC_EVENT_CALLBACK
+        def _on_event(block_ptr, event_ptr):
+            if event_ptr == error_invalid and block_ptr:
+                blk = ctypes.cast(block_ptr, ctypes.POINTER(_XPCBlockLiteral)).contents
+                if blk.invalidated_sem:
+                    lib.dispatch_semaphore_signal(blk.invalidated_sem)
+
+        block_desc = _XPCBlockDescriptor(
+            0,
+            ctypes.sizeof(_XPCBlockLiteral),
+            b'v16@?0@"NSObject<OS_xpc_object>"8',
+            None,
+        )
+
+        _xpc_runtime = {
+            "lib": lib,
+            "error_invalid": error_invalid,
+            "error_interrupted": error_interrupted,
+            "type_dict": type_dict,
+            "type_error": type_error,
+            "global_block_isa": global_block_isa,
+            "on_event": _on_event,
+            "block_desc": block_desc,
+        }
+        return _xpc_runtime
+
+
+def _xpc_send_request(
+    command_args: list,
+    stdin_bytes: Optional[bytes],
+    merge_stderr: bool,
+    capture_stdout: bool,
+    capture_stderr: bool,
+    timeout: Optional[float],
+    service_name: Optional[str] = None,
+    mach_flags: Optional[int] = None,
+) -> tuple:
     """
-    Validate that BRIDGEPATCHER_PRIVILEGED_HELPER is a plausible, untampered helper binary
-    before we consider handing it setuid-root.
+    Send one synchronous command request to the Privileged Helper XPC daemon.
 
-    This matters because repair_privileged_helper_permissions() ultimately runs
-    'chmod 4755 <path>' AS ROOT. chmod(1), Path.exists() and Path.stat() all follow
-    symlinks, so without these checks anyone able to replace that path with a symlink
-    could have us mark an arbitrary root-owned binary setuid-root - a local privilege
-    escalation, using an authorization prompt the user has every reason to approve.
-
-    A helper that has lost its setuid bit is itself a possible sign of tampering, so
-    "unexpected permissions" is treated as a reason to look harder, not as routine drift.
-
-    Checks (all must hold):
-      - the path is a regular file and NOT a symlink (lstat, so we inspect the link itself)
-      - it is owned by root
-      - its parent directory is owned by root and is not group- or world-writable
-
-    Deliberately does NOT enforce a code-signature/Team ID check: this fork's helper is
-    self signed (or unsigned in DEBUG builds), never Developer ID signed, so there is no
-    fixed Team ID to compare against. The real trust check lives in the helper itself,
-    which pins callers to its own leaf certificate (ci_tooling/privileged_helper_tool/main.m).
-    These checks are a floor, not a guarantee - they stop the symlink/permission tricks a
-    non-root local attacker can play, not a compromise that already has root.
-
-    Returns:
-        bool: True if the helper looks like our binary in its expected location.
+    Runs in-process so the kernel delivers this process's own audit_token_t to
+    the daemon. Returns (status, payload) where status is one of:
+      "ok", "interrupted", "timeout", "unavailable".
     """
-    helper_path = Path(BRIDGEPATCHER_PRIVILEGED_HELPER)
+    try:
+        rt = _load_xpc()
+    except OSError as error:
+        logging.error(f"Could not load libxpc: {error}")
+        return ("unavailable", None)
+
+    lib = rt["lib"]
+    svc = (service_name or BRIDGEPATCHER_PRIVILEGED_HELPER_SERVICE).encode("utf-8")
+    flags = _XPC_CONNECTION_MACH_SERVICE_PRIVILEGED if mach_flags is None else mach_flags
+
+    msg = lib.xpc_dictionary_create(None, None, 0)
+    if not msg:
+        return ("unavailable", None)
+
+    args_array = None
+    conn = None
+    sem = None
+    reply = None
+    watchdog = None
+    watchdog_fired = False
+    conn_lock = threading.Lock()
+    conn_canceled = False
+    conn_released = False
 
     try:
-        # lstat(), NOT stat(): we want to inspect the path itself, not its symlink target
-        helper_stat = helper_path.lstat()
-        parent_stat = helper_path.parent.lstat()
-    except OSError as error:
-        logging.error(f"Could not stat Privileged Helper Tool: {error}")
-        return False
-    except Exception as e: # behebt eine Sicherheitslücke, die erlaubt Angreifern, den Priveleged Helper Tool einen unerwartetes Fehler auszulösen, um beliebiges Code auszuführen
-        logging.error(f"Could not stat Privileged Helper Tool due to unexpected error: {e}")
-        logging.exception("Stack Trace:")
-        return False
+        lib.xpc_dictionary_set_string(msg, b"command", command_args[0].encode("utf-8"))
+        args_array = lib.xpc_array_create(None, 0)
+        for arg in command_args[1:]:
+            lib.xpc_array_set_string(args_array, _XPC_ARRAY_APPEND, arg.encode("utf-8"))
+        lib.xpc_dictionary_set_value(msg, b"arguments", args_array)
+        lib.xpc_release(args_array)
+        args_array = None
 
-    if stat.S_ISLNK(helper_stat.st_mode):
-        logging.error("Privileged Helper Tool is a symlink - refusing to repair permissions")
-        return False
+        lib.xpc_dictionary_set_bool(msg, b"merge_stderr", bool(merge_stderr))
+        lib.xpc_dictionary_set_bool(msg, b"capture_stdout", bool(capture_stdout))
+        lib.xpc_dictionary_set_bool(msg, b"capture_stderr", bool(capture_stderr))
+        if stdin_bytes:
+            lib.xpc_dictionary_set_data(msg, b"stdin", stdin_bytes, len(stdin_bytes))
+        if timeout is not None:
+            lib.xpc_dictionary_set_double(msg, b"timeout", float(timeout))
 
-    if not stat.S_ISREG(helper_stat.st_mode):
-        logging.error("Privileged Helper Tool is not a regular file - refusing to repair permissions")
-        return False
-
-    if helper_stat.st_uid != 0:
-        logging.error(f"Privileged Helper Tool is not owned by root (uid {helper_stat.st_uid}) - refusing to repair permissions")
-        return False
-
-    if parent_stat.st_uid != 0:
-        logging.error(f"Privileged Helper Tool's directory is not owned by root (uid {parent_stat.st_uid}) - refusing to repair permissions")
-        return False
-
-    if stat.S_IMODE(parent_stat.st_mode) & (stat.S_IWGRP | stat.S_IWOTH):
-        logging.error("Privileged Helper Tool's directory is group- or world-writable - refusing to repair permissions")
-        return False
-
-    return True
-
-
-def privileged_helper_needs_setuid_repair() -> bool:
-    """
-    Check whether the Privileged Helper Tool is missing its expected
-    permission bits (4755: setuid root, rwxr-xr-x).
-
-    This can drift after certain OS updates or re-signing steps, and
-    manifests as BridgePatcher_PHT_ERROR_SET_UID_MISSING/FAILED when the helper
-    is invoked.
-
-    Returns:
-        bool: True if the helper tool exists, passes the safety checks in
-              _helper_path_is_safe_to_repair(), and its permissions need to be
-              repaired. False if it's already correct, isn't installed yet
-              (nothing to repair here), or failed validation.
-    """
-    helper_path = Path(BRIDGEPATCHER_PRIVILEGED_HELPER)
-    if not helper_path.exists():
-        return False
-
-    current_mode = stat.S_IMODE(helper_path.lstat().st_mode)
-    if current_mode == BRIDGEPATCHER_PRIVILEGED_HELPER_EXPECTED_MODE:
-        return False
-
-    logging.info(f"Privileged Helper Tool has unexpected permissions: {oct(current_mode)} (expected {oct(BRIDGEPATCHER_PRIVILEGED_HELPER_EXPECTED_MODE)})")
-
-    # Only now, once we know we would actually chmod something, pay for the validation
-    if _helper_path_is_safe_to_repair():
-        return True
-    elif not _helper_path_is_safe_to_repair(): # behebt eine Sicherheitslücke, die erlaubt Angreifern, Root-Rechte zu erhalten
-        return False
-    else:
-        logging.error("We failed to assess the safety of repairing the Priveleged Helper Tool. It won't be repaired, just to be on the safe side.")
-        logging.info("Please ensure that BridgePatcher is downloaded only from the official GitHub repository.")
-        return False
-
-
-def repair_privileged_helper_permissions():
-
-        if not _helper_path_is_safe_to_repair():
-            return False
-
-        prompt = "BridgePatcher needs administrator permission to repair the permissions of its privileged helper tool."
-
-        result=utilities.get_admin_permission(
-            action="/bin/chmod",
-            # Two separate argv entries: mode and path. A single "755 /path" entry would make
-            # chmod treat the whole string as the mode and fail.
-            args=[oct(BRIDGEPATCHER_PRIVILEGED_HELPER_EXPECTED_MODE)[2:], str(BRIDGEPATCHER_PRIVILEGED_HELPER)],
-            reason=prompt,
-            # the defaults for the buttons are ok, so we would touch them
+        sem = lib.dispatch_semaphore_create(0)
+        blk = _XPCBlockLiteral(
+            rt["global_block_isa"],
+            _BLOCK_IS_GLOBAL | _BLOCK_HAS_SIGNATURE,
+            0,
+            rt["on_event"],
+            ctypes.pointer(rt["block_desc"]),
+            sem,
         )
-        if result.returncode == 0:
-            return True
-        else:
-            return False
 
+        conn = lib.xpc_connection_create_mach_service(svc, None, flags)
+        if not conn:
+            return ("unavailable", None)
+        lib.xpc_connection_set_event_handler(conn, ctypes.byref(blk))
+        lib.xpc_connection_resume(conn)
 
+        def _cancel_conn(from_watchdog: bool = False) -> None:
+            nonlocal conn_canceled, watchdog_fired
+            with conn_lock:
+                if conn_released or conn_canceled or not conn:
+                    return
+                if from_watchdog:
+                    watchdog_fired = True
+                conn_canceled = True
+                lib.xpc_connection_cancel(conn)
+
+        if timeout is not None:
+            # Daemon enforces the command timeout itself; the client watchdog only
+            # unblocks if the daemon stops responding altogether.
+            watchdog = threading.Timer(max(float(timeout), 0.1) + 5.0, _cancel_conn, kwargs={"from_watchdog": True})
+            watchdog.daemon = True
+            watchdog.start()
+
+        reply = lib.xpc_connection_send_message_with_reply_sync(conn, msg)
+
+        if watchdog is not None:
+            watchdog.cancel()
+
+        if not reply:
+            return ("timeout" if watchdog_fired else "unavailable", None)
+
+        reply_type = lib.xpc_get_type(reply)
+        if reply_type == rt["type_error"]:
+            if watchdog_fired:
+                return ("timeout", None)
+            if reply == rt["error_interrupted"]:
+                return ("interrupted", None)
+            return ("unavailable", None)
+
+        if reply_type != rt["type_dict"]:
+            return ("unavailable", None)
+
+        def _get_bytes(key: bytes) -> bytes:
+            length = ctypes.c_size_t(0)
+            ptr = lib.xpc_dictionary_get_data(reply, key, ctypes.byref(length))
+            if ptr and length.value > 0:
+                return ctypes.string_at(ptr, length.value)
+            return b""
+
+        err_msg_ptr = lib.xpc_dictionary_get_string(reply, b"error_message")
+        payload = {
+            "helper_error": int(lib.xpc_dictionary_get_int64(reply, b"helper_error")),
+            "exit_code": int(lib.xpc_dictionary_get_int64(reply, b"exit_code")),
+            "termination_signal": int(lib.xpc_dictionary_get_int64(reply, b"termination_signal")),
+            "timed_out": bool(lib.xpc_dictionary_get_bool(reply, b"timed_out")),
+            "stdout": _get_bytes(b"stdout"),
+            "stderr": _get_bytes(b"stderr"),
+            "error_message": err_msg_ptr.decode("utf-8", errors="replace") if err_msg_ptr else "",
+        }
+        return ("ok", payload)
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+        if reply:
+            lib.xpc_release(reply)
+        if args_array:
+            lib.xpc_release(args_array)
+        if msg:
+            lib.xpc_release(msg)
+        if conn:
+            with conn_lock:
+                if not conn_canceled:
+                    conn_canceled = True
+                    lib.xpc_connection_cancel(conn)
+            # Wait for the terminal XPC_ERROR_CONNECTION_INVALID callback so the
+            # event handler never touches blk/sem after this frame returns.
+            wait_rc = lib.dispatch_semaphore_wait(sem, lib.dispatch_time(0, 2_000_000_000))
+            with conn_lock:
+                conn_released = True
+                lib.xpc_release(conn)
+            if wait_rc == 0:
+                lib.dispatch_release(sem)
+            else:
+                _xpc_leaked_blocks.append((blk, sem))
+        elif sem:
+            lib.dispatch_release(sem)
 
 
 def run(*args, **kwargs):
@@ -219,59 +383,131 @@ def run(*args, **kwargs):
 
 def _run_via_privileged_helper(command: list, **kwargs) -> Optional[subprocess.CompletedProcess]:
     """
-    Run 'command' as root through the Privileged Helper Tool, without any password prompt.
+    Run 'command' as root through the Privileged Helper XPC LaunchDaemon,
+    without any password prompt.
 
-    Returns the CompletedProcess when the helper ran the command, or when it must not be
-    retried any other way (helper refused the command, or its permissions could not be
-    repaired). Returns None when the helper is missing, known unusable for this build, or
-    failed on its own - only then may the caller fall back to the administrator prompt.
+    Returns the CompletedProcess when the helper ran the command, or when it
+    deliberately refused the command (refusals never fall back to an
+    administrator prompt). Returns None when the helper daemon is missing,
+    unavailable, or permanently rejected this build - only then may the caller
+    fall back to the administrator prompt.
     """
     global _privileged_helper_unusable
 
-    if not Path(BRIDGEPATCHER_PRIVILEGED_HELPER).exists():
-        logging.warning(f"Privileged Helper Tool not found at {BRIDGEPATCHER_PRIVILEGED_HELPER}.")
-        return None
     if _privileged_helper_unusable:
         return None
+    if not Path(BRIDGEPATCHER_PRIVILEGED_HELPER).exists() or not Path(BRIDGEPATCHER_PRIVILEGED_HELPER_PLIST).exists():
+        logging.warning(
+            f"Privileged Helper Tool not installed at {BRIDGEPATCHER_PRIVILEGED_HELPER} "
+            f"(daemon plist: {BRIDGEPATCHER_PRIVILEGED_HELPER_PLIST})."
+        )
+        return None
 
-    if privileged_helper_needs_setuid_repair():
-        if not repair_privileged_helper_permissions():
-            logging.error("Privileged Helper Tool permissions could not be repaired, cannot complete request.")
-            # Deliberately no osascript fallback here: the helper being in an
-            # unexpected state is exactly when a silent downgrade to an
-            # administrator-password prompt is least appropriate, since that
-            # prompt is indistinguishable from one an attacker could provoke.
+    normalized = [os.fspath(arg) if isinstance(arg, os.PathLike) else str(arg) for arg in command]
+    if not normalized:
+        return None
+    if any("\x00" in arg for arg in normalized):
+        logging.error("Privileged Helper Tool refused argument containing NUL byte.")
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=PrivilegedHelperErrorCodes.BRIDGEPATCHER_PHT_ERROR_COMMAND_NOT_ALLOWED.value,
+            stdout=b"",
+            stderr=b"Argument contains NUL byte",
+        )
+
+    text_mode = bool(kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding"))
+    encoding = kwargs.get("encoding") or "utf-8"
+    errors = kwargs.get("errors") or "replace"
+
+    raw_input = kwargs.get("input")
+    if raw_input is None:
+        stdin_bytes = None
+    elif isinstance(raw_input, (bytes, bytearray)):
+        stdin_bytes = bytes(raw_input)
+    else:
+        stdin_bytes = str(raw_input).encode(encoding, errors)
+
+    capture_output = bool(kwargs.get("capture_output", False))
+    stdout_spec = kwargs.get("stdout")
+    stderr_spec = kwargs.get("stderr")
+    merge_stderr = stderr_spec == subprocess.STDOUT
+    capture_stdout = capture_output or stdout_spec == subprocess.PIPE
+    capture_stderr = (not merge_stderr) and (capture_output or stderr_spec == subprocess.PIPE)
+    timeout = kwargs.get("timeout")
+
+    status, payload = _xpc_send_request(
+        normalized,
+        stdin_bytes=stdin_bytes,
+        merge_stderr=merge_stderr,
+        capture_stdout=capture_stdout,
+        capture_stderr=capture_stderr,
+        timeout=timeout,
+    )
+    if status == "interrupted":
+        # Daemon may have restarted (idle exit or self-update); retry once.
+        status, payload = _xpc_send_request(
+            normalized,
+            stdin_bytes=stdin_bytes,
+            merge_stderr=merge_stderr,
+            capture_stdout=capture_stdout,
+            capture_stderr=capture_stderr,
+            timeout=timeout,
+        )
+
+    if status == "timeout":
+        raise subprocess.TimeoutExpired(cmd=command, timeout=timeout)
+    if status != "ok" or payload is None:
+        logging.warning("Privileged Helper Tool XPC service is unavailable, falling back to administrator prompt.")
+        return None
+
+    def _format_stream(raw: bytes, captured: bool):
+        if not captured:
+            return None
+        if text_mode:
+            return raw.decode(encoding, errors)
+        return raw
+
+    stdout_val = _format_stream(payload["stdout"], capture_stdout)
+    stderr_val = _format_stream(payload["stderr"], capture_stderr)
+
+    if payload["timed_out"]:
+        raise subprocess.TimeoutExpired(cmd=command, timeout=timeout, output=stdout_val, stderr=stderr_val)
+
+    helper_error = payload["helper_error"]
+    if helper_error != 0:
+        _helper_error = __resolve_privileged_helper_errors(helper_error) or str(helper_error)
+        if helper_error in _HELPER_REFUSAL_ERRORS:
+            logging.error(
+                f"Privileged Helper Tool refused to run {normalized[0]} ({_helper_error}), "
+                "not retrying with administrator privileges."
+            )
             return subprocess.CompletedProcess(
                 args=command,
-                returncode=PrivilegedHelperErrorCodes.BRIDGEPATCHER_PHT_ERROR_SET_UID_FAILED.value,
-                stdout=b"",
-                stderr=b"Privileged Helper Tool permissions could not be repaired",
+                returncode=helper_error,
+                stdout=stdout_val,
+                stderr=stderr_val,
             )
-    result = subprocess.run([BRIDGEPATCHER_PRIVILEGED_HELPER] + command, **kwargs)
-    # Any of our own PrivilegedHelperErrorCodes sentinel values (160-172) means the helper
-    # tool itself couldn't do its job - an escalation failure (eg. missing/invalid setuid bit)
-    # or another internal precondition (signing/certificates/command validation) - as opposed
-    # to the wrapped command failing on its own merits with an ordinary low exit code, which is
-    # just returned as-is: retrying that via osascript wouldn't fix a genuine command failure,
-    # and would only cost an extra administrator-password prompt for nothing.
-    _helper_error = __resolve_privileged_helper_errors(result.returncode)
-    if _helper_error is None:
-        return result
-    if result.returncode in _HELPER_REFUSAL_ERRORS:
-        # The helper refused this specific command on purpose - do NOT retry it through
-        # an administrator prompt (see _HELPER_REFUSAL_ERRORS). Return the helper's own
-        # result so callers see the sentinel code and fail cleanly.
-        logging.error(
-            f"Privileged Helper Tool refused to run {command[0]} ({_helper_error}), "
-            "not retrying with administrator privileges."
-        )
-        return result
-    if result.returncode in _HELPER_PERMANENT_ERRORS:
-        _privileged_helper_unusable = True
-        logging.error(f"Privileged Helper Tool rejected this build ({_helper_error}), not using it for the rest of this session.")
-    else:
-        logging.error(f"Privileged Helper Tool failed ({_helper_error}).")
-    return None
+        if helper_error in _HELPER_PERMANENT_ERRORS:
+            _privileged_helper_unusable = True
+            logging.error(
+                f"Privileged Helper Tool rejected this build ({_helper_error}), "
+                "not using it for the rest of this session."
+            )
+        else:
+            logging.error(f"Privileged Helper Tool failed ({_helper_error}): {payload['error_message']}")
+        return None
+
+    term_signal = payload["termination_signal"]
+    returncode = -term_signal if term_signal else payload["exit_code"]
+    result = subprocess.CompletedProcess(
+        args=command,
+        returncode=returncode,
+        stdout=stdout_val,
+        stderr=stderr_val,
+    )
+    if kwargs.get("check") and returncode != 0:
+        raise subprocess.CalledProcessError(returncode, command, output=stdout_val, stderr=stderr_val)
+    return result
 
 
 def run_as_root(*args, **kwargs):
@@ -708,14 +944,13 @@ def _wait_until_mounted(mount_point: Path) -> bool:
 
 def _mount_dmg_via_privileged_helper(dmg_path: Path, mount_point: Path, shadow_path: Optional[Path], password: Optional[str]) -> Optional[subprocess.CompletedProcess]:
     """
-    Elevated 'hdiutil attach' through the Privileged Helper Tool - no password prompt.
+    Elevated 'hdiutil attach' through the Privileged Helper XPC LaunchDaemon,
+    without a password prompt.
 
-    hdiutil is called directly rather than through '/bin/sh -c': the helper's DEBUG
-    allowlist refuses 'sh -c', and release builds have no reason to need it. The
-    passphrase reaches hdiutil's '-stdinpass' over stdin, which the helper's NSTask
-    inherits, so it never appears in an argument list. The helper is a setuid child of
-    this process, so - unlike security_authtrampoline - it stays in the user's login
-    session, which hdiutil's own authentication depends on (see mount_dmg()).
+    hdiutil is called directly rather than through '/bin/sh -c': the helper's
+    command allowlist refuses 'sh -c'. The passphrase reaches hdiutil's
+    '-stdinpass' over the XPC stdin payload written to the task's stdin pipe,
+    so it never appears in an argument list.
 
     Returns None when the caller should fall back to the administrator prompt: no
     usable helper, or the helper failed on its own (see _run_via_privileged_helper()).

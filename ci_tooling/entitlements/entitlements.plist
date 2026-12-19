@@ -2,9 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Required while BridgePatcher is signed with a private CA or self-signed
+	     certificate (no Apple Developer Team ID); allow-dyld-environment-variables
+	     stays disabled so DYLD_* injection remains blocked under Hardened Runtime. -->
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
-	<key>com.apple.security.cs.disable-executable-page-protection</key>
+	<!-- Required for Python/PyObjC/libffi runtime closures while preserving signed
+	     executable page protection on Mach-O __TEXT segments. -->
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
 	<true/>
 </dict>
 </plist>

@@ -20,6 +20,7 @@ from ..datasets import (
     smbios_data,
     cpu_data
 )
+from ..efi_builder import security
 from ..wx_gui import (
     gui_main_menu,
     gui_support,
@@ -31,6 +32,34 @@ from ..support import (
     utilities,
     network_handler
 )
+
+
+def _extraction_complete_prompt(model: str, xnu_major: int) -> str:
+    """
+    Build the confirmation prompt shown after extracting InstallAssistant.pkg.
+
+    On Tahoe-dropped T2 Macs, T2TahoeFixup intentionally uses MinKernel 25.0.0
+    so native Sequoia/Sonoma dual-boots keep authentic hardware identity.
+    Launching Install macOS Tahoe.app directly from inside Sequoia or Sonoma
+    therefore reports "not compatible with this Mac", so T2 users need bootable
+    install media booted through OpenCore (EFI Boot).
+    """
+    base = "Finished extracting the installer, would you like to continue and create a macOS installer?"
+    if (
+        xnu_major >= os_data.os_data.tahoe
+        and model
+        and model in smbios_data.smbios_dictionary
+        and security.is_unsupported_t2_mac(model)
+    ):
+        return (
+            f"{base}\n\n"
+            "Note for T2 Macs: On Tahoe-dropped T2 models, start the macOS Tahoe "
+            "installer from bootable install media via OpenCore (EFI Boot) rather "
+            "than launching Install macOS Tahoe.app from inside Sequoia or Sonoma. "
+            "T2TahoeFixup intentionally loads only on macOS 26 Tahoe (MinKernel 25.0.0) "
+            "so native macOS keeps authentic hardware identity."
+        )
+    return base
 
 
 class macOSInstallerDownloadFrame(wx.Frame):
@@ -50,6 +79,7 @@ class macOSInstallerDownloadFrame(wx.Frame):
         self.catalog_products = None
         self.available_installers = None
         self.available_installers_latest = None
+        self._downloaded_xnu_major: int = 0
 
         self.catalog_seed: sucatalog.SeedType = sucatalog.SeedType.DeveloperSeed
 
@@ -299,6 +329,7 @@ class macOSInstallerDownloadFrame(wx.Frame):
         selected_item = self.list.GetFirstSelected()
         if selected_item != -1:
             selected_installer = installers[selected_item]
+            self._downloaded_xnu_major = selected_installer["InstallAssistant"]["XNUMajor"]
             logging.info(f"Selected macOS {selected_installer['Version']} ({selected_installer['Build']})")
 
             problems = []
@@ -432,7 +463,11 @@ class macOSInstallerDownloadFrame(wx.Frame):
             )
             return
 
-        user_input = wx.MessageBox("Finished extracting the installer, would you like to continue and create a macOS installer?", "Create macOS Installer?", wx.YES_NO | wx.ICON_QUESTION, self)
+        target_model = self.constants.custom_model or (
+            self.constants.computer.real_model if self.constants.computer else ""
+        )
+        prompt = _extraction_complete_prompt(target_model, self._downloaded_xnu_major)
+        user_input = wx.MessageBox(prompt, "Create macOS Installer?", wx.YES_NO | wx.ICON_QUESTION, self)
         if user_input == wx.YES:
             self.on_existing()
 

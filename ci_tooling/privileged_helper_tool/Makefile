@@ -49,10 +49,10 @@ endif
 all: clean release
 
 release: main.m
-	$(CC) $(SYSROOT_FLAGS) -framework Foundation -framework Security $(ARCHS) -mmacosx-version-min=$(MACOS_MIN) $(PIN_FLAGS) -o $(OUTPUT) main.m
+	$(CC) $(SYSROOT_FLAGS) -fobjc-arc -Wall -Wextra -framework Foundation -framework Security -lbsm $(ARCHS) -mmacosx-version-min=$(MACOS_MIN) $(PIN_FLAGS) -o $(OUTPUT) main.m
 
 debug: main.m
-	$(CC) $(SYSROOT_FLAGS) -framework Foundation -framework Security $(ARCHS) -mmacosx-version-min=$(MACOS_MIN) -o $(OUTPUT) main.m -DDEBUG
+	$(CC) $(SYSROOT_FLAGS) -fobjc-arc -Wall -Wextra -framework Foundation -framework Security -lbsm $(ARCHS) -mmacosx-version-min=$(MACOS_MIN) -o $(OUTPUT) main.m -DDEBUG
 
 clean:
 	/bin/rm -f $(OUTPUT)
