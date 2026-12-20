@@ -88,9 +88,12 @@ AUDITS = [("License Guard", "license-guard.yml"),
 CREDIT_AUTOFIX = "credit-autofix.yml"
 GENERIC_FAILURE = re.compile(r"^Process completed with exit code \d+\.?$")
 
+# Whole words only: substrings like "attribut" in NSAttributedString, "autor" in autorelease or
+# "notice" in noticed made ordinary bug reports look like license reports (issue #1167)
 TOPIC = re.compile(
-    r"licen[cs]|lizenz|copyright|urheberrecht|attribution|attribut|namensnennung|credit|"
-    r"acknowledg|\bgpl|\bbsd\b|dmca|notice|authorship|autor", re.IGNORECASE)
+    r"\blicen[cs]|\blizenz|\bcopyright|\burheberrecht|\battribution|\bnamensnennung|"
+    r"\b(un)?credit(s|ed|ing)?\b|\backnowledg|\bgpl|\bbsd\b|\bdmca\b|\bnotices?\b|\bauthorship\b|"
+    r"\bautor(in|en|schaft)?\b|\burheber\b", re.IGNORECASE)
 PROBLEM = re.compile(
     r"violat|infring|breach|break|without|missing|remov|delet|strip|stole|steal|plagiar|copied|"
     r"ripped|pass(es|ing|ed)? off|claim|not credit|no credit|uncredit|verletz|gestohlen|kopiert|"
@@ -103,6 +106,7 @@ Dortania's OpenCore Legacy Patcher (BSD-style license with an advertising acknow
 Decide whether the post REPORTS a license or attribution violation, and in which direction.
 Reply with JSON only, no code fence:
 {"report": true|false,
+ "vague_report": true|false,
  "direction": "bridgepatcher" | "copy" | "unclear",
  "checkable": true|false,
  "repos": ["owner/name", ...],
@@ -110,6 +114,9 @@ Reply with JSON only, no code fence:
 "report": true only if the post claims that someone breaks a license, removed or withheld credit,
 copyright notices or attribution, or passes someone's work off as their own. Questions about which
 license to use, feature requests and bug reports are false.
+"vague_report": true only if the post is clearly meant to report a license or attribution violation
+but is too vague to state any claim at all. Bug reports, crash logs, questions and feature requests
+are false, even when they contain words like "attributed", "license" or "removed".
 "direction": "bridgepatcher" when the claim is that BridgePatcher itself does it (to Dortania, a kext
 author, a contributor, ...); "copy" when another repository copies BridgePatcher and does it.
 "repos": only repositories the post names, exactly as written. Never invent any.
@@ -212,28 +219,30 @@ def mentioned_repos(text, bare=True):
 
 
 def classify(text):
-    """(is_report, direction, checkable, repos, claims). checkable: every claim is one the checks
-    cover, so a clean result disproves the report (without the classifier: never). repos are only
-    ones the post really names."""
+    """(is_report, vague, direction, checkable, repos, claims). vague: meant as a report but names no
+    claim, so the bot asks for details. checkable: every claim is one the checks cover, so a clean
+    result disproves the report (without the classifier: never). repos are only ones the post really
+    names."""
     named = mentioned_repos(text)
     if not bot.GEMINI_KEY:
         print("::warning::GEMINI_API_KEY is not set, falling back to keywords")
         foreign = [r for r in mentioned_repos(text, bare=False) if not is_ours(r)]
-        return True, "copy" if foreign else "bridgepatcher", False, foreign, []
+        return True, False, "copy" if foreign else "bridgepatcher", False, foreign, []
     raw = bot.llm(CLASSIFY_PROMPT, bot.clip(text, 6000), 400)
     try:
         data = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip()).strip())
     except ValueError:
         print(f"::warning::Classifier didn't return JSON: {raw[:200]!r}")
-        return False, "unclear", False, [], []
+        return False, False, "unclear", False, [], []
     # Repositories the AI lists count only when the post itself names them
     lowered = {r.lower(): r for r in named}
     repos = [lowered[r.lower()] for r in data.get("repos") or [] if isinstance(r, str) and r.lower() in lowered]
     if data.get("direction") == "copy" and not repos:
         repos = [r for r in mentioned_repos(text, bare=False) if not is_ours(r)]
     claims = [safe(c, 200) for c in (data.get("claims") or []) if isinstance(c, str)][:8]
-    return (bool(data.get("report")), data.get("direction") or "unclear", data.get("checkable") is True,
-            repos, claims)
+    is_report = data.get("report") is True
+    return (is_report, not is_report and data.get("vague_report") is True, data.get("direction") or "unclear",
+            data.get("checkable") is True, repos, claims)
 
 
 def is_ours(full):
@@ -904,10 +913,14 @@ def main():
         if not awaiting and asked_before(kind, target):
             skip(f"a comment in a report thread the bot already handled (write {COMMAND} to check it again)")
             return
-    is_report, direction, checkable, repos, claims = classify(report)
+    is_report, vague, direction, checkable, repos, claims = classify(report)
     if not (is_report or forced):
-        ask_for_details(kind, target, "the post mentions a license or attribution violation, but makes no "
-                                      "specific claim that can be checked", thread_report)
+        if vague:
+            ask_for_details(kind, target, "the post mentions a license or attribution violation, but makes no "
+                                          "specific claim that can be checked", thread_report)
+        else:
+            # Keywords matched, but the post is something else (a bug report, a question, ...): stay silent
+            skip("the post uses license-related words, but isn't a license or attribution report")
         return
     if awaiting and kind == "issue" and not DRY_RUN:
         try_api("DELETE", f"/repos/{REPO}/issues/{target['number']}/labels/{LABEL_INFO}")
