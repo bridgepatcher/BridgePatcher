@@ -791,6 +791,37 @@ def download_links(page, base):
     return found
 
 
+# login -> whether it's a GitHub user account (see github_owner())
+_GITHUB_USERS = {}
+
+
+def github_owner(host, repo=None):
+    """The GitHub user account behind a website, when it's known: the owner of the repository it's
+    published from (repo: owner/name), the account of a *.github.io address, or the account a custom
+    domain points to with a CNAME to <account>.github.io. Organizations aren't returned (mentioning one
+    notifies nobody in particular), nor this project's own accounts. "" when it isn't known."""
+    login = ""
+    if repo:
+        login = repo.split("/")[0]
+    elif host.endswith(".github.io"):
+        login = host[: -len(".github.io")].split(".")[-1]
+    else:
+        try:
+            canonical, _aliases, _ips = socket.gethostbyname_ex(host)
+        except (OSError, UnicodeError):
+            canonical = ""
+        if canonical.lower().endswith(".github.io"):
+            login = canonical[: -len(".github.io")].split(".")[-1]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", login or ""):
+        return ""
+    if login.lower() in {ORIGINAL.split("/")[0].lower(), "dortania", "bridgepatcher"}:
+        return ""
+    if login.lower() not in _GITHUB_USERS:
+        user = get(f"/users/{login}") or {}
+        _GITHUB_USERS[login.lower()] = user.get("login") if user.get("type") == "User" else ""
+    return _GITHUB_USERS[login.lower()] or ""
+
+
 # ------------------------------------------- what a site does to visitors --
 # site_threats() looks for what a website does to the people who visit it, beyond pretending to be
 # this project. Only clear signs count, since a listed fork is publicly called malicious:
@@ -1785,8 +1816,11 @@ def tracker_entry(r, tracker):
             reg = rdap(r["host"]) if not DRY_RUN else {}
             report = (f"{reg.get('registrar') or 'registrar'} ({reg.get('abuse') or 'abuse contact unknown'}), "
                       "hosting provider, Google Safe Browsing")
+    # The GitHub account behind the site, when it's known, is mentioned next to it (bridgepatcher_tracker.people())
+    owner = github_owner(r["host"], r.get("repo")) if not DRY_RUN else ""
     return "sites", key, {"name": label, "source": "typosquat-site", "status": status,
-                          "what": "; ".join(parts) or "lookalike name", "report": report}
+                          "what": "; ".join(parts) or "lookalike name", "report": report,
+                          "people": [owner] if owner else []}
 
 
 # What makes a repository malicious through its website: tracker field -> (the reason for a site

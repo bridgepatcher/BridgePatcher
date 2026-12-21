@@ -655,6 +655,21 @@ def site_owner(host, ips=None):
 FAKE_404 = "🟠 deployed behind a fake 404 (its own \"not found\" page)"
 
 
+SITE_MENTION_NOTE = ("If you were mentioned next to a website: it's published from your GitHub account (its "
+                     "repository, its github.io address, or a domain that points there) and listed for the reason "
+                     "in its row. Taking the site down, or changing what the row names, takes it off the list on a "
+                     "later run. If the entry is wrong, leave a comment.")
+
+
+def checked_status(r):
+    """A checked website's Status column (r: typosquat_sites.inspect() or inspect_watched()'s result)."""
+    if r.get("threats"):
+        return f"🟢 online, ⛔ {', '.join(ts.attack_names(r['threats']))}"
+    if r.get("fake404"):
+        return FAKE_404
+    return "🟢 online" + (f" (HTTP {r['status']})" if r.get("status") not in (None, 200) else "")
+
+
 def split_key(key):
     """("host", "/path/") for a site entry; entries for a page on a shared host (a copycat
     repo's GitHub Pages site) are keyed host/path."""
@@ -848,10 +863,9 @@ def scan_sites(watch):
             "title": cell(html.unescape(r["title"])
                           + (f" · ⛔ {'; '.join(r['threats'])}" if r.get("threats") else ""), 160),
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
-            "status": (f"🟢 online, ⛔ {', '.join(ts.attack_names(r['threats']))}" if r.get("threats") else
-                       FAKE_404 if r.get("fake404") else
-                       "🟢 online" + (f" (HTTP {r['status']})" if r.get("status") not in (None, 200) else "")),
+            "status": checked_status(r),
             "ips": r.get("ips") or [],
+            "login": ts.github_owner(r["host"]),  # mentioned in the table (see to_mention())
         }
         watch.pop(r["host"], None)  # it has content now, so it's listed normally
     # BridgePatcher's former official addresses no longer belong to it, so they're listed as soon
@@ -867,7 +881,7 @@ def scan_sites(watch):
             found[h] = {"title": "—", "downloads": "—",
                         "status": FAKE_404 if state == "fake404" else
                         "🟢 online" + (f" (HTTP {st})" if st != 200 else ""),
-                        "ips": ts.resolve(h) or []}
+                        "ips": ts.resolve(h) or [], "login": ts.github_owner(h)}
         found[h]["title"] = cell("former BridgePatcher address, no longer official · " + found[h]["title"])
     with cf.ThreadPoolExecutor(max_workers=4) as ex:  # RDAP servers rate-limit bursts
         owners = dict(zip(found, ex.map(lambda h: site_owner(h, found[h]["ips"] or None), found)))
@@ -907,13 +921,15 @@ def scan_copycat_sites(found_repos):
             title = f"fake 404 page, HTTP {r['status']} ({title})"
         if repo:
             title = f"{title} · site of `{repo}`"
+        if r.get("threats"):
+            title = f"{title} · ⛔ {'; '.join(r['threats'])}"
         found[key] = {
-            "title": cell(title, 140),
+            "title": cell(title, 160),
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
-            "status": FAKE_404 if r.get("fake404") else
-            "🟢 online" + (f" (HTTP {r['status']})" if r.get("status") not in (None, 200) else ""),
+            "status": checked_status(r),
             "owner": site_owner(host, r.get("ips") or None),
             "report": report_info(host, r.get("ips") or None),
+            "login": ts.github_owner(host, repo),  # mentioned in the table (see to_mention())
         }
     return found
 
@@ -992,8 +1008,9 @@ def scan_fork_sites(found_repos, skip):
             "title": cell(f"{title} · site of `{repo}`, a fork of `{root}`"
                           + (f"; ⛔ {'; '.join(r['threats'])}" if r.get("threats") else "")
                           + (f"; downloads point to {', '.join(others)}" if others else ""), 160),
-            "status": f"🟢 online, ⛔ {', '.join(ts.attack_names(r['threats']))}" if r.get("threats") else FAKE_404 if r.get("fake404") else "🟢 online",
+            "status": checked_status(r),
             "fork": True,  # listed in the lookalike forks issue
+            "login": ts.github_owner(host, repo),  # mentioned in the table (see to_mention())
         }
     return sites, harmless, fake
 
@@ -1199,7 +1216,7 @@ def merge(store, found):
 
 
 def mentioned(state, e):
-    """" (by @login)" after a repository whose owner to_mention() picked: the mention sits in the
+    """" (by @login)" after a repository or website whose owner to_mention() picked: the mention sits in the
     table itself, like in the BridgePatcher tracker issue, instead of in a separate comment."""
     login = e.get("login") or ""
     return f" (by @{login})" if LOGIN_RE.fullmatch(login) and login.lower() in state.get("mentioned", {}) else ""
@@ -1273,12 +1290,14 @@ def render(state, seen, forks_issue=None):
     if sites:
         out += ["| Site | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += [f"| `{h}`{mentioned(state, e)} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", "🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the host's "
                     "standard one. A site is deployed there, passes for offline, and can switch to real content "
                     "at any moment."]
+        if any(mentioned(state, e) for e in sites.values()):
+            out += ["", SITE_MENTION_NOTE]
     else:
         out.append("None found right now.")
     parked = state.get("parked") or {}
@@ -1415,12 +1434,14 @@ def render_forks(state, seen, typosquat_issue=None):
         out += ["", f"### Websites published from forks ({len(sites)})",
                 "| Site | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += [f"| `{h}`{mentioned(state, e)} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", ("🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the "
                          "host's standard one. A site is deployed there, passes for offline, and can switch to real "
                          "content at any moment.")]
+        if any(mentioned(state, e) for e in sites.values()):
+            out += ["", SITE_MENTION_NOTE]
     out += gone_section(gone_sites, gone_repos)
     out += dismissed_section(state, forks=True)
     out += [
@@ -1475,16 +1496,21 @@ def bridgepatcher_mentions():
     return logins
 
 
-def to_mention(state, new_repos, listed=()):
-    """{repo: login} for the owners of new repositories, and of up to MENTION_BACKLOG repositories
-    in listed (already on the list) whose owner was never mentioned, to mention once: user accounts only,
-    never one mentioned before by this watch, in the BridgePatcher tracker issue, or a maintainer.
-    Spam repositories and websites are never mentioned. Records the logins in state["mentioned"]."""
+def to_mention(state, new_repos, listed=(), new_sites=(), listed_sites=()):
+    """{repo or site: login} for the owners of new repositories and websites (the GitHub account behind a
+    site, when it's known: see typosquat_sites.github_owner()), and of up to MENTION_BACKLOG entries in
+    listed / listed_sites (already on the list) whose owner was never mentioned, to mention once: user
+    accounts only, never one mentioned before by this watch, in the BridgePatcher tracker issue, or a
+    maintainer. Spam repositories are never mentioned. Records the logins in state["mentioned"]."""
     done = state.setdefault("mentioned", {})
-    backlog = sorted((r for r in listed if r not in new_repos and state["repos"].get(r, {}).get("login")
-                      and state["repos"][r]["login"].lower() not in done),
-                     key=lambda r: state["repos"][r].get("first_seen", ""))
-    if not new_repos and not backlog:
+    entries = [("repos", r, r in new_repos) for r in list(new_repos) + [r for r in listed if r not in new_repos]]
+    entries += [("sites", h, h in new_sites) for h in list(new_sites) + [h for h in listed_sites if h not in new_sites]]
+    new = [(kind, k) for kind, k, is_new in entries if is_new]
+    backlog = sorted(((kind, k) for kind, k, is_new in entries if not is_new
+                      and (state[kind].get(k) or {}).get("login")
+                      and state[kind][k]["login"].lower() not in done),
+                     key=lambda e: state[e[0]][e[1]].get("first_seen", ""))
+    if not new and not backlog:
         return {}
     skip = bridgepatcher_mentions()
     if skip is None:
@@ -1492,14 +1518,13 @@ def to_mention(state, new_repos, listed=()):
         return {}
     skip |= set(done) | {m.lstrip("@").lower() for m in MENTIONS} | ALLOW_OWNERS
     out, old = {}, 0
-    for r in list(new_repos) + backlog:
-        login = state["repos"][r].get("login") or ""
-        if r not in new_repos:
-            if old >= MENTION_BACKLOG:
-                break
+    for kind, k in new + backlog:
+        login = (state[kind].get(k) or {}).get("login") or ""
+        if (kind, k) not in new and old >= MENTION_BACKLOG:
+            break
         if LOGIN_RE.fullmatch(login) and login.lower() not in skip:
-            old += r not in new_repos
-            out[r] = login
+            old += (kind, k) not in new
+            out[k] = login
             skip.add(login.lower())
             done[login.lower()] = TODAY.isoformat()
     return out
@@ -1572,7 +1597,8 @@ def main():
     refresh_gone(state, seen)
     removed = prune_taken_down(state, seen)
     if tracker and not DRY_RUN:
-        to_mention(state, new_repos, sorted(seen["repos"]))  # before render(): mentions go in the tables
+        # before render(): mentions go in the tables
+        to_mention(state, new_repos, sorted(seen["repos"]), new_sites, sorted(seen["sites"]))
     state["seen"] = {kind: sorted(keys) for kind, keys in seen.items()}  # for triage_only()
     body = render(state, seen, (forks_issue or {}).get("number"))
     forks_body = render_forks(state, seen, (tracker or {}).get("number"))

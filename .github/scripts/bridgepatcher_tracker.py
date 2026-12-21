@@ -448,7 +448,7 @@ def render(state, other_issue=None, lookalike=False):
     if sites:
         out += ["| Site | Status | What we found | Where to report | First seen | Last seen |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}` | {cell(e.get('status'), 80)} | {cell(e.get('what'))} "
+        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(e.get('status'), 80)} | {cell(e.get('what'))} "
                 f"| {cell(e.get('report') or '—', 160)} | {e['first_seen']} | {e['last_seen']} |"
                 for k, e in sorted(sites.items())]
         if any(str(e.get("status", "")).startswith("🟠") for e in sites.values()):

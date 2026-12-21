@@ -20,6 +20,7 @@ from its MSI, which is only installed when its Authenticode signature is valid a
 Nothing else is downloaded, and nothing from the scanned websites decides what runs here.
 """
 
+import base64
 import os
 import shutil
 import subprocess
@@ -41,7 +42,6 @@ APT_KEYRING = "/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg"
 APT_SOURCE = "/etc/apt/sources.list.d/cloudflare-client.list"
 # Windows: the client's MSI, and where it installs warp-cli
 MSI_URL = "https://1111-releases.cloudflareclient.com/windows/Cloudflare_WARP_Release-x64.msi"
-MSI_SIGNER = "Cloudflare, Inc."
 WINDOWS_WARP_CLI = r"C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
 LINUX_WARP_CLI = "/usr/bin/warp-cli"
 
@@ -122,13 +122,19 @@ def install_windows():
     try:
         msi = os.path.join(temp, "Cloudflare_WARP.msi")
         download(MSI_URL, msi)
-        # The path is our own temp file; it's passed as an argument, not put into the script
-        check = ("$s = Get-AuthenticodeSignature -LiteralPath $args[0]; "
-                 "if ($s.Status -ne 'Valid') { Write-Output \"signature: $($s.Status)\"; exit 1 }; "
-                 "$o = $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false); "
-                 "$org = ($s.SignerCertificate.Subject -split ', ' | Where-Object { $_ -like 'O=*' }) -replace '^O=', '' -replace '\"', ''; "
-                 f"if ($org -ne '{MSI_SIGNER}') {{ Write-Output \"signed by $org ($o)\"; exit 1 }}")
-        if not run([pwsh, "-NoProfile", "-NonInteractive", "-Command", check, msi]):
+        # The installer's path goes in through the environment, not into the script text. (Arguments after
+        # -Command don't reach $args: PowerShell joins them into the command.) The subject is matched as a
+        # whole, since the organization's own name has a comma in it (O="Cloudflare, Inc.").
+        check = ("$s = Get-AuthenticodeSignature -LiteralPath $env:WARP_MSI; "
+                 "if ($s.Status -ne 'Valid') { Write-Output \"signature: $($s.Status) $($s.StatusMessage)\"; exit 1 }; "
+                 "$subject = $s.SignerCertificate.Subject; "
+                 "if ($subject -notmatch '(^|,\\s*)O=\"?Cloudflare, Inc\\.?\"?\\s*(,|$)') "
+                 "{ Write-Output \"signed by $subject\"; exit 1 }; "
+                 "Write-Output \"signed by $subject\"")
+        # -EncodedCommand (UTF-16LE, base64), so Windows' command-line quoting can't change the script
+        encoded = base64.b64encode(check.encode("utf-16-le")).decode("ascii")
+        if not run([pwsh, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                   env={**os.environ, "WARP_MSI": msi}):
             print("  the WARP installer's signature isn't Cloudflare's; not installed")
             return None
         if not run([msiexec, "/i", msi, "/qn", "/norestart"], timeout=600):
