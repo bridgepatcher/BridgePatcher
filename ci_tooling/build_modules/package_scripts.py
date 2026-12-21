@@ -31,6 +31,25 @@ LEGACY_MAIN_APP_PATH   = f"{_INSTALL_DIRECTORY}/{constants.LEGACY_APP_BUNDLE_NAM
 LEGACY_SHIM_APP_PATH   = f"Applications/{constants.LEGACY_APP_BUNDLE_NAME}"
 LEGACY_EXECUTABLE_PATH = f"{LEGACY_MAIN_APP_PATH}/Contents/MacOS/{constants.LEGACY_APP_EXECUTABLE_NAME}"
 
+# Parent of the install directory ('albert-mueller'), removed by the uninstaller once empty
+_INSTALL_PARENT_DIRECTORY = os.path.dirname(_INSTALL_DIRECTORY)
+
+# Per-user data, relative to each home folder. Only removed by the uninstaller.
+# The log folders mirror logging_handler.py's LOG_DIRECTORY and
+# PRE_RENAME_LOG_DIRECTORY (that module needs PyObjC, so it can't be imported here).
+USER_LOG_PARENT_DIRECTORY = "Library/Logs/albert-mueller"
+USER_FILES = [
+    f"{USER_LOG_PARENT_DIRECTORY}/{constants.APP_NAME}",
+    f"{USER_LOG_PARENT_DIRECTORY}/OpenCore-Patcher-T2",
+    # What macOS keeps for an app under its bundle identifier
+    f"Library/Preferences/{constants.Constants().bundle_identifier}.plist",
+    f"Library/Caches/{constants.Constants().bundle_identifier}",
+    f"Library/HTTPStorages/{constants.Constants().bundle_identifier}",
+    f"Library/HTTPStorages/{constants.Constants().bundle_identifier}.binarycookies",
+    f"Library/WebKit/{constants.Constants().bundle_identifier}",
+    f"Library/Saved Application State/{constants.Constants().bundle_identifier}.savedState",
+]
+
 # Install directory before it was renamed to BridgePatcher (legacy installs only)
 LEGACY_INSTALL_DIRECTORY = constants.LEGACY_APP_INSTALL_DIRECTORY.lstrip("/")
 # Links left in LEGACY_INSTALL_DIRECTORY point here; relative, so they also
@@ -741,6 +760,51 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_clean_user_data(self) -> str:
+        """
+        ZSH function to remove what the app stores for each user (logs, macOS'
+        per-app data under its bundle identifier) and its logs in /Users/Shared.
+
+        Runs as root over folders the users own, so every removal inside a home
+        folder runs as that home's owner: a symlink planted in ~/Library can then
+        only point rm at files that user could delete anyway.
+        """
+
+        _script = ""
+
+        _script += "function _cleanUserData() {\n"
+        _script += "    # Logs written while no home folder was available (installer environment, root)\n"
+        _script += f"    for logFile in \"$pathToTargetVolume/Users/Shared\"/{constants.APP_NAME}_*.log(N); do\n"
+        _script += "        _removeFile \"$logFile\"\n"
+        _script += "    done\n\n"
+
+        _script += "    local home owner userFile\n"
+        _script += "    for home in \"$pathToTargetVolume/Users\"/*(N/); do\n"
+        _script += "        [[ ${home:t} == Shared ]] && continue\n"
+        _script += "        owner=$(/usr/bin/stat -f %u \"$home\") || continue\n"
+        _script += "        (( owner == 0 )) && continue\n\n"
+
+        _script += "        for userFile in $userFilesToRemove; do\n"
+        _script += "            if [[ -e \"$home/$userFile\" || -L \"$home/$userFile\" ]]; then\n"
+        _script += "                echo \"Removing user file: $home/$userFile\"\n"
+        _script += "                /usr/bin/sudo -u \"#$owner\" /bin/rm -rf -- \"$home/$userFile\" \\\n"
+        _script += "                    || echo \"Could not remove $home/$userFile\"\n"
+        _script += "            fi\n"
+        _script += "        done\n\n"
+
+        _script += "        # Only removed once empty, so nothing else in it is touched\n"
+        _script += f"        /usr/bin/sudo -u \"#$owner\" /bin/rmdir -- \"$home/{USER_LOG_PARENT_DIRECTORY}\" 2>/dev/null\n"
+        _script += "    done\n\n"
+
+        _script += "    # Install directory and its parent, once the app is gone and they're empty\n"
+        _script += f"    /bin/rmdir \"$pathToTargetVolume/{_INSTALL_DIRECTORY}\" 2>/dev/null\n"
+        _script += f"    /bin/rmdir \"$pathToTargetVolume/{_INSTALL_PARENT_DIRECTORY}\" 2>/dev/null\n"
+        _script += "    return 0\n"
+        _script += "}\n"
+
+        return _script
+
+
     def generate_preinstall_main(self) -> str:
         """
         ZSH function for preinstall's main
@@ -989,6 +1053,7 @@ class ZSHFunctions:
         _script += "    # Both passes: the first removes a real app, the second the directory\n"
         _script += "    _migrateLegacyInstallDirectory\n"
         _script += "    _migrateLegacyInstallDirectory\n"
+        _script += "    _cleanUserData\n"
         _script += "}\n"
 
         return _script
@@ -1035,6 +1100,10 @@ class GenerateScripts:
         # update in progress reports itself at the next login.
         self.uninstall_only_files = [
             "var/db/com.bridgepatcher.bridgepatcher",
+            # Log of the automatic root patch update (auto_update.py's DAEMON_LOG)
+            "var/log/bridgepatcher-auto-root-patch-update.log",
+            # App settings, shared by all users (global_settings.py)
+            global_settings.SETTINGS_PLIST_PATH.lstrip("/"),
         ]
 
 
@@ -1258,6 +1327,12 @@ class GenerateScripts:
 
         _script += ")\n"
 
+        _script += "userFilesToRemove=(\n"
+        for _file in USER_FILES:
+            _script += f"    \"{_file}\"\n"
+
+        _script += ")\n"
+
         _script += "\n\n"
 
         _script += "# MARK: Functions\n"
@@ -1265,6 +1340,8 @@ class GenerateScripts:
         _script += "\n"
 
         _script += self.zsh_functions.generate_script_remove_file()
+        _script += "\n"
+        _script += self.zsh_functions.generate_clean_user_data()
         _script += "\n"
         _script += self.zsh_functions.generate_clean_launch_service()
         _script += "\n"

@@ -22,6 +22,7 @@ import lzma
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -52,6 +53,7 @@ _AA_MAGIC_RE = re.compile(rb"(?:YAA1|AA01)")
 _AA_TYPES = frozenset(b"FDLHMBCPS")
 _PBZX_MAX_BLOCK = 256 * 1024 * 1024
 _AA_BIN = Path("/usr/bin/aa")
+_AA_EXTRACT_ARGS = ("extract", "-afsc-none", "-include-type", "dfl")
 _HDIUTIL_BIN = Path("/usr/bin/hdiutil")
 _CURL_BIN = Path("/usr/bin/curl")
 _INSTALLER_PKG_MIN_HEADROOM = 64 * 1024 * 1024
@@ -618,16 +620,112 @@ def _decompress_pbzx_block(raw_fh, block_off: int, block_len: int) -> bytes:
     return chunk
 
 
+def _is_safe_intra_tree_symlink(link_path: Path, resolved_root: Path) -> bool:
+    """
+    Allow only relative non-directory symlinks whose hop-by-hop and final targets
+    remain strictly inside resolved_root, rejecting absolute targets and loops.
+    """
+    seen: set[Path] = set()
+    cur = link_path
+    for _ in range(16):
+        if cur in seen:
+            return False
+        seen.add(cur)
+        try:
+            target = os.readlink(cur)
+        except OSError:
+            return False
+        if not target or os.path.isabs(target) or "\\" in target:
+            return False
+        next_lexical = Path(os.path.normpath(os.path.join(str(cur.parent), target)))
+        if not _is_within(next_lexical, resolved_root):
+            return False
+        try:
+            parent_resolved = next_lexical.parent.resolve(strict=False)
+        except (OSError, RuntimeError):
+            return False
+        if not _is_within(parent_resolved, resolved_root):
+            return False
+        next_candidate = parent_resolved / next_lexical.name
+        if next_candidate.is_symlink():
+            cur = next_candidate
+            continue
+        if next_candidate.is_dir():
+            return False
+        return _is_within(next_candidate, resolved_root)
+    return False
+
+
+def _sanitize_extracted_tree(out_dir: Path) -> None:
+    """
+    Remove and reject any extracted symlink escaping out_dir, directory symlink,
+    or non-regular/non-directory entry created by `aa extract`.
+    """
+    resolved_root = out_dir.resolve(strict=True)
+    unsafe: list[Path] = []
+    walk_errors: list[OSError] = []
+
+    for dirpath, dirnames, filenames in os.walk(
+        resolved_root,
+        topdown=True,
+        onerror=walk_errors.append,
+        followlinks=False,
+    ):
+        cur_dir = Path(dirpath)
+        kept_dirs: list[str] = []
+        extra_entries: list[str] = []
+
+        for dname in dirnames:
+            dpath = cur_dir / dname
+            try:
+                st = os.lstat(dpath)
+            except OSError:
+                unsafe.append(dpath)
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                kept_dirs.append(dname)
+            else:
+                extra_entries.append(dname)
+        dirnames[:] = kept_dirs
+
+        for ename in [*filenames, *extra_entries]:
+            epath = cur_dir / ename
+            try:
+                st = os.lstat(epath)
+            except OSError:
+                unsafe.append(epath)
+                continue
+            if stat.S_ISREG(st.st_mode):
+                continue
+            if stat.S_ISLNK(st.st_mode) and _is_safe_intra_tree_symlink(epath, resolved_root):
+                continue
+            unsafe.append(epath)
+
+    if unsafe:
+        for bad_path in unsafe:
+            try:
+                bad_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise ValueError(f"Rejected unsafe archive entry: {unsafe[0].name}")
+    if walk_errors:
+        raise ValueError(f"Unable to inspect extracted archive directory: {walk_errors[0]}")
+
+
 def _run_aa_extract(stream: bytes, out_dir: Path, include_paths: list[str]) -> None:
     if not _AA_BIN.is_file():
         raise ValueError(f"macOS Apple Archive tool {_AA_BIN} is not available on this host.")
-    cmd = [str(_AA_BIN), "extract", "-afsc-none", "-d", str(out_dir)]
+    cmd = [str(_AA_BIN), *_AA_EXTRACT_ARGS, "-d", str(out_dir)]
     for path_prefix in include_paths:
         cmd.extend(["-include-path", path_prefix])
-    res = subprocess.run(cmd, input=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-    if res.returncode != 0:
-        err = res.stderr.decode("utf-8", errors="replace").strip()
-        raise ValueError(f"aa extract failed (exit {res.returncode}): {err or 'unknown error'}")
+    try:
+        res = subprocess.run(cmd, input=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        if res.returncode != 0:
+            err = res.stderr.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"aa extract failed (exit {res.returncode}): {err or 'unknown error'}")
+    finally:
+        if out_dir.is_dir():
+            _sanitize_extracted_tree(out_dir)
 
 
 def _probe_pbzx_first_path(raw_fh, block_off: int, block_len: int) -> str | None:
@@ -775,52 +873,56 @@ def _extract_from_compressed_payload(
     """Fallback sequential pbzx stream extraction for deflate-compressed payload.NNN members."""
     if not _AA_BIN.is_file():
         raise ValueError(f"macOS Apple Archive tool {_AA_BIN} is not available on this host.")
-    cmd = [str(_AA_BIN), "extract", "-afsc-none", "-d", str(out_dir)]
+    cmd = [str(_AA_BIN), *_AA_EXTRACT_ARGS, "-d", str(out_dir)]
     for path_prefix in prefixes:
         cmd.extend(["-include-path", path_prefix])
 
-    with zf.open(info, "r") as stream_in:
-        if stream_in.read(4) != _PBZX_MAGIC:
-            return
-        if len(stream_in.read(8)) < 8:
-            return
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        assert proc.stdin is not None and proc.stderr is not None
-        try:
-            while True:
-                hdr = stream_in.read(16)
-                if len(hdr) < 16:
-                    break
-                _flags, clen = struct.unpack(">QQ", hdr)
-                if clen == 0 or clen > _PBZX_MAX_BLOCK:
-                    break
-                chunk = stream_in.read(clen)
-                if len(chunk) < clen:
-                    break
-                out_chunk = lzma.decompress(chunk) if chunk[:6] == _XZ_MAGIC else chunk
+    try:
+        with zf.open(info, "r") as stream_in:
+            if stream_in.read(4) != _PBZX_MAGIC:
+                return
+            if len(stream_in.read(8)) < 8:
+                return
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            assert proc.stdin is not None and proc.stderr is not None
+            try:
+                while True:
+                    hdr = stream_in.read(16)
+                    if len(hdr) < 16:
+                        break
+                    _flags, clen = struct.unpack(">QQ", hdr)
+                    if clen == 0 or clen > _PBZX_MAX_BLOCK:
+                        break
+                    chunk = stream_in.read(clen)
+                    if len(chunk) < clen:
+                        break
+                    out_chunk = lzma.decompress(chunk) if chunk[:6] == _XZ_MAGIC else chunk
+                    try:
+                        proc.stdin.write(out_chunk)
+                    except BrokenPipeError:
+                        break
+            except Exception:
                 try:
-                    proc.stdin.write(out_chunk)
-                except BrokenPipeError:
-                    break
-        except Exception:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.kill()
+                proc.stderr.close()
+                proc.wait()
+                raise
             try:
                 proc.stdin.close()
             except OSError:
                 pass
-            proc.kill()
+            stderr_bytes = proc.stderr.read()
             proc.stderr.close()
             proc.wait()
-            raise
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
-        stderr_bytes = proc.stderr.read()
-        proc.stderr.close()
-        proc.wait()
-        if proc.returncode != 0:
-            err = stderr_bytes.decode("utf-8", errors="replace").strip()
-            raise ValueError(f"aa extract failed on {info.filename} (exit {proc.returncode}): {err or 'unknown error'}")
+            if proc.returncode != 0:
+                err = stderr_bytes.decode("utf-8", errors="replace").strip()
+                raise ValueError(f"aa extract failed on {info.filename} (exit {proc.returncode}): {err or 'unknown error'}")
+    finally:
+        if out_dir.is_dir():
+            _sanitize_extracted_tree(out_dir)
 
 
 def _is_safe_rel_path(rel: str) -> bool:
@@ -849,21 +951,83 @@ def _parse_links_for_prefix(links_text: str, target_prefix: str) -> list[tuple[s
     return pairs
 
 
+def _resolve_no_symlink_dir(
+    resolved_root: Path,
+    rel_parts: tuple[str, ...],
+    create_dirs: bool = False,
+) -> Path | None:
+    """
+    Walk directory components under resolved_root without traversing any symlinked
+    directory, optionally creating missing directories with mode 0o755.
+    """
+    cur = resolved_root
+    for part in rel_parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"Rejected symlink directory component in archive: {part}")
+        if not cur.exists():
+            if not create_dirs:
+                return None
+            cur.mkdir(mode=0o755)
+        elif not cur.is_dir():
+            raise ValueError(f"Rejected non-directory component in archive: {part}")
+    if not _is_within(cur.resolve(strict=True), resolved_root):
+        raise ValueError(f"Archive directory resolved outside extraction root: {cur}")
+    return cur
+
+
 def _apply_hardlinks(work_root: Path, pairs: list[tuple[str, str]]) -> None:
     resolved_root = work_root.resolve(strict=True)
+    open_no_follow = getattr(os, "O_NOFOLLOW", 0)
+
     for src_rel, dst_rel in pairs:
-        src_path = work_root / src_rel
-        dst_path = work_root / dst_rel
-        if not src_path.is_file() or dst_path.exists():
+        if not _is_safe_rel_path(src_rel) or not _is_safe_rel_path(dst_rel):
             continue
-        resolved_src = src_path.resolve(strict=True)
+
+        src_parts = Path(src_rel).parts
+        dst_parts = Path(dst_rel).parts
+
+        src_parent = _resolve_no_symlink_dir(resolved_root, src_parts[:-1], create_dirs=False)
+        if src_parent is None:
+            continue
+        src_leaf = src_parent / src_parts[-1]
+        if not os.path.lexists(src_leaf):
+            continue
+        try:
+            resolved_src = src_leaf.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
         if not _is_within(resolved_src, resolved_root):
+            raise ValueError(f"Rejected escaping hardlink source: {src_rel}")
+
+        # Skip any destination that already exists as a file, directory, or symlink (including dangling).
+        dst_raw = resolved_root.joinpath(*dst_parts)
+        if os.path.lexists(dst_raw):
             continue
-        dst_path.parent.mkdir(parents=True, exist_ok=True)
-        resolved_dst_parent = dst_path.parent.resolve(strict=True)
-        if not _is_within(resolved_dst_parent, resolved_root):
+
+        dst_parent = _resolve_no_symlink_dir(resolved_root, dst_parts[:-1], create_dirs=True)
+        assert dst_parent is not None
+        dst_leaf = dst_parent / dst_parts[-1]
+        if os.path.lexists(dst_leaf):
             continue
-        shutil.copyfile(resolved_src, dst_path)
+
+        src_fd = os.open(resolved_src, os.O_RDONLY | open_no_follow)
+        try:
+            if not stat.S_ISREG(os.fstat(src_fd).st_mode):
+                continue
+            with os.fdopen(src_fd, "rb") as src_fh:
+                src_fd = -1
+                dst_fd = os.open(dst_leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | open_no_follow, 0o644)
+                try:
+                    with os.fdopen(dst_fd, "wb") as dst_fh:
+                        dst_fd = -1
+                        shutil.copyfileobj(src_fh, dst_fh)
+                finally:
+                    if dst_fd >= 0:
+                        os.close(dst_fd)
+        finally:
+            if src_fd >= 0:
+                os.close(src_fd)
 
 
 def _manifest_contains_prefix(zf: zipfile.ZipFile, manifest_info: zipfile.ZipInfo, target_prefix: str) -> bool:
@@ -961,56 +1125,56 @@ def _extract_firmware_from_ota_zip(subdir: str, zip_path: Path, work_root: Path)
 def _extract_firmware_from_dmg(subdir: str, dmg_path: Path, work_root: Path) -> Path:
     if not _HDIUTIL_BIN.is_file():
         raise ValueError(f"{_HDIUTIL_BIN} is not available on this host.")
-    mnt_dir = work_root / "_mnt"
-    mnt_dir.mkdir(parents=True, exist_ok=True)
-    attach = subprocess.run(
-        [
-            str(_HDIUTIL_BIN),
-            "attach",
-            "-readonly",
-            "-nobrowse",
-            "-noverify",
-            "-noautoopen",
-            "-mountpoint",
-            str(mnt_dir),
-            str(dmg_path),
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
-    )
-    if attach.returncode != 0:
-        out = attach.stdout.decode("utf-8", errors="replace").strip()
-        raise ValueError(f"Failed to mount {dmg_path.name}: {out or f'exit {attach.returncode}'}")
-
-    try:
-        msu_dir = mnt_dir / "com_apple_MobileAsset_MacSoftwareUpdate"
-        zips = sorted(msu_dir.glob("*.zip")) if msu_dir.is_dir() else []
-        if not zips:
-            aeas = sorted(msu_dir.glob("*.aea")) if msu_dir.is_dir() else []
-            if aeas:
-                raise ValueError(
-                    f"{dmg_path.name} contains an encrypted .aea update archive rather than a standard "
-                    f"pre-Tahoe macOS installer archive."
-                )
-            raise ValueError(
-                f"No com_apple_MobileAsset_MacSoftwareUpdate/*.zip found inside {dmg_path.name}."
-            )
-        return _extract_firmware_from_ota_zip(subdir, zips[0], work_root)
-    finally:
-        detach = subprocess.run(
-            [str(_HDIUTIL_BIN), "detach", "-quiet", str(mnt_dir)],
+    with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-dmg-") as mnt_str:
+        mnt_dir = Path(mnt_str)
+        attach = subprocess.run(
+            [
+                str(_HDIUTIL_BIN),
+                "attach",
+                "-readonly",
+                "-nobrowse",
+                "-noverify",
+                "-noautoopen",
+                "-mountpoint",
+                str(mnt_dir),
+                str(dmg_path),
+            ],
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             check=False,
         )
-        if detach.returncode != 0:
-            subprocess.run(
-                [str(_HDIUTIL_BIN), "detach", "-force", "-quiet", str(mnt_dir)],
+        if attach.returncode != 0:
+            out = attach.stdout.decode("utf-8", errors="replace").strip()
+            raise ValueError(f"Failed to mount {dmg_path.name}: {out or f'exit {attach.returncode}'}")
+
+        try:
+            msu_dir = mnt_dir / "com_apple_MobileAsset_MacSoftwareUpdate"
+            zips = sorted(msu_dir.glob("*.zip")) if msu_dir.is_dir() else []
+            if not zips:
+                aeas = sorted(msu_dir.glob("*.aea")) if msu_dir.is_dir() else []
+                if aeas:
+                    raise ValueError(
+                        f"{dmg_path.name} contains an encrypted .aea update archive rather than a standard "
+                        f"pre-Tahoe macOS installer archive."
+                    )
+                raise ValueError(
+                    f"No com_apple_MobileAsset_MacSoftwareUpdate/*.zip found inside {dmg_path.name}."
+                )
+            return _extract_firmware_from_ota_zip(subdir, zips[0], work_root)
+        finally:
+            detach = subprocess.run(
+                [str(_HDIUTIL_BIN), "detach", "-quiet", str(mnt_dir)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,
             )
+            if detach.returncode != 0:
+                subprocess.run(
+                    [str(_HDIUTIL_BIN), "detach", "-force", "-quiet", str(mnt_dir)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
 
 
 def extract_firmware_from_installer(subdir: str, installer_path: Path, work_root: Path) -> Path:
@@ -1047,8 +1211,8 @@ def extract_firmware_from_installer(subdir: str, installer_path: Path, work_root
                 f"({free / 1e9:.1f} GB available, {needed / 1e9:.1f} GB needed). "
                 f"Install {source.name} into /Applications first or free space and retry."
             )
-        tmp_dmg = work_root / "SharedSupport.dmg"
-        try:
+        with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-pkg-") as pkg_tmp_str:
+            tmp_dmg = Path(pkg_tmp_str) / "SharedSupport.dmg"
             with source.open("rb") as src_fh, tmp_dmg.open("wb") as dst_fh:
                 src_fh.seek(abs_offset)
                 remaining = length
@@ -1060,12 +1224,6 @@ def extract_firmware_from_installer(subdir: str, installer_path: Path, work_root
                     dst_fh.write(buf)
                     remaining -= len(buf)
             return _extract_firmware_from_dmg(subdir, tmp_dmg, work_root)
-        finally:
-            if tmp_dmg.exists():
-                try:
-                    tmp_dmg.unlink()
-                except OSError:
-                    pass
 
     raise ValueError(f"Unsupported installer file type: {source.name}")
 

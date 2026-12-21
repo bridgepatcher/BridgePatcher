@@ -157,7 +157,7 @@ class GeneratePackage:
         _welcome = ""
 
         _welcome += "# Application Uninstaller\n"
-        _welcome += "This package will uninstall the BridgePatcher application and its Privileged Helper Tool from your system."
+        _welcome += "This package will uninstall the BridgePatcher application, its Privileged Helper Tool and background services, and remove its settings and logs from your system."
         _welcome += "\n\n"
         _welcome += "This will not remove any root patches or OpenCore configurations that you may have installed using BridgePatcher."
         _welcome += "\n\n"
