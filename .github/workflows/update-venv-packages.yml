@@ -41,6 +41,10 @@ name: Update venv packages
 # used here as well and the checks start normally. Without it, close and reopen the
 # PR to start them.
 #
+# If other runs leave no macOS runner free, the make-room job cancels them first and the
+# resume job re-runs them once the update job is done (see .github/scripts/macos_runners.js).
+# Release builds and the checks of a published release are never cancelled for this.
+#
 # Run it by hand from the Actions tab ("Run workflow") to check right away.
 
 on:
@@ -55,8 +59,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  make-room:
+    name: Make room on the macOS runners
     if: github.repository_owner == 'bridgepatcher'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write    # cancel workflow runs
+      contents: read    # check out the script, read the workflow files of other runs
+    outputs:
+      cancelled: ${{ steps.cancel.outputs.cancelled }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Cancel other macOS runs if no runner is free
+        id: cancel
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { makeRoom } = require('./.github/scripts/macos_runners.js');
+            await makeRoom({ github, context, core, purpose: 'the venv update', keepReleaseRuns: true, queuedMinutes: 5 });
+
+  update:
+    needs: make-room
+    # Also runs if make-room failed; it may just have to wait for a runner then
+    if: "!cancelled() && github.repository_owner == 'bridgepatcher'"
     runs-on: macos-latest
     permissions:
       contents: read
@@ -114,8 +144,37 @@ jobs:
           path: ${{ runner.temp }}/out/
           retention-days: 7
 
+  # Also if the update failed or was cancelled, so no check or nightly is lost
+  resume:
+    name: Re-run the runs cancelled for the update
+    needs: [make-room, update]
+    if: >-
+      always() && needs.make-room.outputs.cancelled != '' &&
+      needs.make-room.outputs.cancelled != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write   # re-run workflow runs
+      contents: read   # check out the script
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Re-run cancelled runs
+        uses: actions/github-script@v8
+        env:
+          CANCELLED: ${{ needs.make-room.outputs.cancelled }}
+        with:
+          script: |
+            const { resume } = require('./.github/scripts/macos_runners.js');
+            await resume({ github, context, core, purpose: 'the venv update', cancelled: process.env.CANCELLED });
+
   propose:
     needs: update
+    # Without this, a failed make-room job would skip it even if the update succeeded
+    if: "!cancelled() && needs.update.result == 'success'"
     runs-on: ubuntu-latest
     permissions:
       contents: write
