@@ -1539,7 +1539,7 @@ def list_fork(tracker, full, parent, why):
 
 def unlist_fork(tracker, key, e):
     """A fork listed before with nothing malicious any more is marked ✅, and drops off the list a few
-    days later. If its website still serves a fake 404 or harms visitors, it stays listed for that (by the
+    days later. If its website still serves a fake 404 or attacks visitors, it stays listed for that (by the
     lookalike-site watch)."""
     info = {**dict.fromkeys(FORK_FIELDS, ""), "source": "fork",
             "status": "✅ nothing malicious found any more"}

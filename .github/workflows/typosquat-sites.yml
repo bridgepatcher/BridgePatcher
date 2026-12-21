@@ -46,6 +46,13 @@ jobs:
         with:
           python-version: "3.13"
 
+      # ClamAV, which names the malware a harmful lookalike site hosts (typosquat_sites.hosted_malware()).
+      # Windows runners can't run the Linux clamav/clamav image, so it's installed natively there (on the
+      # Linux fallback this does nothing). If it fails, sites are still checked, only without naming malware.
+      - name: Install ClamAV
+        uses: ./.github/actions/setup-clamav
+        continue-on-error: true
+
       - name: Scan for lookalike websites
         env:
           GH_TOKEN: ${{ github.token }}

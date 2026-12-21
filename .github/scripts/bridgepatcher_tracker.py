@@ -56,7 +56,7 @@ MALICIOUS = {
     "version_jump": "sudden version change",  # typosquat watch
     "fake_release": "its release ships something else than it shows",  # typosquat watch
     "fake_404": "its site serves a fake 404",  # lookalike-site watch
-    "site_threat": "its site hosts ClickFix, phishing or malware",  # lookalike-site and upstream watches
+    "site_threat": "its site attacks visitors (ClickFix, phishing or malware)",  # lookalike-site and upstream watches
     "unreleased_version": "passes off an unreleased version as official",  # upstream typosquat watch
     "misleading_readme": "its README misleads people",  # typosquat watch, forks (malicious_forks.py)
 }
