@@ -221,6 +221,11 @@ SITE_BLOCK_FALLBACK = os.environ.get("SITE_BLOCK_FALLBACK", "false").lower() == 
 # GitHub's IP addresses is still checked, and reported as what it is, from another address.
 VPN_FALLBACK = os.environ.get("VPN_FALLBACK", "false").lower() == "true"
 VPN_ACTIVE = os.environ.get("VPN_ACTIVE", "false").lower() == "true"
+# When every user agent is still blocked (or gets no answer), fetch() tries once more with the TLS and
+# HTTP/2 handshake of a real browser (curl_cffi): bot protection can tell Python's own TLS client apart
+# from a browser by its handshake alone (its JA3/JA4 fingerprint), whatever the User-Agent says.
+# Certificates are verified as usual. Without curl_cffi installed this step is skipped.
+TLS_BROWSERS = ("safari", "safari_ios", "chrome", "firefox", "edge")
 # Bot challenges and firewall block pages of the big CDNs (Cloudflare, Akamai, Sucuri, Imperva)
 BLOCK_PAGE = re.compile(
     r"<title>\s*(?:Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*</title>|challenges\.cloudflare\.com"
@@ -241,6 +246,8 @@ class SiteBlocked(BaseException):
 NO_ANSWER = {}
 # host -> the user agent that last got through to it, tried first from then on (see fetch())
 HOST_UA = {}
+# host -> the browser (TLS_BROWSERS) whose TLS handshake last got through to it, tried first from then on
+HOST_TLS = {}
 
 
 def no_answer(err):
@@ -310,15 +317,59 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
     return None, url, "", why, False
 
 
+def _fetch_tls(url, host, limit, error_body, any_type):
+    """GET url with the TLS handshake and headers of a real browser (TLS_BROWSERS, see fetch()).
+    Returns (status, final_url, html) from the first browser the site lets in, or None."""
+    try:
+        from curl_cffi import CurlError
+        from curl_cffi import requests as browser_tls
+    except ImportError:
+        return None
+    first = HOST_TLS.get(host, TLS_BROWSERS[0])
+    for browser in [first] + [b for b in TLS_BROWSERS if b != first]:
+        try:
+            with browser_tls.Session(impersonate=browser) as session:
+                r = session.get(url, timeout=15, stream=True)
+                try:
+                    ctype = r.headers.get("Content-Type", "")
+                    raw = b""
+                    if any_type or "html" in ctype or "text" in ctype:
+                        for chunk in r.iter_content():
+                            raw += chunk
+                            if len(raw) >= limit:
+                                break
+                    body = raw[:limit].decode("utf-8", "replace")
+                    status, final = r.status_code, str(r.url)
+                finally:
+                    r.close()
+        except (CurlError, OSError) as e:  # no answer to this browser either, or a certificate error
+            print(f"  {host}: {browser} TLS handshake failed ({type(e).__name__}: {str(e)[:80]})")
+            continue
+        same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
+        if status >= 400 and same_host and (blocked(status, r.headers, body) or status in UA_REFUSED):
+            continue
+        if host not in HOST_TLS:
+            print(f"  {host} blocks Python's TLS client, but lets in {browser}'s TLS handshake")
+        HOST_TLS[host] = browser
+        return status, final, body if (status < 400 or error_body) else ""
+    return None
+
+
 def fetch(url, limit=2_000_000, error_body=False, any_type=False):
     """GET a page without running anything. Returns (status, final_url, html).
     With error_body, the page sent along with an error status (e.g. a 404 page) is returned too; with
     any_type, a body of any content type (e.g. a script), not only HTML and text.
     When the site blocks the default user agent (a block page, or 403/406/429/503), the other browsers'
     user agents (BROWSER_USER_AGENTS) are tried in turn, and the first that gets through is used for that
-    site from then on. A block or no answer that's left is noted in NO_ANSWER (see confirm_down())."""
+    site from then on. When none gets through, a real browser's TLS handshake is tried (TLS_BROWSERS).
+    A block or no answer that's left is noted in NO_ANSWER (see confirm_down())."""
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
     NO_ANSWER.pop(host, None)
+    if host in HOST_TLS:
+        result = _fetch_tls(url, host, limit, error_body, any_type)
+        if result:
+            return result
+        HOST_TLS.pop(host, None)  # no longer gets through: the user agents are tried again first
     first = HOST_UA.get(host, UA)
     first_result = None
     for agent in [first] + [a for a in (UA,) + BROWSER_USER_AGENTS if a != first]:
@@ -334,8 +385,13 @@ def fetch(url, limit=2_000_000, error_body=False, any_type=False):
                 print(f"  {host} blocks the user agent {first[:60]}..., but lets in {agent[:60]}...")
                 HOST_UA[host] = agent
             return status, final, page
-    # Nothing got through: the default user agent's answer stands
     status, final, page, why = first_result
+    # No user agent got through: try a real browser's TLS handshake (not for a name that doesn't resolve)
+    if status is not None or why:
+        result = _fetch_tls(url, host, limit, error_body, any_type)
+        if result:
+            return result
+    # Nothing got through: the default user agent's answer stands
     if why:
         NO_ANSWER[host] = why
     return status, final, page

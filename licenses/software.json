@@ -1,0 +1,89 @@
+{
+  "_about": [
+    "Open-source software other than kexts that BridgePatcher ships as compiled code, with its license text (licenses/<file>).",
+    "Reproduced in THIRD-PARTY-NOTICES.txt, which is bundled into the app. Checked by .github/scripts/check_kext_licenses.py.",
+    "curl_cffi (in the app) and curl-impersonate (in the installer package) both contain libcurl-impersonate, statically",
+    "linked with curl, BoringSSL, Brotli, c-ares, nghttp2, nghttp3, ngtcp2, zlib and Zstandard. Their license texts come",
+    "from the curl-impersonate release archive (ci_tooling/build_modules/curl_impersonate.py).",
+    "After adding, updating or removing one: python3 .github/scripts/check_kext_licenses.py --write"
+  ],
+  "components": [
+    {
+      "name": "curl_cffi",
+      "license": "MIT",
+      "license_file": "licenses/curl_cffi.txt",
+      "source": "https://github.com/lexiforest/curl_cffi",
+      "shipped_in": "BridgePatcher.app (Python package, includes libcurl-impersonate)"
+    },
+    {
+      "name": "curl-impersonate",
+      "license": "MIT",
+      "license_file": "licenses/curl-impersonate/LICENSE",
+      "source": "https://github.com/lexiforest/curl-impersonate",
+      "shipped_in": "BridgePatcher installer package (used by its preinstall script)"
+    },
+    {
+      "name": "curl",
+      "license": "curl",
+      "license_file": "licenses/curl-impersonate/LICENSE_CURL",
+      "source": "https://curl.se",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "BoringSSL",
+      "license": "Apache-2.0",
+      "license_file": "licenses/curl-impersonate/LICENSE_BORINGSSL",
+      "source": "https://boringssl.googlesource.com/boringssl",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "Brotli",
+      "license": "MIT",
+      "license_file": "licenses/curl-impersonate/LICENSE_BROTLI",
+      "source": "https://github.com/google/brotli",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "c-ares",
+      "license": "MIT",
+      "license_file": "licenses/curl-impersonate/LICENSE_CARES",
+      "source": "https://c-ares.org",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "nghttp2",
+      "license": "MIT",
+      "license_file": "licenses/curl-impersonate/LICENSE_NGHTTP2",
+      "source": "https://nghttp2.org",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "nghttp3",
+      "license": "MIT",
+      "license_file": "licenses/curl-impersonate/LICENSE_NGHTTP3",
+      "source": "https://github.com/ngtcp2/nghttp3",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "ngtcp2",
+      "license": "MIT",
+      "license_file": "licenses/curl-impersonate/LICENSE_NGTCP2",
+      "source": "https://github.com/ngtcp2/ngtcp2",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "zlib",
+      "license": "Zlib",
+      "license_file": "licenses/curl-impersonate/LICENSE_ZLIB",
+      "source": "https://zlib.net",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    },
+    {
+      "name": "Zstandard",
+      "license": "BSD-3-Clause",
+      "license_file": "licenses/curl-impersonate/LICENSE_ZSTD",
+      "source": "https://github.com/facebook/zstd",
+      "shipped_in": "part of curl_cffi and curl-impersonate"
+    }
+  ]
+}

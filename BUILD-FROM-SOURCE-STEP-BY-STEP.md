@@ -21,7 +21,7 @@ To get started, you need to ensure you meet the minimum requirements:
 - MacPorts to be installed (will be covered in the guide)
 - OpenSSL to be installed from MacPorts (if you have the one from Homebrew, it may not work at all) (will be installed automatically while building the patcher if not done yet)
 - self signed or Apple Developer certificates are preffered for the best security pracitce
-- The following dependencies to be installed: requests, pyobjc, wxpython (older than 4.2.5), pyinstaller, packaging, py_sip_xnu, py-applescript, markdown2, macos-pkg-builder, mac-signing-buddy, rich and all other dependencies if there are any newly added dependencies in requirements.txt (will be covered in the guide)
+- The following dependencies to be installed: requests, curl_cffi, pyobjc, wxpython (older than 4.2.5), pyinstaller, packaging, py_sip_xnu, py-applescript, markdown2, macos-pkg-builder, mac-signing-buddy, rich and all other dependencies if there are any newly added dependencies in requirements.txt (will be covered in the guide)
 
 ## 1. Install and configure Python 3.13
 1. Go to https://www.python.org/downloads/

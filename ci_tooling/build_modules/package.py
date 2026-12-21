@@ -58,6 +58,7 @@ macos_pkg_builder.distribution_pkg.DistributionPackage._prepare_distribution_fil
 from bridgepatcher import constants
 
 from .package_scripts import GenerateScripts
+from . import curl_impersonate
 
 
 class GeneratePackage:
@@ -231,6 +232,9 @@ class GeneratePackage:
         # by accident.
         Path("./dist", f"{constants.LEGACY_APP_NAME}.pkg").unlink(missing_ok=True)
 
+        # The installer's scripts send their requests with Safari's TLS handshake (curl_impersonate.py)
+        curl_binary = curl_impersonate.build_universal_binary(Path(tempfile.mkdtemp(prefix="pkg-scripts-")))
+
         for _package in self.installer_packages:
             self._build_package(
                 _package,
@@ -242,6 +246,7 @@ class GeneratePackage:
                 pkg_background="./ci_tooling/pkg_assets/PkgBackground-Installer.png",
                 pkg_preinstall_script=self._write_temp_script(GenerateScripts(nightly=self._nightly).preinstall_pkg()),
                 pkg_postinstall_script=self._write_temp_script(GenerateScripts(nightly=self._nightly).postinstall_pkg()),
+                pkg_script_resources=[str(curl_binary)],
                 pkg_file_structure=self._files,
                 pkg_title=constants.APP_NAME,
                 pkg_welcome=self._generate_installer_welcome(),

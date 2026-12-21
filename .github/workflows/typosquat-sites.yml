@@ -64,6 +64,12 @@ jobs:
         uses: ./.github/actions/setup-clamav
         continue-on-error: true
 
+      # curl_cffi: a real browser's TLS handshake for websites that still block every user agent
+      # (typosquat_sites.fetch()). If it fails, websites are checked without it.
+      - name: Install curl_cffi
+        continue-on-error: true
+        run: python -m pip install --disable-pip-version-check --quiet "curl_cffi==0.17.1"
+
       - name: Scan for lookalike websites
         env:
           GH_TOKEN: ${{ github.token }}

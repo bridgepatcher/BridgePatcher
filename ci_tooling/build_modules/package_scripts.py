@@ -8,6 +8,8 @@ import os
 from bridgepatcher import constants
 from bridgepatcher.support import global_settings, network_handler
 
+from . import curl_impersonate
+
 # Apple's captive network check page. Plain HTTP, so a Wi-Fi login page can take it over
 # and show itself when the installer opens it for the user to sign in.
 SIGN_IN_URL = "http://captive.apple.com/hotspot-detect.html"
@@ -68,7 +70,7 @@ LEGACY_EXECUTABLE_PATHS = [
 
 # @USER_AGENT@: the app's user agent (network_handler.USER_AGENT), so the checksum
 # download looks the same to GitHub as the app's own requests.
-_VERIFY_BODY ='    local packageHash=""\n    if [[ -f $pathToPackage ]]; then\n        packageHash=$(/usr/bin/shasum -a 256 "$pathToPackage" | /usr/bin/awk \'{print $1}\')\n        echo "Package SHA256: $packageHash"\n    else\n        echo "Package file not found ($pathToPackage), can\'t compute its checksum"\n    fi\n\n    local url list reached unrecognized connectArg=""\n    while true; do\n        reached=0 unrecognized=0\n        for url in $checksumUrls; do\n            list=$(/usr/bin/curl --fail --silent --location --max-time 20 --retry 1 --retry-delay 2 --user-agent "@USER_AGENT@" "$url" 2>/dev/null) || continue\n            # A captive portal or filtering proxy answers with its own page and HTTP 200.\n            # That is not a checksum file: count it as a failed download, not as a mismatch,\n            # or a genuine package gets a false tampering warning.\n            if ! print -r -- "$list" | /usr/bin/grep -qE \'^[0-9a-fA-F]{64}[[:space:]]+[*]?[^[:space:]]\'; then\n                echo "Ignoring $url: the response contains no SHA256 checksums (captive portal or filtering proxy?)"\n                unrecognized=1\n                continue\n            fi\n            reached=1\n            if [[ -n $packageHash ]] && print -r -- "$list" | /usr/bin/grep -qiE -- "^${packageHash}[[:space:]]"; then\n                echo "Verified: checksum matches $url"\n                return 0\n            fi\n        done\n\n        # Nothing answered at all: tell no connection, a Wi-Fi login page and a version\n        # whose checksums aren\'t published apart. Offline, help the user connect.\n        if (( ! reached && ! unrecognized )) && [[ -n $packageHash ]]; then\n            case $(_internetState) in\n                offline)\n                    _connectToInternet $connectArg\n                    case $? in\n                        0) connectArg=again; continue ;;\n                        2) return 0 ;;\n                        3) return 1 ;;\n                    esac\n                    ;;\n                captive)\n                    _signInToNetwork && continue\n                    ;;\n            esac\n            break\n        fi\n\n        # Only pages instead of checksums, as from a Wi-Fi login page: let the user sign\n        # in and check again, instead of warning and making them start over.\n        if (( ! unrecognized || reached )) || [[ -z $packageHash ]]; then\n            break\n        fi\n        _signInToNetwork || break\n    done\n\n    local reason\n    if [[ -z $packageHash ]]; then\n        reason="The installer couldn\'t compute this package\'s checksum."\n    elif (( reached )); then\n        reason="Its SHA256 checksum doesn\'t match any checksum published for version @VERSION@."\n    elif (( unrecognized )); then\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded: the network answered with its own page instead (a Wi-Fi login page or a filter). Sign in to the network or use another one, then run the installer again."\n    else\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded (no internet connection, or this version was never released)."\n    fi\n    _confirmUnverifiedPackage "Unverified BridgePatcher build" \\\n        "This build of BridgePatcher @VERSION@ has not been verified and could include malware." \\\n        "$reason" \\\n        "Official builds are only published on @SOURCES@. Only continue if you built this package yourself or fully trust where you downloaded it." \\\n        "$packageHash"\n'
+_VERIFY_BODY ='    local packageHash=""\n    if [[ -f $pathToPackage ]]; then\n        packageHash=$(/usr/bin/shasum -a 256 "$pathToPackage" | /usr/bin/awk \'{print $1}\')\n        echo "Package SHA256: $packageHash"\n    else\n        echo "Package file not found ($pathToPackage), can\'t compute its checksum"\n    fi\n\n    local url list reached unrecognized connectArg=""\n    while true; do\n        reached=0 unrecognized=0\n        for url in $checksumUrls; do\n            list=$(_curl --fail --silent --location --max-time 20 --retry 1 --retry-delay 2 --user-agent "@USER_AGENT@" "$url" 2>/dev/null) || continue\n            # A captive portal or filtering proxy answers with its own page and HTTP 200.\n            # That is not a checksum file: count it as a failed download, not as a mismatch,\n            # or a genuine package gets a false tampering warning.\n            if ! print -r -- "$list" | /usr/bin/grep -qE \'^[0-9a-fA-F]{64}[[:space:]]+[*]?[^[:space:]]\'; then\n                echo "Ignoring $url: the response contains no SHA256 checksums (captive portal or filtering proxy?)"\n                unrecognized=1\n                continue\n            fi\n            reached=1\n            if [[ -n $packageHash ]] && print -r -- "$list" | /usr/bin/grep -qiE -- "^${packageHash}[[:space:]]"; then\n                echo "Verified: checksum matches $url"\n                return 0\n            fi\n        done\n\n        # Nothing answered at all: tell no connection, a Wi-Fi login page and a version\n        # whose checksums aren\'t published apart. Offline, help the user connect.\n        if (( ! reached && ! unrecognized )) && [[ -n $packageHash ]]; then\n            case $(_internetState) in\n                offline)\n                    _connectToInternet $connectArg\n                    case $? in\n                        0) connectArg=again; continue ;;\n                        2) return 0 ;;\n                        3) return 1 ;;\n                    esac\n                    ;;\n                captive)\n                    _signInToNetwork && continue\n                    ;;\n            esac\n            break\n        fi\n\n        # Only pages instead of checksums, as from a Wi-Fi login page: let the user sign\n        # in and check again, instead of warning and making them start over.\n        if (( ! unrecognized || reached )) || [[ -z $packageHash ]]; then\n            break\n        fi\n        _signInToNetwork || break\n    done\n\n    local reason\n    if [[ -z $packageHash ]]; then\n        reason="The installer couldn\'t compute this package\'s checksum."\n    elif (( reached )); then\n        reason="Its SHA256 checksum doesn\'t match any checksum published for version @VERSION@."\n    elif (( unrecognized )); then\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded: the network answered with its own page instead (a Wi-Fi login page or a filter). Sign in to the network or use another one, then run the installer again."\n    else\n        reason="The published checksums for version @VERSION@ couldn\'t be downloaded (no internet connection, or this version was never released)."\n    fi\n    _confirmUnverifiedPackage "Unverified BridgePatcher build" \\\n        "This build of BridgePatcher @VERSION@ has not been verified and could include malware." \\\n        "$reason" \\\n        "Official builds are only published on @SOURCES@. Only continue if you built this package yourself or fully trust where you downloaded it." \\\n        "$packageHash"\n'
 
 # Nightly builds (GitHub Actions builds of a push, Build-Project.command --nightly-build)
 # have no published checksum, so only the nightly warning is shown.
@@ -89,8 +91,34 @@ _SIGN_IN_TO_NETWORK_BODY = '    # \'installer\' on the command line (the app\'s 
 # Prints "online", "captive" (a Wi-Fi login page answered) or "offline" (nothing answered),
 # so a failed checksum download can be told apart: no connection, a login page, or a
 # version that was never released.
+# Every request of the scripts goes through _curl: Safari's TLS and HTTP/2 handshake, like the
+# app's own requests, with the curl-impersonate the package carries next to the script
+# (curl_impersonate.py). macOS's own curl where that doesn't run (macOS 10.15 and older) or can't
+# complete the handshake: exit code 35 (TLS handshake), 16 or 92 (HTTP/2). Any other failure (no
+# connection, a certificate error, an HTTP error) would be the same with macOS's curl.
+# @SAFARI_TLS_ARGUMENTS@: curl_impersonate.safari_tls_shell_arguments().
+_CURL_BODY = """    local browserCurl="${pathToScript:h}/@CURL_IMPERSONATE@" exitCode
+    if [[ -z $_browserCurlWorks ]]; then
+        _browserCurlWorks=0
+        if [[ -f $browserCurl && -x $browserCurl ]] && "$browserCurl" --version > /dev/null 2>&1; then
+            _browserCurlWorks=1
+        else
+            echo "Safari's TLS handshake isn't available on this Mac, using macOS's curl" >&2
+        fi
+    fi
+    if (( _browserCurlWorks )); then
+        "$browserCurl" @SAFARI_TLS_ARGUMENTS@ "$@"
+        exitCode=$?
+        if (( exitCode != 35 && exitCode != 16 && exitCode != 92 )); then
+            return $exitCode
+        fi
+        echo "Safari's TLS handshake failed (curl exit code $exitCode), retrying with macOS's curl" >&2
+    fi
+    /usr/bin/curl "$@"
+"""
+
 # @USER_AGENT@: the app's user agent. @SIGN_IN_URL@: Apple's captive network check page.
-_INTERNET_STATE_BODY = '    # Apple\'s captive network check page answers "Success" on a working connection, a\n    # Wi-Fi login page answers with its own page instead, and nothing answers offline.\n    local page\n    if ! page=$(/usr/bin/curl --silent --location --max-time 10 --user-agent "@USER_AGENT@" "@SIGN_IN_URL@" 2>/dev/null); then\n        echo "offline"\n    elif print -r -- "$page" | /usr/bin/grep -qi "<TITLE>Success</TITLE>"; then\n        echo "online"\n    else\n        echo "captive"\n    fi\n'
+_INTERNET_STATE_BODY = '    # Apple\'s captive network check page answers "Success" on a working connection, a\n    # Wi-Fi login page answers with its own page instead, and nothing answers offline.\n    local page\n    if ! page=$(_curl --silent --location --max-time 10 --user-agent "@USER_AGENT@" "@SIGN_IN_URL@" 2>/dev/null); then\n        echo "offline"\n    elif print -r -- "$page" | /usr/bin/grep -qi "<TITLE>Success</TITLE>"; then\n        echo "online"\n    else\n        echo "captive"\n    fi\n'
 
 # Prints how to connect this Mac to the internet, for the hardware it has: Wi-Fi (on or
 # off), Ethernet (built in or an adapter), both or neither.
@@ -124,7 +152,7 @@ _CHECK_NEWER_VERSION_BODY = """    # 'installer' on the command line (the app's 
     local repo releasesFile found newestVersion="" newestRepo=""
     for repo in $releaseRepos; do
         releasesFile=$(/usr/bin/mktemp) || return 0
-        if /usr/bin/curl --fail --silent --location --proto '=https' --max-time 20 --user-agent "@USER_AGENT@" --header "Accept: application/vnd.github+json" --output "$releasesFile" "https://api.github.com/repos/${repo#https://github.com/}/releases?per_page=100" 2>/dev/null; then
+        if _curl --fail --silent --location --proto '=https' --max-time 20 --user-agent "@USER_AGENT@" --header "Accept: application/vnd.github+json" --output "$releasesFile" "https://api.github.com/repos/${repo#https://github.com/}/releases?per_page=100" 2>/dev/null; then
             # Parsed with JavaScript for Automation (JSON.parse), never run: prints the
             # highest stable release newer than the given version, or nothing.
             found=$(/usr/bin/osascript -l JavaScript - "$releasesFile" "${newestVersion:-@VERSION@}" "@PKG_NAME@" 2>/dev/null <<'JAVASCRIPT'
@@ -862,6 +890,17 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_curl(self) -> str:
+        """
+        ZSH function _curl: curl with Safari's TLS and HTTP/2 handshake where possible (see _CURL_BODY)
+        """
+        _script = ""
+        _script += "function _curl() {\n"
+        _script += _CURL_BODY.replace("@CURL_IMPERSONATE@", curl_impersonate.BINARY_NAME).replace("@SAFARI_TLS_ARGUMENTS@", curl_impersonate.safari_tls_shell_arguments())
+        _script += "}\n"
+        return _script
+
+
     def generate_console_user_functions(self) -> str:
         """
         ZSH functions to find the logged-in user and run a command as them
@@ -1189,6 +1228,8 @@ class GenerateScripts:
         _script += "\n"
         _script += self.zsh_functions.generate_preinstall_main()
         if not is_autopkg:
+            _script += "\n"
+            _script += self.zsh_functions.generate_curl()
             _script += "\n"
             _script += self.zsh_functions.generate_console_user_functions()
             _script += "\n"

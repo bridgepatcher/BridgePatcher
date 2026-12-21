@@ -1743,31 +1743,14 @@ def _parse_version_tuple(ver: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def discover_apple_ota_urls(subdir: str) -> list[tuple[str, str, str]]:
+def _query_pallas_with_curl(query_body: bytes) -> str:
     """
-    Query Apple's public Pallas OTA catalog for official full pre-Tahoe macOS update
-    archives matching the verified manifest major versions for `subdir`.
-    Returns [(os_version, build, https_url), ...] ordered by manifest priority.
+    Query Apple's Pallas catalog with macOS /usr/bin/curl, so gdmf.apple.com's Apple Root CA
+    certificate is strictly verified against the macOS System Root Keychain
     """
     if not _CURL_BIN.is_file():
         raise ValueError(f"{_CURL_BIN} is not available on this host.")
 
-    # MacBookPro16,3 supports macOS 11-15 so Pallas returns all current public
-    # full macOS OTA archives (Sequoia, Sonoma, Ventura, Monterey) in one query.
-    query_body = json.dumps({
-        "ClientVersion": 2,
-        "AssetType": "com.apple.MobileAsset.MacSoftwareUpdate",
-        "AssetAudience": _PALLAS_PUBLIC_AUDIENCE,
-        "ProductType": "MacBookPro16,3",
-        "HWModelStr": "J223AP",
-        "ProductVersion": "14.0",
-        "Build": "23A344",
-        "CompatibilityVersion": 20,
-        "DeviceName": "Mac",
-    }).encode("utf-8")
-
-    # Use macOS /usr/bin/curl so gdmf.apple.com's Apple Root CA certificate is
-    # strictly verified against the macOS System Root Keychain.
     res = subprocess.run(
         [
             str(_CURL_BIN),
@@ -1794,7 +1777,51 @@ def discover_apple_ota_urls(subdir: str) -> list[tuple[str, str, str]]:
         err = res.stderr.decode("utf-8", errors="replace").strip()
         raise ValueError(f"Could not reach Apple update catalog ({err or f'exit {res.returncode}'}).")
 
-    parts = res.stdout.decode("utf-8", errors="replace").strip().split(".")
+    return res.stdout.decode("utf-8", errors="replace")
+
+
+def discover_apple_ota_urls(subdir: str) -> list[tuple[str, str, str]]:
+    """
+    Query Apple's public Pallas OTA catalog for official full pre-Tahoe macOS update
+    archives matching the verified manifest major versions for `subdir`.
+    Returns [(os_version, build, https_url), ...] ordered by manifest priority.
+    """
+    # MacBookPro16,3 supports macOS 11-15 so Pallas returns all current public
+    # full macOS OTA archives (Sequoia, Sonoma, Ventura, Monterey) in one query.
+    query_body = json.dumps({
+        "ClientVersion": 2,
+        "AssetType": "com.apple.MobileAsset.MacSoftwareUpdate",
+        "AssetAudience": _PALLAS_PUBLIC_AUDIENCE,
+        "ProductType": "MacBookPro16,3",
+        "HWModelStr": "J223AP",
+        "ProductVersion": "14.0",
+        "Build": "23A344",
+        "CompatibilityVersion": 20,
+        "DeviceName": "Mac",
+    }).encode("utf-8")
+
+    # gdmf.apple.com's certificate chains to Apple Root CA, which certifi doesn't include:
+    # it's verified strictly against Apple's roots from the macOS System Roots keychain,
+    # sent like every other request with Safari's TLS handshake (network_handler.SESSION).
+    # Without those roots, macOS's /usr/bin/curl verifies it against the system keychain.
+    apple_roots = network_handler.apple_root_ca_bundle()
+    if apple_roots:
+        try:
+            response = network_handler.SESSION.post(
+                _PALLAS_ASSETS_URL,
+                data=query_body,
+                headers={"Content-Type": "application/json"},
+                timeout=20,
+                verify=apple_roots,
+            )
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise ValueError(f"Could not reach Apple update catalog ({exc}).") from exc
+        catalog_text = response.text
+    else:
+        catalog_text = _query_pallas_with_curl(query_body)
+
+    parts = catalog_text.strip().split(".")
     if len(parts) < 2:
         raise ValueError("Unexpected response from Apple update catalog.")
 
@@ -1942,8 +1969,7 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
     total_downloaded = 0
     pending_symlinks: dict[str, str] = {}
 
-    with requests.Session() as meta_sess:
-        meta_sess.headers["User-Agent"] = network_handler.USER_AGENT
+    with network_handler.new_session() as meta_sess:
         resolved_url, content_len = _probe_remote_ota_range(meta_sess, url)
 
         rfh = _HttpRangeFile(meta_sess, resolved_url, content_len)
@@ -1980,8 +2006,7 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
         total_downloaded += rfh.bytes_downloaded
 
         def _scan_remote_part(info: zipfile.ZipInfo) -> tuple[list[tuple[str, bytes]], int]:
-            with requests.Session() as part_sess:
-                part_sess.headers["User-Agent"] = network_handler.USER_AGENT
+            with network_handler.new_session() as part_sess:
                 part_fh = _HttpRangeFile(part_sess, resolved_url, content_len)
                 data_off = _zip_member_data_offset(part_fh, info)
                 blocks = _list_pbzx_blocks(part_fh, data_off, info.file_size)

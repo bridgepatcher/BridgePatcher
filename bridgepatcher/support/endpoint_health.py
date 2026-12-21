@@ -57,8 +57,8 @@ from .. import constants
 OUTAGE_GRACE_PERIOD = timedelta(hours=24)
 REQUEST_TIMEOUT = 8
 
-# The probes run in threads, so they don't share network_handler.SESSION, only its user agent
-_HEADERS = {"User-Agent": network_handler.USER_AGENT}
+# The probes run in threads, so they don't share network_handler.SESSION: each one opens its own
+# session (network_handler.new_session()), with the same user agent and Safari TLS handshake
 
 _GONE_STATUS_CODES = (404, 410, 451)
 
@@ -114,10 +114,11 @@ def _is_dns_failure(error: Exception) -> bool:
 
 def _probe(url: str) -> str:
     try:
-        response = requests.head(url, timeout=REQUEST_TIMEOUT, allow_redirects=True, headers=_HEADERS)
-        if response.status_code == 405:
-            response = requests.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True, stream=True, headers=_HEADERS)
-            response.close()
+        with network_handler.new_session() as session:
+            response = session.head(url, timeout=REQUEST_TIMEOUT, allow_redirects=True)
+            if response.status_code == 405:
+                response = session.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True, stream=True)
+                response.close()
     except requests.exceptions.SSLError:
         return _State.DOWN
     except requests.exceptions.ConnectionError as error:
@@ -143,7 +144,8 @@ def _group_state(urls: list) -> str:
 
 def _network_is_up() -> bool:
     try:
-        requests.head("https://github.com", timeout=REQUEST_TIMEOUT, allow_redirects=True, headers=_HEADERS)
+        with network_handler.new_session() as session:
+            session.head("https://github.com", timeout=REQUEST_TIMEOUT, allow_redirects=True)
         return True
     except Exception:
         return False

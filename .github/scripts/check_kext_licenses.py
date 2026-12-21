@@ -1,5 +1,6 @@
 """
-check_kext_licenses.py: make sure the app ships the license notices of its open-source kexts.
+check_kext_licenses.py: make sure the app ships the license notices of its open-source kexts
+and of the other open-source software it ships as compiled code (licenses/software.json).
 
 BSD licenses require binary redistributions to reproduce the copyright notice, the
 conditions and the disclaimer "in the documentation and/or other materials provided with
@@ -25,6 +26,9 @@ Checks:
   3. THIRD-PARTY-NOTICES.txt is exactly what the manifest generates (so an updated kext
      version or a new open-source kext can't ship without its notice)
   4. BridgePatcher-GUI.spec still bundles THIRD-PARTY-NOTICES.txt into the app
+  5. licenses/software.json (open-source software other than kexts, e.g. curl_cffi in the
+     app and curl-impersonate in the installer package): every entry has a license file
+     in licenses/ that is the declared kind of license, reproduced in THIRD-PARTY-NOTICES.txt
 
 Files are only read, never imported or executed, so a pull request's files can be
 checked safely by the base branch's copy of this script.
@@ -46,6 +50,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 MANIFEST_PATH = "licenses/kexts.json"
+SOFTWARE_PATH = "licenses/software.json"
 NOTICES_PATH = "THIRD-PARTY-NOTICES.txt"
 SPEC_PATH = "BridgePatcher-GUI.spec"
 KEXTS_DIR = "payloads/Kexts"
@@ -64,13 +69,21 @@ BSD_REQUIRED = {
         "Redistribution and use in source and binary forms",
         "Redistributions of source code must retain the above copyright notice",
         "Redistributions in binary form must reproduce the above copyright notice",
-        "Neither the name of",
+        "Neither the name",  # "Neither the name of ..." or e.g. Zstandard's "Neither the name Facebook, ..."
     ],
 }
 GPL_REQUIRED = {
     "GPL-2.0": ["GNU GENERAL PUBLIC LICENSE", "Version 2, June 1991"],
 }
 KNOWN_LICENSES = set(BSD_REQUIRED) | set(GPL_REQUIRED)
+# Further licenses of licenses/software.json, by a phrase of their text
+OTHER_REQUIRED = {
+    "MIT": ["Permission is hereby granted, free of charge"],
+    "Apache-2.0": ["Apache License", "Version 2.0"],
+    "curl": ["Permission to use, copy, modify, and distribute this software"],
+    "Zlib": ["This software is provided 'as-is'"],
+}
+SOFTWARE_LICENSES = KNOWN_LICENSES | set(OTHER_REQUIRED)
 
 COPYRIGHT_RE = re.compile(r"^\s*Copyright\s*(\(c\)|©)?\s*\d{4}", re.IGNORECASE | re.MULTILINE)
 VERSION_RE = re.compile(r"^[0-9A-Za-z.\-_]{1,32}$")
@@ -312,28 +325,79 @@ def analyse(root: Path, errors: list, stale: list | None = None, removed: list |
     return sorted((c for c in components if "text" in c), key=lambda c: c["name"].lower())
 
 
+def analyse_software(root: Path, errors: list) -> list:
+    """Run check 5. Returns the components of licenses/software.json for the notices file."""
+    path = root / SOFTWARE_PATH
+    if not path.is_file():
+        errors.append((SOFTWARE_PATH, f"{SOFTWARE_PATH} is missing"))
+        return []
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as error:
+        errors.append((SOFTWARE_PATH, f"not valid JSON: {error}"))
+        return []
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("components"), list):
+        errors.append((SOFTWARE_PATH, 'needs a "components" list'))
+        return []
+
+    components, names = [], set()
+    for index, item in enumerate(manifest["components"]):
+        where = f"{SOFTWARE_PATH} components[{index}]"
+        if not isinstance(item, dict):
+            errors.append((SOFTWARE_PATH, f"{where} is not an object"))
+            continue
+        missing = [key for key in ("name", "license", "license_file", "source", "shipped_in") if not isinstance(item.get(key), str) or not item[key]]
+        if missing:
+            errors.append((SOFTWARE_PATH, f"{where}: missing {', '.join(missing)}"))
+            continue
+        where = f"software {item['name']!r}"
+        if item["name"].lower() in names:
+            errors.append((SOFTWARE_PATH, f"{where}: listed more than once"))
+            continue
+        names.add(item["name"].lower())
+        if item["license"] not in SOFTWARE_LICENSES:
+            errors.append((SOFTWARE_PATH, f"{where}: unknown license {item['license']!r} (known: {', '.join(sorted(SOFTWARE_LICENSES))})"))
+            continue
+        text = read_license(root, item["license_file"], errors, where)
+        if text is None:
+            continue
+        flat = squash(text)
+        required = BSD_REQUIRED.get(item["license"]) or GPL_REQUIRED.get(item["license"]) or OTHER_REQUIRED[item["license"]]
+        absent = [phrase for phrase in required if squash(phrase) not in flat]
+        if absent:
+            errors.append((item["license_file"], f"{where}: doesn't look like {item['license']} (missing: {absent[0]!r})"))
+            continue
+        components.append(dict(item, text=text))
+    return components
+
+
 def version_key(version: str):
     return [int(part) if part.isdigit() else part for part in re.split(r"[.\-_]", version)]
 
 
-def render_notices(components: list) -> str:
+def render_notices(components: list, software: list) -> str:
     rule = "-" * 78
     out = [
         "BridgePatcher - third-party notices",
         "=" * 35,
         "",
-        "BridgePatcher includes the open-source kernel extensions (kexts) listed below.",
-        "Each one is distributed under its own license, reproduced in full below.",
+        "BridgePatcher includes the open-source kernel extensions (kexts) and the other",
+        "open-source software listed below. Each one is distributed under its own license,",
+        "reproduced in full below.",
         "Apple's kexts and kexts published without a license are not listed here.",
         "BridgePatcher's own license terms are in LICENSE.txt.",
         "",
-        f"This file is generated from {MANIFEST_PATH} by .github/scripts/check_kext_licenses.py --write.",
+        f"This file is generated from {MANIFEST_PATH} and {SOFTWARE_PATH} by .github/scripts/check_kext_licenses.py --write.",
         "",
         "Contents:",
     ]
     for component in components:
         versions = ", ".join(sorted(component["versions"], key=version_key))
         out.append(f"  - {component['name']} {versions} ({component['license']})")
+    if software:
+        out += ["", "Other software:"]
+        for component in software:
+            out.append(f"  * {component['name']} ({component['license']}): {component['shipped_in']}")
     for component in components:
         versions = sorted(component["versions"], key=version_key)
         out += ["", rule, f"{component['name']} {', '.join(versions)}", f"License: {component['license']}",
@@ -342,6 +406,9 @@ def render_notices(components: list) -> str:
             for version in versions:
                 out.append(f"Complete corresponding source code for {version}: {component['source_for_version'].format(version=version)}")
         out += [rule, "", component["text"].strip("\n")]
+    for component in software:
+        out += ["", rule, component["name"], f"License: {component['license']}", f"Project: {component['source']}",
+                f"Shipped in: {component['shipped_in']}", rule, "", component["text"].strip("\n")]
     return "\n".join(out) + "\n"
 
 
@@ -383,7 +450,8 @@ def main() -> int:
     stale: list = []
     removed: list = []
     components = analyse(root, errors, stale, removed)
-    notices = render_notices(components) if components else ""
+    software = analyse_software(root, errors)
+    notices = render_notices(components, software) if components else ""
 
     if write:
         if errors:
@@ -412,7 +480,7 @@ def main() -> int:
             for section, _, pattern in stale:
                 print(f"{MANIFEST_PATH}: dropped stale {section} pattern {pattern!r} (no such kext archive any more)")
         (root / NOTICES_PATH).write_text(notices, encoding="utf-8")
-        print(f"Wrote {NOTICES_PATH} ({len(components)} components)")
+        print(f"Wrote {NOTICES_PATH} ({len(components)} kexts, {len(software)} other components)")
         return 0
 
     notices_path = root / NOTICES_PATH
@@ -439,9 +507,9 @@ def main() -> int:
             print(f"::error file={file}::{message}")
             summary.append(f"- `{file}`: {message}")
     else:
-        summary.append(f"✅ All kext archives are classified, and the notices of {len(components)} open-source kexts are "
-                       f"in {NOTICES_PATH}, which is bundled into the app.")
-        print(f"Kext licenses: all checks passed ({len(components)} open-source components)")
+        summary.append(f"✅ All kext archives are classified, and the notices of {len(components)} open-source kexts and "
+                       f"{len(software)} other open-source components are in {NOTICES_PATH}, which is bundled into the app.")
+        print(f"Kext licenses: all checks passed ({len(components)} open-source kexts, {len(software)} other open-source components)")
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:

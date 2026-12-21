@@ -23,6 +23,14 @@ name: Update browser user agents
 # workflows, so without the app someone has to close and reopen the PR to start
 # the required checks.
 #
+# BridgePatcher also sends Safari's TLS and HTTP/2 handshake (curl_cffi, see
+# bridgepatcher/support/network_handler.py). When Apple's release notes list a newer
+# Safari than the one in bridgepatcher/datasets/safari_tls_data.py, the safari-tls jobs
+# install Apple's Safari update on a macOS runner if one is offered, record the real
+# Safari's handshake (.github/scripts/safari_tls_fingerprint.py) and the update job
+# commits it together with the user agents. The dataset is never downgraded; until
+# the runner has the latest Safari, the newest one it has is stored.
+#
 # Run it by hand from the Actions tab ("Run workflow") to check right away.
 
 on:
@@ -37,8 +45,71 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
+  safari-tls-check:
+    name: Is a newer Safari out than the stored TLS handshake?
     if: github.repository_owner == 'bridgepatcher'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compare the latest Safari with the dataset
+        id: check
+        run: |
+          needed=$(python3 .github/scripts/safari_tls_fingerprint.py needs-capture)
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "New Safari TLS capture needed: $needed"
+
+  safari-tls-capture:
+    name: Capture Safari's TLS handshake
+    needs: safari-tls-check
+    if: needs.safari-tls-check.outputs.needed == 'true'
+    # A release build cancels this job to free the macOS runners (build-release.yml, make-room);
+    # the next daily run tries again.
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Apple's Safari update, if one is offered
+        run: |
+          echo "Installed: Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString)"
+          label=$(softwareupdate --list 2>&1 | sed -n 's/^[[:space:]]*\* Label: \(Safari.*\)$/\1/p' | tail -1)
+          if [ -z "$label" ]; then
+            echo "No Safari update offered for this runner."
+          elif sudo softwareupdate --install "$label"; then
+            echo "Installed $label: Safari $(defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString)"
+          else
+            echo "::warning::Couldn't install $label, capturing the Safari the runner has."
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Record Safari's TLS and HTTP/2 handshake
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check hpack==4.1.0
+          python3 .github/scripts/safari_tls_fingerprint.py capture --out "$RUNNER_TEMP/safari-tls.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safari-tls
+          path: ${{ runner.temp }}/safari-tls.json
+          retention-days: 7
+
+  update:
+    # Runs whether or not the Safari TLS capture ran or worked: the user agents don't depend on it
+    needs: [safari-tls-check, safari-tls-capture]
+    if: ${{ !cancelled() && github.repository_owner == 'bridgepatcher' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -69,6 +140,13 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Download the Safari TLS capture
+        if: needs.safari-tls-capture.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: safari-tls
+          path: ${{ runner.temp }}/safari-tls
+
       - name: Bump out-of-date user agents (push to main or open a PR)
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
@@ -76,26 +154,30 @@ jobs:
           git config core.hooksPath /dev/null
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           # Use the script from the commit this run started on, main is checked out below
-          cp .github/scripts/update_user_agents.py .github/scripts/user_agent.py "$RUNNER_TEMP/"
+          cp .github/scripts/update_user_agents.py .github/scripts/user_agent.py .github/scripts/safari_tls_fingerprint.py "$RUNNER_TEMP/"
 
           # Always start from the latest main, so the PR never carries stale bumps
           git fetch -q "$remote" "refs/heads/$BASE"
           git checkout -q -B update-user-agents FETCH_HEAD
           ROOT_DIR="$PWD" python3 "$RUNNER_TEMP/update_user_agents.py" --summary "$RUNNER_TEMP/body.md"
+          if [ -f "$RUNNER_TEMP/safari-tls/safari-tls.json" ]; then
+            ROOT_DIR="$PWD" python3 "$RUNNER_TEMP/safari_tls_fingerprint.py" write-dataset \
+              "$RUNNER_TEMP/safari-tls/safari-tls.json" --summary "$RUNNER_TEMP/body.md"
+          fi
           cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
 
           # Branches are force-push protected, so a branch is never rewritten: each distinct
           # update gets its own branch, named after a hash of its diff. The same update on a
           # later run lands on the same name and reuses the PR that's already open.
           # Everything update_user_agents.py edits: the app, the build tools and the
-          # Actions' own user agent
+          # Actions' own user agent (and safari_tls_fingerprint.py: bridgepatcher/datasets)
           paths=(bridgepatcher ci_tooling .github/scripts/user_agent.py)
           branch=""
           if ! git diff --quiet -- "${paths[@]}"; then
             branch="$PREFIX$(git diff -- "${paths[@]}" | sha256sum | cut -c1-12)"
             git add -- "${paths[@]}"
             git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Update browser user agents to the latest stable versions" \
+              commit -q -m "Update browser user agents and Safari's TLS handshake to the latest stable versions" \
               -m "Generated by the update-user-agents workflow."
 
             # Push straight to main. Only if a branch protection rule rejects that (and

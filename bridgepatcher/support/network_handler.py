@@ -3,6 +3,7 @@ network_handler.py: Library dedicated to Network Handling tasks including downlo
 Refactored: Thread-safe, non-blocking shutdown, and full diagnostic logging preserved.
 """
 
+import os
 import ssl
 import time
 import http.client
@@ -12,11 +13,13 @@ import logging
 import enum
 import hashlib
 import subprocess
+import tempfile
 from typing import Optional, Tuple
 from pathlib import Path
 from urllib.parse import urlsplit
 from . import utilities
 from .. import constants
+from ..datasets import safari_tls_data
 
 # Every request goes out with the same Safari user agent, ending in BridgePatcher/<version>,
 # including the AppleDB catalog (sucatalog/products_appledb.py), the T2 Wi-Fi firmware
@@ -26,8 +29,231 @@ USER_AGENT = f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1
 
 SAFARI_USER_AGENT = USER_AGENT
 
-SESSION = requests.Session()
-SESSION.headers["User-Agent"] = USER_AGENT
+# Every HTTPS request is sent with the TLS and HTTP/2 handshake of Safari (curl_cffi), to match the
+# user agent above: bot protection (Cloudflare, Akamai, ...) can tell Python's own TLS client apart
+# from a browser by its handshake alone (its JA3/JA4 fingerprint), whatever the User-Agent says.
+# Certificates are verified as usual. Python's own TLS client is only used without curl_cffi, for
+# requests curl_cffi can't send the same way, and for hosts Safari's handshake can't connect to.
+# The handshake is the one captured from the real Safari (datasets/safari_tls_data.py, kept current
+# by the update-user-agents workflow); before the first capture, curl_cffi's built-in Safari profile.
+BROWSER_TLS_TARGET = "safari"
+# libcurl error codes for certificate problems (CURLE_PEER_FAILED_VERIFICATION, CURLE_SSL_CACERT_BADFILE)
+_CURL_CERTIFICATE_ERRORS = (60, 77)
+# Hosts Safari's handshake couldn't connect to, which get Python's TLS client from then on
+_PYTHON_TLS_HOSTS = set()
+_browser_tls_missing_logged = False
+_browser_tls_profile = None
+
+
+def _get_browser_tls_profile() -> Tuple[object, Optional[str]]:
+    """
+    (impersonate, accept_encoding) for curl_cffi: the captured Safari fingerprint, or the built-in profile
+    """
+    global _browser_tls_profile
+
+    if _browser_tls_profile is not None:
+        return _browser_tls_profile
+    _browser_tls_profile = (BROWSER_TLS_TARGET, None)
+    data = safari_tls_data.SAFARI_TLS
+    if data:
+        try:
+            from curl_cffi.fingerprints import Fingerprint
+            _browser_tls_profile = (Fingerprint(**data["fingerprint"]), data["accept_encoding"] or None)
+            logging.info(f"- Using the TLS handshake captured from Safari {data['safari_version']}")
+        except (ImportError, TypeError, KeyError) as error:
+            logging.warning(f"- Can't use the captured Safari TLS handshake ({error}), using curl_cffi's built-in Safari profile")
+    return _browser_tls_profile
+
+
+class _BrowserTLSStream:
+    """
+    File-like body of a curl_cffi response, for requests.Response.raw
+
+    The body is read lazily, so streamed downloads stay streamed. Network errors
+    while reading are raised as requests exceptions, like urllib3's.
+    """
+
+    def __init__(self, session, response) -> None:
+        self._session  = session
+        self._response = response
+        self._chunks   = response.iter_content()
+        self._buffer   = b""
+        self.closed    = False
+
+    def read(self, amt: int | None = None, **kwargs) -> bytes:
+        from curl_cffi import CurlError
+        from curl_cffi.requests.exceptions import RequestException
+
+        try:
+            while not self.closed and (amt is None or len(self._buffer) < amt):
+                chunk = next(self._chunks, None)
+                if chunk is None:
+                    self.close()
+                    break
+                self._buffer += chunk
+        except (CurlError, RequestException) as error:
+            self.close()
+            raise requests.exceptions.ConnectionError(f"Safari TLS transfer failed: {error}") from error
+
+        if amt is None:
+            data, self._buffer = self._buffer, b""
+        else:
+            data, self._buffer = self._buffer[:amt], self._buffer[amt:]
+        return data
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        self._response.close()
+        self._session.close()
+
+
+class BrowserTLSAdapter(requests.adapters.HTTPAdapter):
+    """
+    HTTPAdapter that sends requests with Safari's TLS handshake
+
+    Everything else (redirects, cookies, exceptions, the Response object) stays
+    requests' own, so callers don't need to know which handshake was used.
+    """
+
+    def send(self, request: requests.PreparedRequest, stream: bool = False, timeout=None, verify=True, cert=None, proxies=None) -> requests.Response:
+        global _browser_tls_missing_logged
+
+        host = (urlsplit(request.url).hostname or "").lower()
+        if host not in _PYTHON_TLS_HOSTS and self._can_send_browser_tls(request, timeout, cert):
+            try:
+                return self._send_browser_tls(request, timeout, verify, proxies)
+            except ImportError as error:
+                if not _browser_tls_missing_logged:
+                    _browser_tls_missing_logged = True
+                    logging.warning(f"- curl_cffi is not available ({error}), using Python's TLS handshake")
+            except requests.exceptions.SSLError:
+                raise
+            except requests.exceptions.ConnectionError as error:
+                logging.warning(f"- Safari TLS handshake to {host} failed ({error}), using Python's TLS handshake for this host")
+                _PYTHON_TLS_HOSTS.add(host)
+
+        return super().send(request, stream=stream, timeout=timeout, verify=verify, cert=cert, proxies=proxies)
+
+    @staticmethod
+    def _can_send_browser_tls(request: requests.PreparedRequest, timeout, cert) -> bool:
+        """
+        Whether curl_cffi can send this request exactly as requests would
+        """
+        if cert is not None:
+            return False
+        if request.body is not None and not isinstance(request.body, (bytes, str)):
+            return False  # a file or generator body can only be read once, so no retry with Python's TLS
+        if timeout is None or isinstance(timeout, (int, float)):
+            return True
+        return isinstance(timeout, tuple) and len(timeout) == 2 and None not in timeout
+
+    def _send_browser_tls(self, request: requests.PreparedRequest, timeout, verify, proxies) -> requests.Response:
+        """
+        Send request with Safari's TLS and HTTP/2 handshake and wrap the answer in a requests.Response
+
+        Raises ImportError without curl_cffi, and requests' own exceptions for network errors.
+        """
+        from curl_cffi import CurlError
+        from curl_cffi import requests as browser_tls
+
+        # curl decodes the body itself, so it sets Accept-Encoding; the transfer runs in
+        # stream mode, where curl_cffi's timeouts are stall timeouts, like requests' read timeout
+        headers = {key: value for key, value in request.headers.items() if key.lower() not in ("accept-encoding", "connection", "content-length")}
+        proxy = requests.utils.select_proxy(request.url, proxies) if proxies else None
+
+        impersonate, accept_encoding = _get_browser_tls_profile()
+        options = {"accept_encoding": accept_encoding} if accept_encoding else {}
+        session = browser_tls.Session(impersonate=impersonate)
+        try:
+            curl_response = session.request(
+                request.method, request.url,
+                headers=headers,
+                data=request.body,
+                timeout=timeout,
+                verify=verify,
+                proxy=proxy,
+                allow_redirects=False,  # requests follows redirects itself, through this adapter again
+                stream=True,
+                **options,
+            )
+        except CurlError as error:
+            session.close()
+            if getattr(error, "code", None) in _CURL_CERTIFICATE_ERRORS:
+                raise requests.exceptions.SSLError(f"Safari TLS handshake: {error}", request=request) from error
+            raise requests.exceptions.ConnectionError(f"Safari TLS handshake: {error}", request=request) from error
+        except Exception as error:
+            session.close()
+            raise requests.exceptions.ConnectionError(f"Safari TLS handshake: {error}", request=request) from error
+
+        response = requests.Response()
+        response.status_code = curl_response.status_code
+        response.reason      = getattr(curl_response, "reason", "")
+        response.url         = request.url
+        response.request     = request
+        response.connection  = self
+        response.raw         = _BrowserTLSStream(session, curl_response)
+        response.headers     = requests.structures.CaseInsensitiveDict()
+        for key, value in curl_response.headers.multi_items():
+            response.headers[key] = f"{response.headers[key]}, {value}" if key in response.headers else value
+        if response.headers.pop("Content-Encoding", None):
+            # The length is the compressed one, the body is already decoded
+            response.headers.pop("Content-Length", None)
+        response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+        return response
+
+
+# Apple's root certificates (Apple Root CA, G2, G3) as macOS ships them. The System Roots
+# keychain is part of the sealed system volume, so nothing on the Mac can swap them.
+APPLE_ROOT_KEYCHAIN = "/System/Library/Keychains/SystemRootCertificates.keychain"
+_apple_root_ca_bundle = None
+
+
+def apple_root_ca_bundle() -> Optional[str]:
+    """
+    Path of a PEM file with Apple's root certificates, for verify= on requests to Apple
+    services whose certificates chain to Apple Root CA (e.g. gdmf.apple.com), which certifi
+    doesn't include. Written once per run to a private temporary folder.
+    Returns None if the certificates can't be read (the caller then uses macOS's own curl).
+    """
+    global _apple_root_ca_bundle
+
+    if _apple_root_ca_bundle and Path(_apple_root_ca_bundle).is_file():
+        return _apple_root_ca_bundle
+    try:
+        result = subprocess.run(
+            ["/usr/bin/security", "find-certificate", "-a", "-c", "Apple Root CA", "-p", APPLE_ROOT_KEYCHAIN],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logging.warning(f"- Could not read Apple's root certificates: {error}")
+        return None
+    pem = result.stdout
+    if result.returncode != 0 or b"-----BEGIN CERTIFICATE-----" not in pem:
+        logging.warning(f"- Could not read Apple's root certificates (security exited with {result.returncode})")
+        return None
+
+    path = Path(tempfile.mkdtemp(prefix="bridgepatcher-apple-roots-"), "AppleRootCA.pem")
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as bundle:
+        bundle.write(pem)
+    _apple_root_ca_bundle = str(path)
+    return _apple_root_ca_bundle
+
+
+def new_session() -> requests.Session:
+    """
+    requests.Session with the app's user agent and Safari's TLS handshake (BrowserTLSAdapter)
+
+    requests.Session isn't thread-safe: code running in its own threads creates its own session.
+    """
+    session = requests.Session()
+    session.headers["User-Agent"] = USER_AGENT
+    session.mount("https://", BrowserTLSAdapter())
+    return session
+
+
+SESSION = new_session()
 
 
 def set_web_view_user_agent(web_view, name: str) -> None:
