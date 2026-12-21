@@ -151,6 +151,13 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     # own choosing (not Safari's), with or without Epiphany's application token
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",  # frozen: WebKitGTK, Linux
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15 Epiphany/605.1.15",  # frozen: GNOME Web, Linux
+    # WebKit inside apps (WKWebView) on macOS and iPhone: the user agent without Safari's Version/ and Safari/
+    # tokens, as in-app browsers and many Mac and iOS apps send it
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",  # frozen: WKWebView, macOS
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",  # frozen: WKWebView, iOS
+    # Android's own WebKit browser (Android 4.3 and earlier; later Android uses Chromium), in the format Amazon
+    # documents for it, on a phone
+    "Mozilla/5.0 (Linux; U; Android 4.0.4; en-us; Galaxy Nexus Build/IMM76B) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 Mobile Safari/534.30",  # frozen: Android WebKit browser
 )
 
 # Tried in this order (typosquat_sites.fetch()): today's browsers first, then the older ones
