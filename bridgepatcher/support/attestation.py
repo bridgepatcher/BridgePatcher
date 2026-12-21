@@ -23,8 +23,13 @@ fails, the trust root sigstore-python ships with, or the one last refreshed on t
 Mac, is used instead: both are trusted, the bundled one is part of the signed app.
 """
 
+import contextlib
 import json
 import logging
+import os
+import ssl
+import sys
+import threading
 
 from typing import Optional
 
@@ -42,6 +47,7 @@ _SLSA_PROVENANCE       = "https://slsa.dev/provenance/v1"
 
 # Verifier built once per session: building it refreshes the trust root over the network
 _verifier = None
+_verifier_lock = threading.Lock()
 
 
 class AttestationError(Exception):
@@ -57,6 +63,60 @@ def bundle_name(asset_name: str) -> str:
     return f"{asset_name}{ATTESTATION_SUFFIX}"
 
 
+def _has_default_ca_store() -> bool:
+    """
+    Check whether OpenSSL's compiled-in default verify paths contain a usable CA store.
+    """
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile and os.path.isfile(paths.cafile):
+        return True
+    if paths.capath and os.path.isdir(paths.capath):
+        try:
+            with os.scandir(paths.capath) as entries:
+                return any(entry.is_file() for entry in entries)
+        except OSError:
+            return False
+    return False
+
+
+@contextlib.contextmanager
+def _ssl_ca_bundle():
+    """
+    Temporarily point SSL_CERT_FILE at certifi's CA bundle when needed.
+
+    sigstore-python refreshes its TUF trust root through python-tuf's Urllib3Fetcher,
+    which relies on OpenSSL's default verify paths rather than requests' certifi
+    bundle. In frozen macOS PyInstaller builds OpenSSL's framework cert.pem is absent,
+    and older macOS releases ship expired system roots. Scoping SSL_CERT_FILE to
+    trust-root initialization keeps unrelated subprocesses (e.g. /usr/bin/curl talking
+    to Apple Root CA endpoints) unaffected.
+    """
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        yield
+        return
+    if not getattr(sys, "frozen", False) and _has_default_ca_store():
+        yield
+        return
+
+    try:
+        import certifi
+    except ImportError:
+        yield
+        return
+
+    ca_bundle = certifi.where()
+    if not ca_bundle or not os.path.isfile(ca_bundle):
+        yield
+        return
+
+    os.environ["SSL_CERT_FILE"] = ca_bundle
+    try:
+        yield
+    finally:
+        if os.environ.get("SSL_CERT_FILE") == ca_bundle:
+            del os.environ["SSL_CERT_FILE"]
+
+
 def _production_verifier():
     """
     sigstore-python's verifier for Sigstore's public-good instance, which GitHub uses
@@ -66,15 +126,20 @@ def _production_verifier():
     if _verifier is not None:
         return _verifier
 
-    from sigstore.errors import Error as SigstoreError
-    from sigstore.verify import Verifier
+    with _verifier_lock:
+        if _verifier is not None:
+            return _verifier
 
-    try:
-        _verifier = Verifier.production()
-    except SigstoreError as e:
-        logging.warning(f"Could not refresh Sigstore's trust root ({e}), using the local copy")
-        _verifier = Verifier.production(offline=True)
-    return _verifier
+        from sigstore.errors import Error as SigstoreError
+        from sigstore.verify import Verifier
+
+        try:
+            with _ssl_ca_bundle():
+                _verifier = Verifier.production()
+        except SigstoreError as e:
+            logging.warning(f"Could not refresh Sigstore's trust root ({e}), using the local copy")
+            _verifier = Verifier.production(offline=True)
+        return _verifier
 
 
 def verify_package(bundle_json: bytes, sha256: str, asset_name: str, repository: str, tag: str) -> None:

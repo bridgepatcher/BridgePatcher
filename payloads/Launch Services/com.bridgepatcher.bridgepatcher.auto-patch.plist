@@ -10,6 +10,8 @@
 	</array>
 	<key>Label</key>
 	<string>com.bridgepatcher.bridgepatcher.auto-patch</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/Library/Application Support/albert-mueller/BridgePatcher/BridgePatcher.app/Contents/MacOS/BridgePatcher</string>

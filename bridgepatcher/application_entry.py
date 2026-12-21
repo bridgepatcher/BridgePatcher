@@ -6,7 +6,6 @@ import os
 import sys
 import time
 import logging
-import threading
 import re
 from pathlib import Path
 
@@ -234,8 +233,11 @@ class BridgePatcher:
                 logging.info("Exiting the app...")
                 sys.exit(3)
 
-        self.constants.unpack_thread = threading.Thread(target=reroute_payloads.RoutePayloadDiskImage, args=(self.constants,))
-        self.constants.unpack_thread.start()
+        # Defer mounting payloads.dmg for background LaunchAgents that usually
+        # exit without touching payloads (--check_updates can wait offline for
+        # hours; --auto_patch mounts on demand if it opens the GUI or updates).
+        if "--check_updates" not in sys.argv and "--auto_patch" not in sys.argv:
+            reroute_payloads.ensure_payloads_mounted(self.constants)
 
         # Generate commit info
         self.constants.commit_info = commit_info.ParseCommitInfo(self.constants.launcher_binary).generate_commit_info()
@@ -302,7 +304,8 @@ class BridgePatcher:
             # The background update check doesn't need the payloads either: it only
             # talks to GitHub, and the GUI it may open waits for them on its own.
             if "--auto_patch" not in sys.argv and "--check_updates" not in sys.argv:
-                while self.constants.unpack_thread.is_alive():
+                thread = self.constants.unpack_thread
+                while thread is not None and thread.is_alive():
                     time.sleep(self.constants.thread_sleep_interval)
             else:
                 # Explicit guard or logging if auto_patch deliberately overrides synchronization safely

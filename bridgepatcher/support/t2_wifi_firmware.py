@@ -53,8 +53,25 @@ _AA_MAGIC_RE = re.compile(rb"(?:YAA1|AA01)")
 _AA_TYPES = frozenset(b"FDLHMBCPS")
 _PBZX_MAX_BLOCK = 256 * 1024 * 1024
 _AA_BIN = Path("/usr/bin/aa")
-# Directories and regular files only: no symlinks, devices, FIFOs or sockets.
+# Directories and regular files only: /usr/bin/aa never creates symlinks,
+# devices, FIFOs, or sockets on disk; intra-archive symlinks are parsed from
+# the YAA1 header stream, validated, and materialized as regular files.
 _AA_EXTRACT_ARGS = ("extract", "-afsc-none", "-include-type", "df")
+_MAX_SYMLINK_HOPS = 16
+_AA_FIXED_FIELD_SIZES: dict[int, int] = {
+    ord("*"): 0,
+    ord("1"): 1,
+    ord("2"): 2,
+    ord("4"): 4,
+    ord("8"): 8,
+    ord("F"): 4,
+    ord("G"): 20,
+    ord("H"): 32,
+    ord("I"): 48,
+    ord("J"): 64,
+    ord("S"): 8,
+    ord("T"): 12,
+}
 _HDIUTIL_BIN = Path("/usr/bin/hdiutil")
 _CURL_BIN = Path("/usr/bin/curl")
 _INSTALLER_PKG_MIN_HEADROOM = 64 * 1024 * 1024
@@ -643,18 +660,367 @@ def _copy_regular_file_no_follow(src: Path, dst: Path) -> None:
             shutil.copyfileobj(src_fh, dst_fh)
 
 
-def _merge_extracted_tree(stage_dir: Path, work_root: Path) -> None:
-    """
-    Copy the regular files of a fresh `aa extract` output directory into work_root.
+def _path_matches_prefixes(rel_path: str, prefixes: list[str] | None) -> bool:
+    if not prefixes:
+        return True
+    norm_prefixes = [p.strip("/") for p in prefixes if p.strip("/")]
+    if not norm_prefixes:
+        return True
+    return any(rel_path == pfx or rel_path.startswith(pfx + "/") for pfx in norm_prefixes)
 
-    `aa extract` only ever writes into a new, empty, private directory, so it cannot
-    follow anything planted by an earlier archive. Only directories and regular files
-    are accepted from it; any other entry (symlink, device, FIFO, socket) rejects the
-    whole archive. Files are copied, never linked, so work_root only ever holds real
-    directories and regular files that BridgePatcher created itself.
+
+def _resolve_archive_symlink_target(
+    rel_parts: tuple[str, ...],
+    raw_target: str,
+    allowed_prefixes: list[str] | None = None,
+) -> str:
+    """
+    Resolve a relative symlink target lexically within the archive root (and
+    within allowed_prefixes when provided), rejecting absolute targets,
+    backslashes, NUL bytes, trailing slashes, self-links, and '..' escapes.
+    """
+    rel_str = "/".join(rel_parts)
+    if (
+        not raw_target
+        or "\x00" in raw_target
+        or "\\" in raw_target
+        or raw_target.startswith("/")
+        or raw_target.endswith("/")
+    ):
+        raise ValueError(f"Rejected unsafe symlink in archive: {rel_str} -> {raw_target!r}")
+
+    resolved_parts = list(rel_parts[:-1])
+    for token in raw_target.split("/"):
+        if token == "":
+            raise ValueError(f"Rejected malformed symlink target in archive: {rel_str} -> {raw_target!r}")
+        if token == ".":
+            continue
+        if token == "..":
+            if not resolved_parts:
+                raise ValueError(f"Rejected escaping symlink in archive: {rel_str} -> {raw_target!r}")
+            resolved_parts.pop()
+        else:
+            resolved_parts.append(token)
+
+    if not resolved_parts:
+        raise ValueError(f"Rejected root-targeting symlink in archive: {rel_str} -> {raw_target!r}")
+
+    target_rel = "/".join(resolved_parts)
+    if target_rel == rel_str:
+        raise ValueError(f"Rejected self-referential symlink in archive: {rel_str}")
+    if not _path_matches_prefixes(target_rel, allowed_prefixes):
+        raise ValueError(f"Rejected out-of-scope symlink target in archive: {rel_str} -> {target_rel}")
+    return target_rel
+
+
+def _decode_yaa_header(hdr: bytes | memoryview) -> tuple[str, str | None, str | None, int]:
+    """
+    Decode one raw YAA1/AA01 header and return (entry_type, pat, lnk, blob_payload_bytes).
+    """
+    hdr_len = len(hdr)
+    pos = 6
+    typ_char = ""
+    pat_str: str | None = None
+    lnk_str: str | None = None
+    blob_total = 0
+
+    while pos < hdr_len:
+        if pos + 4 > hdr_len:
+            raise ValueError("Truncated Apple Archive field tag")
+        key = bytes(hdr[pos : pos + 3])
+        sub = hdr[pos + 3]
+        pos += 4
+
+        fixed = _AA_FIXED_FIELD_SIZES.get(sub)
+        if fixed is not None:
+            if pos + fixed > hdr_len:
+                raise ValueError("Truncated Apple Archive header field")
+            if key == b"TYP" and fixed in (1, 2, 4, 8):
+                val = int.from_bytes(hdr[pos : pos + fixed], "little")
+                typ_char = chr(val) if 0 < val < 128 else ""
+            pos += fixed
+        elif sub == ord("P"):
+            if pos + 2 > hdr_len:
+                raise ValueError("Truncated Apple Archive string length")
+            slen = struct.unpack_from("<H", hdr, pos)[0]
+            pos += 2
+            if pos + slen > hdr_len:
+                raise ValueError("Truncated Apple Archive string value")
+            if key in (b"PAT", b"LNK"):
+                try:
+                    sval = bytes(hdr[pos : pos + slen]).decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ValueError("Invalid UTF-8 path in Apple Archive header") from exc
+                if key == b"PAT":
+                    pat_str = sval
+                else:
+                    lnk_str = sval
+            pos += slen
+        elif sub == ord("A"):
+            if pos + 2 > hdr_len:
+                raise ValueError("Truncated Apple Archive blob16 field")
+            blob_total += struct.unpack_from("<H", hdr, pos)[0]
+            pos += 2
+        elif sub == ord("B"):
+            if pos + 4 > hdr_len:
+                raise ValueError("Truncated Apple Archive blob32 field")
+            blob_total += struct.unpack_from("<I", hdr, pos)[0]
+            pos += 4
+        elif sub == ord("C"):
+            if pos + 8 > hdr_len:
+                raise ValueError("Truncated Apple Archive blob64 field")
+            blob_total += struct.unpack_from("<Q", hdr, pos)[0]
+            pos += 8
+        else:
+            raise ValueError(f"Unsupported Apple Archive field subtype: {chr(sub)!r}")
+
+    return typ_char, pat_str, lnk_str, blob_total
+
+
+class _YaaEntryScanner:
+    """
+    Incremental YAA1/AA01 header scanner that collects symlink (TYP='L'),
+    directory (TYP='D'), and regular-file (TYP='F') metadata without extracting
+    symlinks to disk or buffering file data payloads.
+    """
+
+    def __init__(
+        self,
+        include_paths: list[str],
+        allowed_prefixes: list[str] | None = None,
+    ) -> None:
+        self._include_paths = include_paths
+        self._allowed_prefixes = allowed_prefixes if allowed_prefixes is not None else include_paths
+        self._skip = 0
+        self._buf = bytearray()
+        self._active: bool | None = None
+        self.dirs: set[str] = set()
+        self.symlinks: dict[str, str] = {}
+
+    def _record_entry(self, typ_char: str, pat_str: str | None, lnk_str: str | None) -> None:
+        if typ_char == "M" or not pat_str:
+            return
+        if not _path_matches_prefixes(pat_str, self._include_paths):
+            return
+        if not _is_safe_rel_path(pat_str):
+            raise ValueError(f"Rejected unsafe archive entry path: {pat_str!r}")
+
+        parts = Path(pat_str).parts
+        for idx in range(1, len(parts)):
+            self.dirs.add("/".join(parts[:idx]))
+
+        if typ_char == "D":
+            self.dirs.add(pat_str)
+            if pat_str in self.symlinks:
+                raise ValueError(f"Rejected symlink colliding with directory in archive: {pat_str}")
+            return
+        if typ_char == "F":
+            if pat_str in self.dirs:
+                raise ValueError(f"Rejected file colliding with directory in archive: {pat_str}")
+            self.symlinks.pop(pat_str, None)
+            return
+        if typ_char == "L":
+            if pat_str in self.dirs:
+                raise ValueError(f"Rejected symlink colliding with directory in archive: {pat_str}")
+            target_rel = _resolve_archive_symlink_target(
+                parts,
+                lnk_str or "",
+                allowed_prefixes=self._allowed_prefixes,
+            )
+            self.symlinks[pat_str] = target_rel
+            return
+        raise ValueError(f"Rejected unsupported archive entry ({typ_char!r}): {pat_str}")
+
+    def feed(self, data: bytes) -> None:
+        if not data or self._active is False:
+            return
+        mv = memoryview(data)
+        pos = 0
+        total = len(mv)
+
+        while pos < total:
+            if self._skip > 0:
+                step = min(self._skip, total - pos)
+                pos += step
+                self._skip -= step
+                continue
+
+            if not self._buf:
+                if total - pos < 6:
+                    self._buf.extend(mv[pos:])
+                    break
+                magic = bytes(mv[pos : pos + 4])
+                if magic not in (b"YAA1", b"AA01"):
+                    if self._active is None:
+                        self._active = False
+                        return
+                    raise ValueError("Malformed Apple Archive header magic")
+                self._active = True
+                hdr_sz = struct.unpack_from("<H", mv, pos + 4)[0]
+                if hdr_sz < 6:
+                    raise ValueError("Malformed Apple Archive header size")
+                if pos + hdr_sz <= total:
+                    typ_char, pat_str, lnk_str, blob_total = _decode_yaa_header(mv[pos : pos + hdr_sz])
+                    self._record_entry(typ_char, pat_str, lnk_str)
+                    pos += hdr_sz
+                    self._skip = blob_total
+                    continue
+                self._buf.extend(mv[pos:])
+                break
+
+            if len(self._buf) < 6:
+                take = min(6 - len(self._buf), total - pos)
+                self._buf.extend(mv[pos : pos + take])
+                pos += take
+                if len(self._buf) < 6:
+                    break
+            magic = bytes(self._buf[:4])
+            if magic not in (b"YAA1", b"AA01"):
+                if self._active is None:
+                    self._active = False
+                    self._buf.clear()
+                    return
+                raise ValueError("Malformed Apple Archive header magic")
+            self._active = True
+            hdr_sz = struct.unpack_from("<H", self._buf, 4)[0]
+            if hdr_sz < 6:
+                raise ValueError("Malformed Apple Archive header size")
+            take = min(hdr_sz - len(self._buf), total - pos)
+            self._buf.extend(mv[pos : pos + take])
+            pos += take
+            if len(self._buf) < hdr_sz:
+                break
+            typ_char, pat_str, lnk_str, blob_total = _decode_yaa_header(self._buf)
+            self._buf.clear()
+            self._record_entry(typ_char, pat_str, lnk_str)
+            self._skip = blob_total
+
+    def finish(self) -> None:
+        if self._active and (self._buf or self._skip > 0):
+            raise ValueError("Truncated Apple Archive stream")
+
+
+def _is_existing_dir_in_root(resolved_root: Path, rel_path: str) -> bool:
+    parts = Path(rel_path).parts
+    parent = _resolve_no_symlink_dir(resolved_root, parts[:-1], create_dirs=False)
+    if parent is None:
+        return False
+    try:
+        return stat.S_ISDIR(os.lstat(parent / parts[-1]).st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def _validate_symlink_graph(
+    symlink_map: dict[str, str],
+    known_dirs: set[str],
+    resolved_root: Path,
+) -> dict[str, str]:
+    """
+    Validate all symlink chains in symlink_map, rejecting loops, excessive depth,
+    and symlinks colliding with or targeting a directory in stage_dir or work_root.
+    Returns {dst_rel: terminal_target_rel}.
+    """
+    resolved_targets: dict[str, str] = {}
+    for dst_rel, first_target in symlink_map.items():
+        if dst_rel in known_dirs or _is_existing_dir_in_root(resolved_root, dst_rel):
+            raise ValueError(f"Rejected symlink colliding with directory in archive: {dst_rel}")
+        seen = {dst_rel}
+        cur = first_target
+        hops = 0
+        while cur in symlink_map:
+            if cur in seen or hops >= _MAX_SYMLINK_HOPS:
+                raise ValueError(f"Rejected symlink loop in archive: {dst_rel}")
+            seen.add(cur)
+            cur = symlink_map[cur]
+            hops += 1
+
+        if cur in known_dirs or _is_existing_dir_in_root(resolved_root, cur):
+            raise ValueError(f"Rejected directory symlink in archive: {dst_rel} -> {cur}")
+
+        resolved_targets[dst_rel] = cur
+    return resolved_targets
+
+
+def _materialize_symlinks(work_root: Path, symlink_map: dict[str, str]) -> None:
+    """
+    Materialize validated intra-archive symlinks into work_root as regular files
+    (mode 0o644), refreshing any existing materialized file whose target changed.
+    """
+    if not symlink_map:
+        return
+    resolved_root = work_root.resolve(strict=True)
+    terminal_map = _validate_symlink_graph(symlink_map, set(), resolved_root)
+
+    for dst_rel, src_rel in terminal_map.items():
+        if not _is_safe_rel_path(src_rel) or not _is_safe_rel_path(dst_rel):
+            continue
+        src_parts = Path(src_rel).parts
+        dst_parts = Path(dst_rel).parts
+
+        src_parent = _resolve_no_symlink_dir(resolved_root, src_parts[:-1], create_dirs=False)
+        if src_parent is None:
+            continue
+        src_leaf = src_parent / src_parts[-1]
+        try:
+            src_st = os.lstat(src_leaf)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(src_st.st_mode):
+            continue
+
+        dst_parent = _resolve_no_symlink_dir(resolved_root, dst_parts[:-1], create_dirs=True)
+        assert dst_parent is not None
+        dst_leaf = dst_parent / dst_parts[-1]
+        try:
+            dst_st = os.lstat(dst_leaf)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(dst_st.st_mode):
+                raise ValueError(f"Rejected symlink replacing a non-file: {dst_rel}")
+            if dst_st.st_size == src_st.st_size and dst_leaf.read_bytes() == src_leaf.read_bytes():
+                continue
+            dst_leaf.unlink()
+
+        _copy_regular_file_no_follow(src_leaf, dst_leaf)
+
+
+def _unlink_regular_file_in_root(resolved_root: Path, rel_path: str) -> None:
+    parts = Path(rel_path).parts
+    parent = _resolve_no_symlink_dir(resolved_root, parts[:-1], create_dirs=False)
+    if parent is None:
+        return
+    leaf = parent / parts[-1]
+    try:
+        mode = os.lstat(leaf).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"Rejected symlink replacing a non-file: {rel_path}")
+    leaf.unlink()
+
+
+def _merge_extracted_tree(
+    stage_dir: Path,
+    work_root: Path,
+    pending_symlinks: dict[str, str] | None = None,
+    scanned_symlinks: dict[str, str] | None = None,
+    scanned_dirs: set[str] | None = None,
+) -> None:
+    """
+    Copy the regular files of a fresh `aa extract` output directory into work_root
+    and validate/materialize safe intra-archive relative symlinks parsed from YAA1.
+
+    `aa extract` runs with `-include-type df` in an isolated temporary directory
+    outside work_root, so `/usr/bin/aa` never creates symlinks on disk. Any non-dir,
+    non-regular entry in stage_dir, escaping/out-of-scope symlink, directory symlink,
+    or symlink loop rejects the archive before anything is merged into work_root.
     """
     resolved_root = work_root.resolve(strict=True)
     files: list[tuple[tuple[str, ...], Path]] = []
+    stage_dirs: set[str] = set(scanned_dirs) if scanned_dirs else set()
+    stage_symlinks: dict[str, str] = dict(scanned_symlinks) if scanned_symlinks else {}
     walk_errors: list[OSError] = []
 
     for dirpath, dirnames, filenames in os.walk(stage_dir, onerror=walk_errors.append, followlinks=False):
@@ -662,16 +1028,31 @@ def _merge_extracted_tree(stage_dir: Path, work_root: Path) -> None:
         for name in [*dirnames, *filenames]:
             entry = cur_dir / name
             mode = os.lstat(entry).st_mode
-            if stat.S_ISDIR(mode):
-                continue
             rel_parts = entry.relative_to(stage_dir).parts
+            rel_str = "/".join(rel_parts)
+            for idx in range(1, len(rel_parts)):
+                stage_dirs.add("/".join(rel_parts[:idx]))
+            if stat.S_ISDIR(mode):
+                stage_dirs.add(rel_str)
+                continue
             if not stat.S_ISREG(mode):
-                raise ValueError(f"Rejected unsupported archive entry: {'/'.join(rel_parts)}")
+                raise ValueError(f"Rejected unsupported archive entry: {rel_str}")
+            if rel_str in stage_symlinks:
+                # Same stream later replaced an earlier regular file with a symlink.
+                continue
             files.append((rel_parts, entry))
     if walk_errors:
         raise ValueError(f"Unable to inspect extracted archive directory: {walk_errors[0]}")
 
+    combined_symlinks = dict(pending_symlinks) if pending_symlinks is not None else {}
+    for rel_parts, _ in files:
+        combined_symlinks.pop("/".join(rel_parts), None)
+    combined_symlinks.update(stage_symlinks)
+    if combined_symlinks:
+        _validate_symlink_graph(combined_symlinks, stage_dirs, resolved_root)
+
     for rel_parts, src in files:
+        rel_str = "/".join(rel_parts)
         dst_parent = _resolve_no_symlink_dir(resolved_root, rel_parts[:-1], create_dirs=True)
         assert dst_parent is not None
         dst = dst_parent / rel_parts[-1]
@@ -681,20 +1062,45 @@ def _merge_extracted_tree(stage_dir: Path, work_root: Path) -> None:
             pass
         else:
             if not stat.S_ISREG(dst_mode):
-                raise ValueError(f"Rejected archive entry replacing a non-file: {'/'.join(rel_parts)}")
+                raise ValueError(f"Rejected archive entry replacing a non-file: {rel_str}")
             dst.unlink()
         _copy_regular_file_no_follow(src, dst)
+        if pending_symlinks is not None:
+            pending_symlinks.pop(rel_str, None)
+
+    for dst_rel in stage_symlinks:
+        _unlink_regular_file_in_root(resolved_root, dst_rel)
+
+    if pending_symlinks is not None:
+        pending_symlinks.update(stage_symlinks)
+    elif stage_symlinks:
+        _materialize_symlinks(work_root, stage_symlinks)
 
 
-def _run_aa_extract(stream: bytes, out_dir: Path, include_paths: list[str]) -> None:
-    with tempfile.TemporaryDirectory(prefix=".aa-extract-", dir=out_dir) as stage_str:
+def _run_aa_extract(
+    stream: bytes,
+    out_dir: Path,
+    include_paths: list[str],
+    pending_symlinks: dict[str, str] | None = None,
+    allowed_prefixes: list[str] | None = None,
+) -> None:
+    scanner = _YaaEntryScanner(include_paths, allowed_prefixes=allowed_prefixes)
+    scanner.feed(stream)
+    scanner.finish()
+    with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-aa-") as stage_str:
         stage_dir = Path(stage_str)
         cmd = _aa_extract_cmd(stage_dir, include_paths)
         res = subprocess.run(cmd, input=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
         if res.returncode != 0:
             err = res.stderr.decode("utf-8", errors="replace").strip()
             raise ValueError(f"aa extract failed (exit {res.returncode}): {err or 'unknown error'}")
-        _merge_extracted_tree(stage_dir, out_dir)
+        _merge_extracted_tree(
+            stage_dir,
+            out_dir,
+            pending_symlinks=pending_symlinks,
+            scanned_symlinks=scanner.symlinks,
+            scanned_dirs=scanner.dirs,
+        )
 
 
 def _probe_pbzx_first_path(raw_fh, block_off: int, block_len: int) -> str | None:
@@ -825,11 +1231,19 @@ def _extract_prefix_from_stored_payload(
     blocks: list[tuple[int, int]],
     prefix: str,
     out_dir: Path,
+    pending_symlinks: dict[str, str] | None = None,
+    allowed_prefixes: list[str] | None = None,
 ) -> bool:
     stream = _find_prefix_slice_in_stored_payload(raw_fh, blocks, prefix)
     if stream is None:
         return False
-    _run_aa_extract(stream, out_dir, [prefix])
+    _run_aa_extract(
+        stream,
+        out_dir,
+        [prefix],
+        pending_symlinks=pending_symlinks,
+        allowed_prefixes=allowed_prefixes,
+    )
     return True
 
 
@@ -838,6 +1252,7 @@ def _extract_from_compressed_payload(
     info: zipfile.ZipInfo,
     prefixes: list[str],
     out_dir: Path,
+    pending_symlinks: dict[str, str] | None = None,
 ) -> None:
     """Fallback sequential pbzx stream extraction for deflate-compressed payload.NNN members."""
     with zf.open(info, "r") as stream_in:
@@ -845,7 +1260,8 @@ def _extract_from_compressed_payload(
             return
         if len(stream_in.read(8)) < 8:
             return
-        with tempfile.TemporaryDirectory(prefix=".aa-extract-", dir=out_dir) as stage_str:
+        scanner = _YaaEntryScanner(prefixes, allowed_prefixes=prefixes)
+        with tempfile.TemporaryDirectory(prefix="bridgepatcher-t2-aa-") as stage_str:
             stage_dir = Path(stage_str)
             cmd = _aa_extract_cmd(stage_dir, prefixes)
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -862,10 +1278,12 @@ def _extract_from_compressed_payload(
                     if len(chunk) < clen:
                         break
                     out_chunk = lzma.decompress(chunk) if chunk[:6] == _XZ_MAGIC else chunk
+                    scanner.feed(out_chunk)
                     try:
                         proc.stdin.write(out_chunk)
                     except BrokenPipeError:
                         break
+                scanner.finish()
             except Exception:
                 try:
                     proc.stdin.close()
@@ -885,7 +1303,13 @@ def _extract_from_compressed_payload(
             if proc.returncode != 0:
                 err = stderr_bytes.decode("utf-8", errors="replace").strip()
                 raise ValueError(f"aa extract failed on {info.filename} (exit {proc.returncode}): {err or 'unknown error'}")
-            _merge_extracted_tree(stage_dir, out_dir)
+            _merge_extracted_tree(
+                stage_dir,
+                out_dir,
+                pending_symlinks=pending_symlinks,
+                scanned_symlinks=scanner.symlinks,
+                scanned_dirs=scanner.dirs,
+            )
 
 
 def _is_safe_rel_path(rel: str) -> bool:
@@ -973,6 +1397,19 @@ def _apply_hardlinks(work_root: Path, pairs: list[tuple[str, str]]) -> None:
         _copy_regular_file_no_follow(src_leaf, dst_leaf)
 
 
+def _finalize_archive_links(
+    work_root: Path,
+    link_pairs: list[tuple[str, str]],
+    pending_symlinks: dict[str, str],
+) -> None:
+    if link_pairs:
+        _apply_hardlinks(work_root, link_pairs)
+    if pending_symlinks:
+        _materialize_symlinks(work_root, pending_symlinks)
+        if link_pairs:
+            _apply_hardlinks(work_root, link_pairs)
+
+
 def _manifest_contains_prefix(zf: zipfile.ZipFile, manifest_info: zipfile.ZipInfo, target_prefix: str) -> bool:
     """Quick pre-check against AssetData/payloadv2/fixup.manifest to fail fast on non-matching OS installers."""
     raw = zf.read(manifest_info)
@@ -1001,6 +1438,7 @@ def _manifest_contains_prefix(zf: zipfile.ZipFile, manifest_info: zipfile.ZipInf
 def _extract_firmware_from_ota_zip(subdir: str, zip_path: Path, work_root: Path) -> Path:
     target_prefix = f"{SYSTEM_WIFI_FIRMWARE_ROOT}/{subdir}"
     fw_dir = work_root / target_prefix
+    pending_symlinks: dict[str, str] = {}
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         infos = zf.infolist()
@@ -1044,24 +1482,29 @@ def _extract_firmware_from_ota_zip(subdir: str, zip_path: Path, work_root: Path)
                 blocks = _list_pbzx_blocks(raw_fh, data_off, info.file_size)
                 extracted_any = False
                 for prefix in needed_prefixes:
-                    if _extract_prefix_from_stored_payload(raw_fh, blocks, prefix, work_root):
+                    if _extract_prefix_from_stored_payload(
+                        raw_fh,
+                        blocks,
+                        prefix,
+                        work_root,
+                        pending_symlinks=pending_symlinks,
+                        allowed_prefixes=needed_prefixes,
+                    ):
                         extracted_any = True
                 if extracted_any:
-                    if link_pairs:
-                        _apply_hardlinks(work_root, link_pairs)
+                    _finalize_archive_links(work_root, link_pairs, pending_symlinks)
                     if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
                         return fw_dir
 
         # Fallback only if firmware files were still missing and compressed payload parts exist
         for info in compressed_parts:
-            _extract_from_compressed_payload(zf, info, needed_prefixes, work_root)
-            if link_pairs:
-                _apply_hardlinks(work_root, link_pairs)
+            _extract_from_compressed_payload(zf, info, needed_prefixes, work_root, pending_symlinks)
+            _finalize_archive_links(work_root, link_pairs, pending_symlinks)
             if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
                 return fw_dir
 
-    if link_pairs and work_root.is_dir():
-        _apply_hardlinks(work_root, link_pairs)
+    if work_root.is_dir():
+        _finalize_archive_links(work_root, link_pairs, pending_symlinks)
     return fw_dir
 
 
@@ -1497,6 +1940,7 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
     target_prefix = f"{SYSTEM_WIFI_FIRMWARE_ROOT}/{subdir}"
     fw_dir = work_root / target_prefix
     total_downloaded = 0
+    pending_symlinks: dict[str, str] = {}
 
     with requests.Session() as meta_sess:
         meta_sess.headers["User-Agent"] = network_handler.USER_AGENT
@@ -1556,11 +2000,16 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
                 for hits, rx_bytes in results:
                     total_downloaded += rx_bytes
                     for pfx, slice_bytes in hits:
-                        _run_aa_extract(slice_bytes, work_root, [pfx])
+                        _run_aa_extract(
+                            slice_bytes,
+                            work_root,
+                            [pfx],
+                            pending_symlinks=pending_symlinks,
+                            allowed_prefixes=needed_prefixes,
+                        )
                         extracted_any = True
                 if extracted_any:
-                    if link_pairs:
-                        _apply_hardlinks(work_root, link_pairs)
+                    _finalize_archive_links(work_root, link_pairs, pending_symlinks)
                     if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
                         return fw_dir, total_downloaded
 
@@ -1568,16 +2017,15 @@ def _extract_firmware_from_remote_ota_url(subdir: str, url: str, work_root: Path
             prev_rfh_rx = rfh.bytes_downloaded
             with zipfile.ZipFile(rfh, "r") as zf:
                 for info in compressed_parts:
-                    _extract_from_compressed_payload(zf, info, needed_prefixes, work_root)
-                    if link_pairs:
-                        _apply_hardlinks(work_root, link_pairs)
+                    _extract_from_compressed_payload(zf, info, needed_prefixes, work_root, pending_symlinks)
+                    _finalize_archive_links(work_root, link_pairs, pending_symlinks)
                     if fw_dir.is_dir() and verify_firmware_dir(subdir, fw_dir).ok:
                         total_downloaded += rfh.bytes_downloaded - prev_rfh_rx
                         return fw_dir, total_downloaded
             total_downloaded += rfh.bytes_downloaded - prev_rfh_rx
 
-    if link_pairs and work_root.is_dir():
-        _apply_hardlinks(work_root, link_pairs)
+    if work_root.is_dir():
+        _finalize_archive_links(work_root, link_pairs, pending_symlinks)
     return fw_dir, total_downloaded
 
 

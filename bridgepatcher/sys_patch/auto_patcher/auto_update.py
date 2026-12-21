@@ -76,6 +76,7 @@ from ...datasets import os_data
 from ...support  import (
     utilities,
     global_settings,
+    reroute_payloads,
     subprocess_wrapper,
     network_handler,
     notifications,
@@ -237,31 +238,40 @@ class AutomaticUpdates:
         message = subprocess_wrapper.applescript_quote(message)
         cancel_label = subprocess_wrapper.applescript_quote(cancel_label)
         confirm_label = subprocess_wrapper.applescript_quote(confirm_label)
+        icon_clause = subprocess_wrapper.applescript_icon_clause(self.constants.app_icon_path)
         args = [
             "/usr/bin/osascript",
             "-e",
             f'display dialog "{message}" buttons {{"{cancel_label}", "{confirm_label}"}} '
-            f'default button "{confirm_label}" cancel button "{cancel_label}" '
-            f'with icon POSIX file "{self.constants.app_icon_path}"',
+            f'default button "{confirm_label}" cancel button "{cancel_label}"{icon_clause}',
         ]
         try:
-            return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).returncode == 0
+            result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         except Exception as e:
             logging.error(f"- Failed to show dialog: {e}")
             return False
+        if result.returncode == 0:
+            return True
+        detail = (result.stdout or b"").decode("utf-8", errors="replace").strip()
+        if "(-128)" not in detail:
+            logging.error(f"- Dialog failed (exit {result.returncode}): {detail or 'no output'}")
+        return False
 
 
     def _notify_applescript(self, title: str, message: str) -> None:
         title = subprocess_wrapper.applescript_quote(title)
         message = subprocess_wrapper.applescript_quote(message)
+        icon_clause = subprocess_wrapper.applescript_icon_clause(self.constants.app_icon_path)
         args = [
             "/usr/bin/osascript",
             "-e",
-            f'display dialog "{message}" with title "{title}" buttons {{"OK"}} default button "OK" '
-            f'with icon POSIX file "{self.constants.app_icon_path}"',
+            f'display dialog "{message}" with title "{title}" buttons {{"OK"}} default button "OK"{icon_clause}',
         ]
         try:
-            subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if result.returncode != 0:
+                detail = (result.stdout or b"").decode("utf-8", errors="replace").strip()
+                logging.error(f"- Notice dialog failed (exit {result.returncode}): {detail or 'no output'}")
         except Exception as e:
             logging.error(f"- Failed to show dialog: {e}")
 
@@ -342,8 +352,8 @@ class AutomaticUpdates:
     # ------------------------------------------------------------------
 
     def _wait_for_payloads(self) -> None:
-        thread = getattr(self.constants, "unpack_thread", None)
-        if thread is not None and thread.is_alive():
+        thread = reroute_payloads.ensure_payloads_mounted(self.constants)
+        if thread.is_alive():
             logging.info("- Waiting for payloads to be mounted")
             thread.join()
 
@@ -1260,11 +1270,12 @@ class AutomaticUpdates:
             "BridgePatcher prepared the update of your root patches 14 days ago, and your Mac hasn't restarted since.\n\n"
             f"Your Mac restarts in {DEADLINE_WARNING_SECONDS // 60} minutes to finish the update. Save your work now."
         )
+        icon_clause = subprocess_wrapper.applescript_icon_clause(self.constants.app_icon_path)
         try:
             subprocess.run(
                 ["/bin/launchctl", "asuser", str(console_uid), "/usr/bin/osascript", "-e",
-                 f'display dialog "{message}" with title "BridgePatcher" buttons {{"Restart Now"}} default button "Restart Now" '
-                 f'with icon POSIX file "{self.constants.app_icon_path}" giving up after {DEADLINE_WARNING_SECONDS}'],
+                 f'display dialog "{message}" with title "BridgePatcher" buttons {{"Restart Now"}} default button "Restart Now"'
+                 f'{icon_clause} giving up after {DEADLINE_WARNING_SECONDS}'],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_WARNING_SECONDS + 60
             )
         except subprocess.TimeoutExpired:

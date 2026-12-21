@@ -6,6 +6,7 @@ Implements a shadowfile to avoid direct writes to the dmg
 import atexit
 import plistlib
 import tempfile
+import threading
 import subprocess
 
 import logging
@@ -15,6 +16,22 @@ from pathlib import Path
 from . import subprocess_wrapper
 
 from .. import constants
+
+
+_unpack_lock = threading.Lock()
+
+
+def ensure_payloads_mounted(global_constants: constants.Constants) -> threading.Thread:
+    """
+    Start the background payload DMG mount once if it has not been started yet.
+    """
+    with _unpack_lock:
+        thread = getattr(global_constants, "unpack_thread", None)
+        if thread is None:
+            thread = threading.Thread(target=RoutePayloadDiskImage, args=(global_constants,))
+            global_constants.unpack_thread = thread
+            thread.start()
+        return thread
 
 
 class RoutePayloadDiskImage:

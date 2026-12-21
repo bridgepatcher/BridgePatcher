@@ -70,6 +70,12 @@ if importlib.util.find_spec("sigstore") is None:
    raise SystemExit("sigstore is not installed (requirements.txt): this build could never verify or install an update")
 datas += collect_data_files("sigstore")
 
+# certifi provides the CA bundle used by requests and sigstore's TUF trust-root
+# refresh (bridgepatcher/support/attestation.py) in frozen macOS builds.
+if importlib.util.find_spec("certifi") is None:
+   raise SystemExit("certifi is not installed (installed via requests in requirements.txt): frozen builds need its CA bundle for TLS verification")
+datas += collect_data_files("certifi")
+
 
 a = Analysis([str(SPEC_DIR / 'BridgePatcher-GUI.command')],
              pathex=[],

@@ -28,7 +28,7 @@ from ..datasets import (
     smbios_data
 )
 
-from ..support import utilities, network_handler
+from ..support import utilities, network_handler, reroute_payloads
 
 
 def update_dock_icon(global_constants: constants.Constants) -> None:
@@ -728,7 +728,8 @@ class PayloadMount:
 
 
     def is_unpack_finished(self):
-        if self.constants.unpack_thread.is_alive():
+        thread = reroute_payloads.ensure_payloads_mounted(self.constants)
+        if thread.is_alive():
             return False
 
         if Path(self.constants.payload_kexts_path).exists():

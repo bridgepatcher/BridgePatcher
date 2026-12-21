@@ -27,6 +27,14 @@ name: Update ACPI and drivers
 # run reuses the open PR; a newer update replaces it, and an open bot PR is
 # closed once main has nothing left to update.
 #
+# Before anything is pushed, test-update.yml tests the update: --validate on arm64 and
+# Intel (the same steps as validate.yml and validate-external.yml), the OpenCore check of
+# opencore-check.yml, the kext check of kext-check.yml and the other repository checks
+# (root patching, Python, Bandit, branding, malware, ClamAV), each only counting
+# what the update adds. Only an update that passes all of them becomes a PR; one that
+# fails is reported in the tracking issue below instead. This doesn't replace the test
+# on a real Mac.
+#
 # PRs opened with GITHUB_TOKEN don't trigger other workflows, so the required
 # checks don't start by themselves. If the bot app of the update-user-agents
 # workflow is set up (variable UA_APP_ID, secret UA_APP_PRIVATE_KEY), its token is
@@ -127,8 +135,24 @@ jobs:
           path: ${{ runner.temp }}/out/
           retention-days: 7
 
-  propose:
+  # Tests the update before it can become a PR (see test-update.yml)
+  test:
     needs: update
+    if: needs.update.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test-update.yml
+    with:
+      artifact: efi-payload-update
+      allowed: '^payloads/(ACPI/[^/]+\.aml|ACPI/Source/[^/]+\.dsl|Drivers/[^/]+\.efi)$'
+
+  # Only opens a PR for an update that passed the tests. Without an update it still runs,
+  # to close outdated bot PRs.
+  propose:
+    needs: [update, test]
+    if: >-
+      always() && needs.update.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.update.outputs.changed != 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -241,6 +265,10 @@ jobs:
             echo
             echo "Files were copied byte for byte from the upstream commit or release linked above; the OpenCorePkg zip was only used when its SHA-256 matched the digest GitHub publishes for the asset."
             echo
+            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
+            echo
+            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
+            echo
             echo "Opened by the daily update-efi-payloads run. It's closed automatically when a newer update replaces it or \`$BASE\` is already up to date."
             echo
             echo "<details><summary>Deutsch</summary>"
@@ -266,7 +294,7 @@ jobs:
 
   # Keeps whatever needs a maintainer in one tracking issue
   report:
-    needs: update
+    needs: [update, test]
     if: >-
       always() && needs.update.result != 'skipped' && needs.update.result != 'cancelled' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -284,6 +312,7 @@ jobs:
         uses: actions/github-script@v8
         env:
           UPDATE_RESULT: ${{ needs.update.result }}
+          TEST_RESULT: ${{ needs.test.result }}
         with:
           script: |
             const fs = require('fs');
@@ -297,6 +326,8 @@ jobs:
             const outcome = read('outcome') || 'unknown';
             const summary = read('summary.md');
             const failed = process.env.UPDATE_RESULT !== 'success' || outcome !== 'success' || summary === null;
+            // Skipped: there was nothing to test (no update, or the update job failed)
+            const testFailed = !['success', 'skipped'].includes(process.env.TEST_RESULT);
             // The summary contains file names from other repositories: keep only its
             // warnings, without mentions
             const warnings = (summary || '').split('\n')
@@ -308,7 +339,7 @@ jobs:
             const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
             const existing = ours.find(i => i.state === 'open') || ours[0];
 
-            if (!failed && !warnings.length) {
+            if (!failed && !testFailed && !warnings.length) {
               if (existing && existing.state === 'open') {
                 await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
                   `✅ The ACPI/driver update check has nothing left that needs a maintainer ([run](${runUrl})). Closing.\n\n` +
@@ -329,6 +360,12 @@ jobs:
             if (failed) {
               body += `## ❌ The check failed\n\nThe update script stopped (${outcome}), so nothing was checked and no update PR was opened. ` +
                       `See the [run log](${runUrl}).\n\n`;
+            }
+            if (testFailed) {
+              body += `## ❌ The update didn't pass the tests\n\n` +
+                `An update was found, but it failed the automated tests (test-update.yml: --validate, the OpenCore ` +
+                `check, the kext check, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
+                `Die Aktualisierung hat die automatischen Tests nicht bestanden, deshalb wurde kein PR geöffnet.\n\n`;
             }
             if (warnings.length) {
               body += `## ⚠️ ${warnings.length} item(s) need a maintainer\n\n` + warnings.map(w => `- ${w}`).join('\n') + `\n`;

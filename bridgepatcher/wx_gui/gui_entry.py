@@ -12,7 +12,7 @@ from Cocoa import NSApp, NSApplication
 
 from .. import constants
 from ..sys_patch.patchsets import HardwarePatchsetDetection
-from ..support import updates, network_handler, utilities, notifications
+from ..support import updates, network_handler, utilities, notifications, reroute_payloads
 
 
 from ..wx_gui import (
@@ -202,6 +202,7 @@ class EntryPoint:
         """
         Launches entry point for the wxPython GUI
         """
+        reroute_payloads.ensure_payloads_mounted(self.constants)
         self._generate_base_data()
 
         # BEHOBEN: "patches" initialisieren, um UnboundLocalError/NameError im else-Zweig zu verhindern

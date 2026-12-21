@@ -517,12 +517,12 @@ class BuildMiscellaneous:
             # The legacy T1 kexts (13.6) are injected on Sonoma, Sequoia and Tahoe, where they're needed for
             # Touch ID, Apple Pay and password authentication through the T1.
             #
-            # macOS 26 Tahoe (Darwin 25+): AppleKeyStore-Tahoe.kext (v1.2.0) is the Ventura 13.6 AppleKeyStore with
-            # patched argument checks in AppleKeyStoreUserClient. On its own, userspace can't talk to the keystore
-            # through it on current Tahoe releases: the Data Protection class C keybag never unlocks after login,
-            # so dasd blocks iCloud Photos / Messages / Maps sync and the keychain keeps asking for the Mac password.
-            # The Kernel -> Patch entries below fix those Tahoe ABI differences in AppleKeyStore-Tahoe 1.2.0 and
-            # AppleCredentialManager 1.0.0 (#605, #963), so the T1 kexts are injected on Tahoe as well.
+            # macOS 26 Tahoe (Darwin 25+): AppleKeyStore-Tahoe.kext (v1.3.0) is the Ventura 13.6 AppleKeyStore with
+            # patched argument checks and effective_bag_handle_actual() Class C handle/selector checks (herb2k /
+            # Dortania). On its own, booted-volume (-6) local-SKS routing, sel 0x0c/0x0f Tahoe scalar counts, and
+            # sel 0x39 Watch Auto Unlock DER output still differ from Tahoe's ABI.
+            # The Kernel -> Patch entries below fix those remaining Tahoe ABI differences in AppleKeyStore-Tahoe 1.3.0
+            # and AppleCredentialManager 1.0.0 (#605, #963), so the T1 kexts are injected on Tahoe as well.
             logging.info("- Enabling T1 Security Chip support")
             try:
                 builder = support.BuildSupport(self.model, self.constants, self.config)
@@ -547,10 +547,9 @@ class BuildMiscellaneous:
                 for name, version, path in kexts_to_enable:
                     builder.enable_kext(name, version, path)
 
-                # AppleKeyStore-Tahoe 1.2.0 (Ventura 13.6 base) needs Darwin 25+ compatibility
+                # AppleKeyStore-Tahoe 1.3.0 (Ventura 13.6 base; includes effective_bag_handle_actual()
+                # Class C handle/selector checks from Dortania) still needs Darwin 25+ compatibility
                 # patches:
-                # - effective_bag_handle_actual(): allow Class C lock-state queries on handles
-                #   -6 and <= -2 (e.g. -501) and translate handle -2 errors via err_sks_to_aks() (#605).
                 # - get_device_state / get_device_state_gated / change_lock_state: route booted
                 #   APFS volume keybag handle (-6) to local host SKS (0x150) instead of T1 sepOS
                 #   (0x148), which has no booted-volume keybag and returns -8 (0xfffffff8).
@@ -559,17 +558,16 @@ class BuildMiscellaneous:
                 # - sel 0x39 (remote_peer_get_state): pad T1/Ventura 4-key DER dicts (puts/puers/
                 #   pwers/ps) with empty "pub" and zero 3-byte "pkcv" entries required by Tahoe's
                 #   AppleKeyStore.framework decode_peer_state() for Apple Watch Auto Unlock.
-                if self.constants.t1_key_store_tahoe_version == "1.2.0":
+                if self.constants.t1_key_store_tahoe_version == "1.3.0":
                     self.config.setdefault("Kernel", {}).setdefault("Patch", [])
                     aks_patch_comments = (
-                        "Fix AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks",
-                        "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in get_device_state to local SKS",
-                        "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in get_device_state_gated to local SKS",
-                        "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in change_lock_state to local SKS",
-                        "Allow AppleKeyStore-Tahoe 1.2.0 sel 0x0c (unlock_bag) Tahoe 5-scalar input",
-                        "Allow AppleKeyStore-Tahoe 1.2.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
-                        "Pad AppleKeyStore-Tahoe 1.2.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
-                        "Pad AppleKeyStore-Tahoe 1.2.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
+                        "Route AppleKeyStore-Tahoe 1.3.0 booted volume (-6) in get_device_state to local SKS",
+                        "Route AppleKeyStore-Tahoe 1.3.0 booted volume (-6) in get_device_state_gated to local SKS",
+                        "Route AppleKeyStore-Tahoe 1.3.0 booted volume (-6) in change_lock_state to local SKS",
+                        "Allow AppleKeyStore-Tahoe 1.3.0 sel 0x0c (unlock_bag) Tahoe 5-scalar input",
+                        "Allow AppleKeyStore-Tahoe 1.3.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
+                        "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
+                        "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
                     )
                     enabled_count = 0
                     for comment in aks_patch_comments:
@@ -582,7 +580,7 @@ class BuildMiscellaneous:
                             aks_patch["Enabled"] = True
                             enabled_count += 1
                     if enabled_count:
-                        logging.info(f"- Enabled {enabled_count} AppleKeyStore-Tahoe 1.2.0 compatibility patches")
+                        logging.info(f"- Enabled {enabled_count} AppleKeyStore-Tahoe 1.3.0 compatibility patches")
 
                 # AppleCredentialManager 1.0.0 (Ventura 13.6 base) intercepts cmd(40)/cmd(41) locally in
                 # T208Emu_InterceptCommand and rejects parameter type 0x0e (transport encryption version,

@@ -187,10 +187,10 @@ reword them freely.
 * [cook0001](https://github.com/cook0001)
     * work on the GUI: clarify T1 Touch ID status and OpenCore Extras path on macOS Tahoe; T2: add GUI workflow for SSV-safe Wi-Fi firmware staging; fix avoid redrawing Dock progress bitmap on unchanged download ticks
     * work on root patching: fix Legacy Audio AppleALC detection and Tahoe Modern Audio conflict; fix WhateverGreen kext check in patchset detection; fix install nsattributedstringagent.sb on Sequoia+
-    * work on bug fixes and improvements to the patcher: fix make HTTP Range download resume progress-aware and validate ranges; fix defer staging cleanup after app replacement to avoid password prompts
+    * work on bug fixes and improvements to the patcher: fix make HTTP Range download resume progress-aware and validate ranges; fix defer staging cleanup after app replacement to avoid password prompts; fix preserve settings before login, defer payload mounts, and harden dialogs
     * work on the OpenCore EFI builder and config: fix T2 PlatformInfo defaults and CustomSMBIOSGuid sync; fix ARV root mount panic (81) on dropped T2 Macs booting Tahoe; work around broken AppleImage4 hooks in T2TahoeFixup 1.0.26
     * work on CI workflows and repository automation
-    * work on kexts: AppleALC, T2TahoeFixup, T2WLANInjector, T2WLANHashstore, AirPortAtheros40-Tahoe
+    * work on kexts: AppleALC, T2TahoeFixup, T2WLANInjector, T2WLANHashstore, AirPortAtheros40-Tahoe, AppleKeyStore-Tahoe
     * work on model detection and hardware data: T2: add verified BCM4377b (C-4377__s-B3) Wi-Fi manifest and enable models; T2: support multi-revision BCM4355 Wi-Fi firmware manifests (Sonoma + Monterey)
     * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16)
     * work on the build pipeline and packaging

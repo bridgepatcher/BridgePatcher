@@ -1,0 +1,40 @@
+name: Hardware test gate
+
+# Fails while a pull request has the "needs hardware test" label, so a change that
+# still has to be tested on a real Mac can't be merged by accident. Automated
+# updates that can stop a Mac from booting (update-patcher-support-pkg.yml) open
+# their PRs with this label. Test the PR on a Mac, then remove the label: the
+# check runs again and passes.
+#
+# To block merging, add "Hardware test" as a required status check in the branch
+# protection rule (or ruleset) of main. A required check that hasn't run yet
+# blocks too: PRs opened with GITHUB_TOKEN don't start workflows, so on those the
+# check only runs once the label is removed (or the PR is closed and reopened).
+#
+# Only reads the event, never checks out or runs code from the PR.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
+
+permissions: {}
+
+jobs:
+  hardware-test:
+    name: Hardware test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the label
+        env:
+          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'needs hardware test') }}
+        run: |
+          if [ "$HAS_LABEL" = true ]; then
+            echo "::error::This PR has the 'needs hardware test' label. Test it on a real Mac, then remove the label to pass this check."
+            {
+              echo "❌ **Needs a hardware test.** Test this PR on a real Mac, then remove the \`needs hardware test\` label."
+              echo
+              echo "❌ **Hardware-Test nötig.** Diesen PR auf einem echten Mac testen, dann das Label \`needs hardware test\` entfernen."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "✅ No 'needs hardware test' label." >> "$GITHUB_STEP_SUMMARY"

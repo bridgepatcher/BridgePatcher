@@ -7,9 +7,12 @@ This is to ensure compatibility when running without a user
 ie. during automated patching
 """
 
+import grp
 import logging
-import plistlib
 import os
+import plistlib
+import pwd
+import stat
 from pathlib import Path
 
 
@@ -18,6 +21,12 @@ from pathlib import Path
 SETTINGS_FILE_NAME:  str = ".com.bridgepatcher.bridgepatcher.plist"
 SETTINGS_FOLDER:     str = "/Users/Shared"
 SETTINGS_PLIST_PATH: str = f"{SETTINGS_FOLDER}/{SETTINGS_FILE_NAME}"
+
+# Root-only state written by sys_patch/auto_patcher/auto_update.py before a
+# pre-login boot daemon runs; checked via lstat to recover the settings owner
+# UID while /dev/console is still owned by root.
+_AUTO_UPDATE_STATE_DIR:  str = "/var/db/com.bridgepatcher.bridgepatcher"
+_AUTO_UPDATE_STATE_FILE: str = f"{_AUTO_UPDATE_STATE_DIR}/auto-root-patch-update.plist"
 
 # Settings file of legacy installs, which used Dortania's file name (and so shared
 # the file with Dortania's app). Only read once, to carry the settings over into
@@ -47,6 +56,79 @@ class GlobalEnviromentSettings:
         self._convert_defaults_to_global_settings()
 
 
+    @staticmethod
+    def _path_is_root_only(path: Path) -> bool:
+        try:
+            info = path.lstat()
+        except OSError:
+            return False
+        if stat.S_ISLNK(info.st_mode):
+            return False
+        return info.st_uid == 0 and (info.st_mode & 0o022) == 0
+
+
+    @classmethod
+    def _staged_settings_owner_uid(cls) -> int:
+        """
+        Settings owner UID recorded by auto_update.py in its root-only state file,
+        or 0 when no valid staged state exists.
+        """
+        state_dir = Path(_AUTO_UPDATE_STATE_DIR)
+        state_file = Path(_AUTO_UPDATE_STATE_FILE)
+        if not (cls._path_is_root_only(state_dir) and cls._path_is_root_only(state_file)):
+            return 0
+        try:
+            state = plistlib.loads(state_file.read_bytes())
+        except Exception:
+            return 0
+        if not isinstance(state, dict):
+            return 0
+        uid = state.get("Settings Owner UID")
+        if isinstance(uid, int) and not isinstance(uid, bool) and uid > 0:
+            return uid
+        return 0
+
+
+    @staticmethod
+    def _is_admin_uid(uid: int) -> bool:
+        """
+        Whether 'uid' is a non-root local administrator (member of the macOS 'admin' group).
+        """
+        if uid <= 0:
+            return False
+        try:
+            pw = pwd.getpwuid(uid)
+            admin_group = grp.getgrnam("admin")
+        except KeyError:
+            return False
+        if pw.pw_gid == admin_group.gr_gid or pw.pw_name in admin_group.gr_mem:
+            return True
+        if hasattr(os, "getgrouplist"):
+            try:
+                return admin_group.gr_gid in os.getgrouplist(pw.pw_name, pw.pw_gid)
+            except OSError:
+                return False
+        return False
+
+
+    def _existing_admin_owner_uid(self) -> int:
+        """
+        Owner UID of an existing non-symlink, non-group/world-writable settings file
+        when owned by a local administrator, or 0 otherwise.
+        """
+        try:
+            info = os.lstat(self.global_settings_plist)
+        except OSError:
+            return 0
+        if not stat.S_ISREG(info.st_mode):
+            return 0
+        if (info.st_mode & 0o022) != 0:
+            return 0
+        if self._is_admin_uid(info.st_uid):
+            return info.st_uid
+        return 0
+
+
     def _owning_uid(self) -> int:
         """
         UID the settings file is supposed to belong to.
@@ -57,8 +139,10 @@ class GlobalEnviromentSettings:
         auto-patcher, or the app started from source via sudo) have no
         settings of their own - they act on behalf of the GUI user, so the
         file has to keep belonging to that user. SUDO_UID covers the sudo
-        case, /dev/console covers LaunchDaemons, which inherit no such
-        environment.
+        case, /dev/console covers LaunchDaemons while a user is logged in,
+        and before login (when /dev/console is still UID 0) we fall back to
+        the root-only auto-update state or an existing admin-owned settings
+        file so pre-login daemons never wipe the user's preferences.
         """
         if os.geteuid() != 0:
             return os.getuid()
@@ -73,6 +157,14 @@ class GlobalEnviromentSettings:
                 return console_uid
         except Exception:
             pass
+
+        staged_uid = self._staged_settings_owner_uid()
+        if staged_uid != 0:
+            return staged_uid
+
+        existing_admin_uid = self._existing_admin_owner_uid()
+        if existing_admin_uid != 0:
+            return existing_admin_uid
 
         return 0
 
@@ -152,8 +244,11 @@ class GlobalEnviromentSettings:
 
         if Path(self.global_settings_plist).exists():
             # Security: Verify ownership before loading data
-            file_info = os.stat(self.global_settings_plist)
-            if file_info.st_uid not in self._trusted_uids():
+            try:
+                file_info = os.lstat(self.global_settings_plist)
+            except OSError:
+                return None
+            if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid not in self._trusted_uids():
                 logging.error("Security Error: Settings file is owned by an untrusted user.")
                 return None
 
@@ -162,7 +257,8 @@ class GlobalEnviromentSettings:
                 return None
 
             try:
-                plist = plistlib.load(Path(self.global_settings_plist).open("rb"))
+                with Path(self.global_settings_plist).open("rb") as f:
+                    plist = plistlib.load(f)
                 if property_name in plist:
                     return plist[property_name]
             except Exception as e:
@@ -187,8 +283,11 @@ class GlobalEnviromentSettings:
             return False
 
         # Security: Verify ownership
-        file_info = os.stat(self.global_settings_plist)
-        if file_info.st_uid not in self._trusted_uids():
+        try:
+            file_info = os.lstat(self.global_settings_plist)
+        except OSError:
+            return False
+        if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid not in self._trusted_uids():
             logging.error("Security Error: Settings file is owned by an untrusted user.")
             return False
 
@@ -197,11 +296,13 @@ class GlobalEnviromentSettings:
             return False
 
         try:
-            plist = plistlib.load(Path(self.global_settings_plist).open("rb"))
+            with Path(self.global_settings_plist).open("rb") as f:
+                plist = plistlib.load(f)
             if property_name not in plist:
                 return True
             del plist[property_name]
-            plistlib.dump(plist, Path(self.global_settings_plist).open("wb"))
+            with Path(self.global_settings_plist).open("wb") as f:
+                plistlib.dump(plist, f)
             self._finalize_permissions()
             return True
         except Exception as e:
@@ -232,8 +333,11 @@ class GlobalEnviromentSettings:
             return False
 
         # Security: Verify ownership
-        file_info = os.stat(self.global_settings_plist)
-        if file_info.st_uid not in self._trusted_uids():
+        try:
+            file_info = os.lstat(self.global_settings_plist)
+        except OSError:
+            return False
+        if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid not in self._trusted_uids():
             logging.error("Security Error: Settings file is owned by an untrusted user.")
             return False
 
@@ -242,10 +346,12 @@ class GlobalEnviromentSettings:
             return False
 
         try:
-            plist = plistlib.load(Path(self.global_settings_plist).open("rb"))
+            with Path(self.global_settings_plist).open("rb") as f:
+                plist = plistlib.load(f)
             plist[property_name] = property_value
 
-            plistlib.dump(plist, Path(self.global_settings_plist).open("wb"))
+            with Path(self.global_settings_plist).open("wb") as f:
+                plistlib.dump(plist, f)
             self._finalize_permissions()
             return True
         except Exception as e:
@@ -266,8 +372,8 @@ class GlobalEnviromentSettings:
 
         # 2. Ownership/Permission Conflict Resolution (Self-Healing)
         if path.exists():
-            file_info = os.stat(self.global_settings_plist)
-            owner_untrusted = file_info.st_uid not in self._trusted_uids()
+            file_info = os.lstat(self.global_settings_plist)
+            owner_untrusted = (not stat.S_ISREG(file_info.st_mode)) or (file_info.st_uid not in self._trusted_uids())
 
             # A "trusted" owner (root, or ourselves) doesn't guarantee this
             # process can actually open the file - eg. a root-owned 0600
@@ -295,11 +401,17 @@ class GlobalEnviromentSettings:
                     self._warn_inaccessible_once()
                     return
 
-        # 3. Create file if missing, starting from a legacy install's settings
+        # 3. Create file if missing, starting from a legacy install's settings.
+        # Before login (root daemon with no known user UID), avoid creating a
+        # root-owned 0600 stub in sticky /Users/Shared that would lock out the
+        # GUI user on their next login.
         if not path.exists():
+            if os.geteuid() == 0 and self._owning_uid() == 0:
+                return
             try:
                 Path(self.global_settings_folder).mkdir(parents=True, exist_ok=True)
-                plistlib.dump(self._legacy_settings() or {"Developed by Dortania": True}, path.open("wb"))
+                with path.open("wb") as f:
+                    plistlib.dump(self._legacy_settings() or {"Developed by Dortania": True}, f)
                 self._finalize_permissions()
             except (PermissionError, OSError) as e:
                 logging.info(f"Unable to initialize global settings file: {e}")

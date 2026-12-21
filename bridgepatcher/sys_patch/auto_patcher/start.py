@@ -152,20 +152,19 @@ class StartAutomaticPatching:
 
                 warning_str = ""
                 if network_handler.NetworkUtilities(self.constants.update_releases_api_url).verify_network_connection() is False:
-                    warning_str = f"""\n\nWARNING: We're unable to verify whether there are any new releases of BridgePatcher on Github. Be aware that you may be using an outdated version for this OS. If you're unsure, verify on Github that BridgePatcher {subprocess_wrapper.applescript_quote(self.constants.patcher_version)} is the latest official release"""
+                    warning_str = (
+                        "\n\nWARNING: We're unable to verify whether there are any new releases of BridgePatcher on Github. "
+                        "Be aware that you may be using an outdated version for this OS. If you're unsure, verify on Github "
+                        f"that BridgePatcher {self.constants.patcher_version} is the latest official release"
+                    )
 
-                args = [
-                    "/usr/bin/osascript",
-                    "-e",
-                    f"""display dialog "BridgePatcher has detected you're running without Root Patches, and would like to install them.\n\nmacOS wipes all root patches during OS installs and updates, so they need to be reinstalled.\n\nFollowing Patches have been detected for your system: \n{patch_string}\nWould you like to apply these patches?{warning_str}" """
-                    f'with icon POSIX file "{self.constants.app_icon_path}"',
-                ]
-                output = subprocess.run(
-                    args,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT
+                dialog_message = (
+                    "BridgePatcher has detected you're running without Root Patches, and would like to install them.\n\n"
+                    "macOS wipes all root patches during OS installs and updates, so they need to be reinstalled.\n\n"
+                    f"Following Patches have been detected for your system: \n{patch_string}\n"
+                    f"Would you like to apply these patches?{warning_str}"
                 )
-                if output.returncode == 0:
+                if self._show_confirm_dialog(dialog_message, "missing root patches"):
                     gui_entry.EntryPoint(self.constants).start(entry=gui_entry.SupportedEntryPoints.SYS_PATCH, start_patching=True)
                 return
 
@@ -176,6 +175,37 @@ class StartAutomaticPatching:
 
         if self._determine_if_versions_match():
             self._determine_if_boot_matches()
+
+
+    def _show_confirm_dialog(self, message: str, context: str) -> bool:
+        """
+        Show an AppleScript confirmation dialog, safely escaping the message,
+        omitting the icon clause if missing, and logging non-cancel failures.
+        """
+        quoted = subprocess_wrapper.applescript_quote(message)
+        icon_clause = subprocess_wrapper.applescript_icon_clause(self.constants.app_icon_path)
+        args = [
+            "/usr/bin/osascript",
+            "-e",
+            f'display dialog "{quoted}"{icon_clause}',
+        ]
+        try:
+            output = subprocess.run(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+        except Exception as e:
+            logging.error(f"- Failed to show {context} dialog: {e}")
+            return False
+        if output.returncode == 0:
+            return True
+        detail = (output.stdout or b"").decode("utf-8", errors="replace").strip()
+        if "(-128)" in detail:
+            logging.info(f"- User dismissed {context} dialog")
+        else:
+            logging.error(f"- {context} dialog failed (exit {output.returncode}): {detail or 'no output'}")
+        return False
 
 
     def _open_root_patcher(self) -> None:
@@ -438,31 +468,24 @@ class StartAutomaticPatching:
             return True
 
         # computer.booted_patcher_version is read out of the BridgePatcher-Version NVRAM variable (OCLP-Version on EFIs from before the rename), i.e. it is
-        # whatever the booted EFI put there - fully controlled by whoever built it. It must
-        # never be interpolated into AppleScript source unescaped. The version.parse() call
-        # above happens to reject most payloads today, but that is incidental: it is a
-        # version comparison, not a validation step, and it is not on every path here.
-        booted_version = subprocess_wrapper.applescript_quote(self.constants.computer.booted_patcher_version)
-        installed_version = subprocess_wrapper.applescript_quote(self.constants.patcher_version)
+        # whatever the booted EFI put there - fully controlled by whoever built it.
+        # _show_confirm_dialog() passes the full message through applescript_quote().
+        booted_version = self.constants.computer.booted_patcher_version
+        installed_version = self.constants.patcher_version
 
         # The automatic update (auto_update.py) was tried and didn't happen: say why,
         # instead of looking like the ordinary manual prompt
         failure_str = ""
         if self._opencore_error:
-            failure_str = f"\n\nOpenCore could not be updated automatically: {subprocess_wrapper.applescript_quote(self._opencore_error)}. See the log for details."
+            failure_str = f"\n\nOpenCore could not be updated automatically: {self._opencore_error}. See the log for details."
 
-        args = [
-            "/usr/bin/osascript",
-            "-e",
-            f"""display dialog "BridgePatcher has detected that you are booting {'a different' if self.constants.special_build else 'an outdated'} OpenCore build\n- Booted: {booted_version}\n- Installed: {installed_version}{failure_str}\n\nWould you like to update the OpenCore bootloader?" """
-            f'with icon POSIX file "{self.constants.app_icon_path}"',
-        ]
-        output = subprocess.run(
-            args,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT
+        dialog_message = (
+            f"BridgePatcher has detected that you are booting {'a different' if self.constants.special_build else 'an outdated'} OpenCore build\n"
+            f"- Booted: {booted_version}\n"
+            f"- Installed: {installed_version}{failure_str}\n\n"
+            "Would you like to update the OpenCore bootloader?"
         )
-        if output.returncode == 0:
+        if self._show_confirm_dialog(dialog_message, "outdated OpenCore"):
             logging.info("- Launching GUI's Build/Install menu")
             self.constants.start_build_install = True
             gui_entry.EntryPoint(self.constants).start(entry=gui_entry.SupportedEntryPoints.BUILD_OC)
@@ -526,18 +549,12 @@ class StartAutomaticPatching:
 
             logging.info("- Boot Disk is ejectable, prompting user to install to internal")
 
-            args = [
-                "/usr/bin/osascript",
-                "-e",
-                f"""display dialog "BridgePatcher has detected that you are booting OpenCore from an USB or External drive.\n\nIf you would like to boot your Mac normally without a USB drive plugged in, you can install OpenCore to the internal hard drive.\n\nWould you like to launch BridgePatcher and install to disk?" """
-                f'with icon POSIX file "{self.constants.app_icon_path}"',
-            ]
-            output = subprocess.run(
-                args,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT
+            dialog_message = (
+                "BridgePatcher has detected that you are booting OpenCore from an USB or External drive.\n\n"
+                "If you would like to boot your Mac normally without a USB drive plugged in, you can install OpenCore to the internal hard drive.\n\n"
+                "Would you like to launch BridgePatcher and install to disk?"
             )
-            if output.returncode == 0:
+            if self._show_confirm_dialog(dialog_message, "external OpenCore drive"):
                 logging.info("- Launching GUI's Build/Install menu")
                 self.constants.start_build_install = True
                 gui_entry.EntryPoint(self.constants).start(entry=gui_entry.SupportedEntryPoints.BUILD_OC)

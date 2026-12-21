@@ -1,0 +1,464 @@
+name: Update PatcherSupportPkg and patch sets
+
+# Once a day, brings PatcherSupportPkg and the root patch sets in line with Dortania
+# and, if anything changed, opens a PR. It runs
+# .github/scripts/update_patcher_support_pkg.py, which:
+#   - ports every commit of dortania/OpenCore-Legacy-Patcher that changes the patch sets
+#     (opencore_legacy_patcher/sys_patch/patchsets) or patcher_support_pkg_version and
+#     came after the last one our history names in a "Ported from" line, oldest first,
+#     one commit each. The upstream author stays the author (AGENTS.md section 8), the
+#     committer is github-actions[bot] (section 9, automated updates).
+#   - applies PatcherSupportPkg version bumps from those commits to constants.py and pins
+#     the SHA256 of the new Universal-Binaries.dmg in datasets/patcher_support_pkg_data.py,
+#     after downloading it and checking it against the digest GitHub publishes
+#   - moves to a newer PatcherSupportPkg release than Dortania's patch sets use, in a
+#     commit of its own, which the PR flags, together with the patch set changes the
+#     release itself calls for: when a payload the patch sets use is now in a new
+#     source folder (e.g. 13.7.2-24 -> 13.7.3-24), the patch sets are rewritten to
+#     point there. The rewrite is only kept if the patch sets then use exactly the
+#     moved paths for every macOS version --validate covers (checked by
+#     patchset_references.py with BridgePatcher's own Python, on stand-ins of the
+#     release built from PatcherSupportPkg's git tree). A payload that's gone or
+#     renamed stops the update, and new payloads no patch set uses are listed: which
+#     Macs and macOS versions need them isn't in the files.
+#   - stops at a commit that doesn't apply cleanly, fails the branding check or doesn't
+#     compile: that one and everything after it need a maintainer
+# Only the patch set part of an upstream commit is ported. Other files it changes are
+# listed in the summary for a maintainer to look at.
+#
+# Root patches write to the system volume, so a bad patch set can stop a Mac from
+# booting. That's why nothing is pushed to main: every update is a PR that a maintainer
+# tests on real hardware and merges by hand (no auto-merge). The PR is opened as a draft
+# with the "needs hardware test" label, so it can't be merged by accident: GitHub doesn't
+# merge drafts, and hardware-test-gate.yml fails while the label is on the PR. After
+# testing on a Mac, mark the PR ready for review and remove the label.
+#
+# The update runs in a job that can only read the repository, since it reads code from
+# Dortania's repository, runs the (ported) patch sets to list their paths and downloads
+# Universal-Binaries.dmg. It runs on macOS for BridgePatcher's venv. A second job takes the
+# commits from it, checks that they sit right on top of main, are committed by
+# github-actions[bot] and only touch the patch sets, constants.py and
+# patcher_support_pkg_data.py, and opens the PR from a bot/update-psp-<hash> branch.
+# The same update on a later run reuses the open PR; a newer update replaces it, and an
+# open bot PR is closed once main has nothing left to update.
+#
+# Before anything is pushed, test-update.yml tests the update: --validate on arm64 and
+# Intel (the same steps as validate.yml and validate-external.yml), the OpenCore check of
+# opencore-check.yml, the kext check of kext-check.yml and the other repository checks
+# (root patching, Python, Bandit, branding, malware, ClamAV), each only counting
+# what the update adds. Only an update that passes all of them becomes a PR; one that
+# fails is reported in the tracking issue below instead. This doesn't replace the test
+# on a real Mac.
+#
+# PRs opened with GITHUB_TOKEN don't trigger other workflows, so the required checks
+# don't start by themselves. If the bot app of the update-user-agents workflow is set
+# up (variable UA_APP_ID, secret UA_APP_PRIVATE_KEY), its token is used here as well
+# and the checks start normally. Without it, close and reopen the PR to start them.
+#
+# Anything that needs a maintainer (an upstream commit that has to be ported by hand,
+# files outside the patch sets that upstream changed alongside, ruff findings, a
+# release that can't be pinned) or a failed run is kept in one tracking issue
+# ("PatcherSupportPkg update check needs attention"), updated on every run and closed
+# once a run is clean again.
+#
+# Run it by hand from the Actions tab ("Run workflow") to check right away.
+
+on:
+  schedule:
+    - cron: "41 4 * * *"   # daily, 04:41 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-patcher-support-pkg
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository_owner == 'bridgepatcher'
+    # patchset_references.py runs with .bridgepatcher-venv, which only runs on macOS
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+      key: ${{ steps.collect.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The script finds the last ported upstream commit in our history
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The version .bridgepatcher-venv was made with, so it starts (see .github/actions/validate)
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Port Dortania's changes
+        id: update
+        env:
+          # Read-only, only raises GitHub's API rate limit
+          GITHUB_TOKEN: ${{ github.token }}
+          # Ported commits keep their upstream author, the script sets it per commit
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          python3 -I .github/scripts/update_patcher_support_pkg.py --summary "$RUNNER_TEMP/summary.md" \
+            --references-python "$GITHUB_WORKSPACE/.bridgepatcher-venv/bin/python"
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lint the changed patch sets
+        id: lint
+        env:
+          BASE_SHA: ${{ github.sha }}
+        run: |
+          git diff --name-only --diff-filter=d "$BASE_SHA" HEAD -- '*.py' > "$RUNNER_TEMP/changed.txt"
+          [ -s "$RUNNER_TEMP/changed.txt" ] || exit 0
+          python3 -m pip install --quiet --disable-pip-version-check ruff==0.16.10
+          # Pyflakes and invalid escapes: findings that break code, not style (the patch sets
+          # follow Dortania's style, which the full ruff.toml flags everywhere). Only findings
+          # the update added count, compared without line numbers.
+          lint() { { ruff check --select F,W605 --exit-zero --output-format concise --stdin-filename "$1" - | grep -E '^[^ ]+:[0-9]+:[0-9]+: ' || true; } | sed -E 's/:[0-9]+:[0-9]+: /: /' | sort; }
+          : > "$RUNNER_TEMP/ruff.txt"
+          while IFS= read -r f; do
+            { git show "$BASE_SHA:$f" 2>/dev/null || true; } | lint "$f" > "$RUNNER_TEMP/before.txt"
+            lint "$f" < "$f" > "$RUNNER_TEMP/after.txt"
+            comm -13 "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt" >> "$RUNNER_TEMP/ruff.txt"
+          done < "$RUNNER_TEMP/changed.txt"
+          if [ -s "$RUNNER_TEMP/ruff.txt" ]; then
+            cat "$RUNNER_TEMP/ruff.txt"
+            {
+              echo
+              echo "> [!WARNING]"
+              echo "> ruff reports new findings in the changed code, fix them on the PR branch before merging:"
+              echo ">"
+              head -20 "$RUNNER_TEMP/ruff.txt" | sed 's/^/> /'
+            } >> "$RUNNER_TEMP/summary.md"
+            echo "::warning::ruff reports new findings in the changed code, see the run summary."
+          fi
+
+      - name: Collect the commits
+        id: collect
+        env:
+          BASE_SHA: ${{ github.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$BASE_SHA" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            git status --short
+            echo "::error::The update left uncommitted changes."
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/out"
+          git bundle create "$RUNNER_TEMP/out/update.bundle" "$BASE_SHA..HEAD"
+          cp "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/out/summary.md"
+          # Commit hashes change on every run (committer date), so the key is made from
+          # the authors, messages and the changes themselves
+          key=$( { git log --reverse --format='%an <%ae> %aI%n%B' "$BASE_SHA..HEAD"; git diff "$BASE_SHA" HEAD; } | shasum -a 256 | cut -c1-12)
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # For the report job: the summary (if the script got that far) and whether it ran
+      - name: Save the check result
+        if: always()
+        env:
+          UPDATE_OUTCOME: ${{ steps.update.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"
+          echo "$UPDATE_OUTCOME" > "$RUNNER_TEMP/result/outcome"
+          if [ -f "$RUNNER_TEMP/summary.md" ]; then cp "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/result/summary.md"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: psp-check
+          path: ${{ runner.temp }}/result/
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: steps.collect.outputs.changed == 'true'
+        with:
+          name: psp-update
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  # Tests the update before it can become a PR (see test-update.yml)
+  test:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test-update.yml
+    with:
+      artifact: psp-update
+      allowed: '^bridgepatcher/(sys_patch/patchsets/[A-Za-z0-9_/]+\.py|constants\.py|datasets/patcher_support_pkg_data\.py)$'
+
+  # Only opens a PR for an update that passed the tests. Without an update it still runs,
+  # to close outdated bot PRs.
+  propose:
+    needs: [update, test]
+    if: >-
+      always() && needs.update.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.update.outputs.changed != 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # Creating the "needs hardware test" label if it doesn't exist yet
+      issues: write
+    env:
+      BASE: ${{ github.event.repository.default_branch }}
+      BASE_SHA: ${{ github.sha }}
+      PREFIX: bot/update-psp-
+      # hardware-test-gate.yml fails while a PR has this label
+      HW_LABEL: needs hardware test
+      GH_REPO: ${{ github.repository }}
+      HAS_APP: ${{ vars.UA_APP_ID != '' }}
+      CHANGED: ${{ needs.update.outputs.changed }}
+      KEY: ${{ needs.update.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit the update job started from, the commits sit on top of it
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Create a token for the bot app
+        id: app-token
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.UA_APP_ID }}
+          private-key: ${{ secrets.UA_APP_PRIVATE_KEY }}
+          # Only this repository, and only what pushing the branch and opening the PR needs
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - uses: actions/download-artifact@v4
+        if: env.CHANGED == 'true'
+        with:
+          name: psp-update
+          path: ${{ runner.temp }}/in
+
+      - name: Open a PR with the update
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          git config core.hooksPath /dev/null
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          bot="41898282+github-actions[bot]@users.noreply.github.com"
+
+          branch=""
+          if [ "$CHANGED" = true ]; then
+            case "$KEY" in
+              *[!0-9a-f]* | "") echo "::error::Unexpected update key '$KEY'."; exit 1 ;;
+            esac
+            branch="$PREFIX$KEY"
+
+            git bundle verify -q "$RUNNER_TEMP/in/update.bundle"
+            git fetch -q "$RUNNER_TEMP/in/update.bundle" "HEAD:refs/psp/update"
+            update=$(git rev-parse refs/psp/update)
+
+            # The update job reads code from other repositories, so only accept a plain
+            # line of commits on top of main, committed by the bot, that touch the files
+            # the script is meant to update
+            if ! git merge-base --is-ancestor "$BASE_SHA" "$update"; then
+              echo "::error::The update doesn't build on $BASE_SHA."; exit 1
+            fi
+            if git rev-list --min-parents=2 "$BASE_SHA..$update" | grep -q .; then
+              echo "::error::The update contains merge commits."; exit 1
+            fi
+            if git log --format='%ce' "$BASE_SHA..$update" | grep -vqxF "$bot"; then
+              echo "::error::The update contains commits not committed by github-actions[bot]."; exit 1
+            fi
+            outside=$(git diff --name-only --no-renames "$BASE_SHA" "$update" \
+              | grep -vE '^bridgepatcher/(sys_patch/patchsets/[A-Za-z0-9_/]+\.py|constants\.py|datasets/patcher_support_pkg_data\.py)$' || true)
+            if [ -n "$outside" ]; then
+              echo "::error::The update changes files it shouldn't touch:"
+              echo "$outside"
+              exit 1
+            fi
+            git checkout -q --detach "$update"
+          fi
+
+          # Close bot PRs for any other (outdated) update
+          gh pr list --base "$BASE" --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"$PREFIX\")) | \"\(.number) \(.headRefName)\"" |
+          while read -r old old_branch; do
+            [ "$old_branch" = "$branch" ] && continue
+            if [ -n "$branch" ]; then
+              msg="Superseded by a newer PatcherSupportPkg update. / Durch eine neuere PatcherSupportPkg-Aktualisierung ersetzt."
+            else
+              msg="✅ PatcherSupportPkg and the patch sets on \`$BASE\` are up to date. Closing. / PatcherSupportPkg und die Patch-Sets auf \`$BASE\` sind aktuell. Wird geschlossen."
+            fi
+            gh pr close "$old" --comment "$msg" > /dev/null
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$old_branch" > /dev/null 2>&1 \
+              || echo "::warning::Closed #$old but couldn't delete its branch $old_branch - delete it by hand."
+            echo "Closed outdated PR #$old."
+          done
+
+          if [ -z "$branch" ]; then
+            echo "PatcherSupportPkg and the patch sets on $BASE are up to date."
+            exit 0
+          fi
+
+          pr=$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            echo "This update is already proposed in #$pr."
+            exit 0
+          fi
+
+          # The branch may already exist from an earlier run whose PR couldn't be created.
+          # Reuse it then - pushing new commits there would be a force push.
+          if git ls-remote --exit-code -q "$remote" "refs/heads/$branch" > /dev/null; then
+            echo "Branch $branch already exists, reusing it."
+          else
+            git push -q "$remote" "HEAD:refs/heads/$branch"
+            echo "Pushed $(git rev-parse --short HEAD) to $branch."
+          fi
+
+          {
+            echo "<!-- update-patcher-support-pkg -->"
+            cat "$RUNNER_TEMP/in/summary.md"
+            echo
+            echo "> [!IMPORTANT]"
+            echo "> Root patches write to the system volume and can stop a Mac from booting. Build this branch, root patch a test Mac (T2 and non-T2, on every macOS version the changed patch sets cover) and check \`--validate\` before merging. This PR is never merged automatically."
+            echo
+            echo "This PR is opened as a draft with the \`$HW_LABEL\` label, and the **Hardware test** check fails while the label is on it. After testing on a Mac, mark it ready for review and remove the label."
+            echo
+            echo "Every ported commit keeps its Dortania author and names its source in a \`Ported from\` line. Only the patch set part of each upstream commit is ported; files listed above as changed outside the patch sets weren't. A PatcherSupportPkg release Dortania's patch sets don't use yet only changes the source folders the patch sets point to, and only where every path they use for every macOS version matched afterwards. Universal-Binaries.dmg was only pinned after its download matched the digest GitHub publishes for the release asset."
+            echo
+            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
+            echo
+            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
+            echo
+            echo "Opened by the daily update-patcher-support-pkg run. It's closed automatically when a newer update replaces it or \`$BASE\` is already up to date."
+            echo
+            echo "<details><summary>Deutsch</summary>"
+            echo
+            echo "Automatische Aktualisierung von PatcherSupportPkg und der Root-Patch-Sets auf Dortanias Stand. Jeder portierte Commit behält seinen Dortania-Autor und nennt seine Quelle in einer \`Ported from\`-Zeile. Eine PatcherSupportPkg-Version, die Dortanias Patch-Sets noch nicht nutzen, ändert nur die Quellordner, auf die die Patch-Sets zeigen, und nur, wenn danach jeder Pfad für jede macOS-Version passt; neue Payloads ohne Patch-Set werden nur aufgelistet. Root-Patches schreiben auf das Systemvolume und können einen Mac am Starten hindern: bitte vor dem Mergen diesen Branch bauen, einen Test-Mac (T2 und ohne T2) root-patchen und \`--validate\` prüfen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
+            echo "</details>"
+          } > "$RUNNER_TEMP/pr.md"
+
+          label_path="repos/$GITHUB_REPOSITORY/labels/$(jq -rn --arg l "$HW_LABEL" '$l|@uri')"
+          if ! gh api "$label_path" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/labels" -f name="$HW_LABEL" -f color=d93f0b \
+              -f description="Must be tested on a real Mac before merging (blocks hardware-test-gate.yml)" > /dev/null
+            echo "Created the label '$HW_LABEL'."
+          fi
+
+          # With GITHUB_TOKEN this needs "Allow GitHub Actions to create and approve
+          # pull requests" enabled for the organization AND the repository.
+          if ! url=$(gh pr create --draft --label "$HW_LABEL" --head "$branch" --base "$BASE" \
+                       --title "Update PatcherSupportPkg and patch sets" --body-file "$RUNNER_TEMP/pr.md" 2>"$RUNNER_TEMP/pr_err.txt"); then
+            cat "$RUNNER_TEMP/pr_err.txt"
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1"
+            echo "::error::Couldn't create the PR (is 'Allow GitHub Actions to create and approve pull requests' enabled in the org and repo settings?). The update is on $branch - open the PR manually: $compare"
+            exit 1
+          fi
+          echo "Opened PR ${url##*/}."
+
+          if [ "$HAS_APP" != true ]; then
+            echo "::warning::UA_APP_ID isn't set, so the required checks won't start on ${url##*/} by themselves (PRs opened with GITHUB_TOKEN don't trigger workflows). Close and reopen the PR to start them, or set up the app."
+          fi
+
+  # Keeps whatever needs a maintainer in one tracking issue
+  report:
+    needs: [update, test]
+    if: >-
+      always() && needs.update.result != 'skipped' && needs.update.result != 'cancelled' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: psp-check
+          path: ${{ runner.temp }}/result
+
+      - name: Update tracking issue
+        uses: actions/github-script@v8
+        env:
+          UPDATE_RESULT: ${{ needs.update.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- update-patcher-support-pkg-report -->';
+            const TITLE = 'PatcherSupportPkg update check needs attention';
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const read = f => { try { return fs.readFileSync(`${dir}/${f}`, 'utf8').trim(); } catch { return null; } };
+
+            const ran = read('outcome') !== null;
+            const outcome = read('outcome') || 'unknown';
+            const summary = read('summary.md');
+            const failed = process.env.UPDATE_RESULT !== 'success' || outcome !== 'success' || summary === null;
+            // Skipped: there was nothing to test (no update, or the update job failed)
+            const testFailed = !['success', 'skipped'].includes(process.env.TEST_RESULT);
+            // The summary holds commit subjects from another repository: keep only its
+            // warnings, without mentions
+            const warnings = (summary || '').split('\n')
+              .filter(l => l.startsWith('> ') && !l.startsWith('> [!') && l.trim() !== '>' && !/^> (Needs a maintainer|ruff reports)/.test(l))
+              .map(l => l.slice(2).replace(/@/g, '@​').slice(0, 1000));
+
+            // Only our own issue - anybody can paste the marker into an issue
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!failed && !testFailed && !warnings.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ The PatcherSupportPkg update check has nothing left that needs a maintainer ([run](${runUrl})). Closing.\n\n` +
+                  `✅ Der PatcherSupportPkg-Update-Check hat nichts mehr, das einen Maintainer braucht. Wird geschlossen.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            let body =
+              `${MARKER}\n` +
+              `Automatic report of the daily update-patcher-support-pkg run ([run](${runUrl})). ` +
+              `Updated on every run and closed automatically once a run is clean.\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `Automatischer Bericht des täglichen update-patcher-support-pkg-Laufs. Wird bei jedem Lauf aktualisiert und automatisch ` +
+              `geschlossen, sobald ein Lauf nichts mehr findet. Fehlgeschlagen = nichts wurde geprüft; Warnungen = etwas braucht einen ` +
+              `Menschen (Dortania-Commit, der von Hand portiert werden muss, mitgeänderte Dateien außerhalb der Patch-Sets, ruff-Befunde, ...).\n</details>\n\n`;
+            if (failed) {
+              body += ran
+                ? `## ❌ The check failed\n\nThe update script stopped (${outcome}), so nothing was updated and no PR was opened. ` +
+                  `See the [run log](${runUrl}).\n\n`
+                : `## ❌ The check didn't run\n\nThe update job ended (${process.env.UPDATE_RESULT}) before its first step. ` +
+                  `The next daily run retries; to check now, re-run the [run](${runUrl}).\n\n`;
+            }
+            if (testFailed) {
+              body += `## ❌ The update didn't pass the tests\n\n` +
+                `An update was found, but it failed the automated tests (test-update.yml: --validate, the OpenCore ` +
+                `check, the kext check, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
+                `Die Aktualisierung hat die automatischen Tests nicht bestanden, deshalb wurde kein PR geöffnet.\n\n`;
+            }
+            if (warnings.length) {
+              body += `## ⚠️ Needs a maintainer\n\n` + warnings.map(w => `- ${w}`).join('\n') + `\n`;
+            }
+
+            if (existing) {
+              if (existing.body === body && existing.state === 'open') return;
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+              if (existing.state !== 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `Reopened: the PatcherSupportPkg update check needs attention again ([run](${runUrl})).` });
+              }
+            } else {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            }
