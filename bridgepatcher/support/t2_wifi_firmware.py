@@ -53,7 +53,8 @@ _AA_MAGIC_RE = re.compile(rb"(?:YAA1|AA01)")
 _AA_TYPES = frozenset(b"FDLHMBCPS")
 _PBZX_MAX_BLOCK = 256 * 1024 * 1024
 _AA_BIN = Path("/usr/bin/aa")
-_AA_EXTRACT_ARGS = ("extract", "-afsc-none", "-include-type", "dfl")
+# Directories and regular files only: no symlinks, devices, FIFOs or sockets.
+_AA_EXTRACT_ARGS = ("extract", "-afsc-none", "-include-type", "df")
 _HDIUTIL_BIN = Path("/usr/bin/hdiutil")
 _CURL_BIN = Path("/usr/bin/curl")
 _INSTALLER_PKG_MIN_HEADROOM = 64 * 1024 * 1024
@@ -620,112 +621,80 @@ def _decompress_pbzx_block(raw_fh, block_off: int, block_len: int) -> bytes:
     return chunk
 
 
-def _is_safe_intra_tree_symlink(link_path: Path, resolved_root: Path) -> bool:
-    """
-    Allow only relative non-directory symlinks whose hop-by-hop and final targets
-    remain strictly inside resolved_root, rejecting absolute targets and loops.
-    """
-    seen: set[Path] = set()
-    cur = link_path
-    for _ in range(16):
-        if cur in seen:
-            return False
-        seen.add(cur)
-        try:
-            target = os.readlink(cur)
-        except OSError:
-            return False
-        if not target or os.path.isabs(target) or "\\" in target:
-            return False
-        next_lexical = Path(os.path.normpath(os.path.join(str(cur.parent), target)))
-        if not _is_within(next_lexical, resolved_root):
-            return False
-        try:
-            parent_resolved = next_lexical.parent.resolve(strict=False)
-        except (OSError, RuntimeError):
-            return False
-        if not _is_within(parent_resolved, resolved_root):
-            return False
-        next_candidate = parent_resolved / next_lexical.name
-        if next_candidate.is_symlink():
-            cur = next_candidate
-            continue
-        if next_candidate.is_dir():
-            return False
-        return _is_within(next_candidate, resolved_root)
-    return False
-
-
-def _sanitize_extracted_tree(out_dir: Path) -> None:
-    """
-    Remove and reject any extracted symlink escaping out_dir, directory symlink,
-    or non-regular/non-directory entry created by `aa extract`.
-    """
-    resolved_root = out_dir.resolve(strict=True)
-    unsafe: list[Path] = []
-    walk_errors: list[OSError] = []
-
-    for dirpath, dirnames, filenames in os.walk(
-        resolved_root,
-        topdown=True,
-        onerror=walk_errors.append,
-        followlinks=False,
-    ):
-        cur_dir = Path(dirpath)
-        kept_dirs: list[str] = []
-        extra_entries: list[str] = []
-
-        for dname in dirnames:
-            dpath = cur_dir / dname
-            try:
-                st = os.lstat(dpath)
-            except OSError:
-                unsafe.append(dpath)
-                continue
-            if stat.S_ISDIR(st.st_mode):
-                kept_dirs.append(dname)
-            else:
-                extra_entries.append(dname)
-        dirnames[:] = kept_dirs
-
-        for ename in [*filenames, *extra_entries]:
-            epath = cur_dir / ename
-            try:
-                st = os.lstat(epath)
-            except OSError:
-                unsafe.append(epath)
-                continue
-            if stat.S_ISREG(st.st_mode):
-                continue
-            if stat.S_ISLNK(st.st_mode) and _is_safe_intra_tree_symlink(epath, resolved_root):
-                continue
-            unsafe.append(epath)
-
-    if unsafe:
-        for bad_path in unsafe:
-            try:
-                bad_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        raise ValueError(f"Rejected unsafe archive entry: {unsafe[0].name}")
-    if walk_errors:
-        raise ValueError(f"Unable to inspect extracted archive directory: {walk_errors[0]}")
-
-
-def _run_aa_extract(stream: bytes, out_dir: Path, include_paths: list[str]) -> None:
+def _aa_extract_cmd(out_dir: Path, include_paths: list[str]) -> list[str]:
     if not _AA_BIN.is_file():
         raise ValueError(f"macOS Apple Archive tool {_AA_BIN} is not available on this host.")
     cmd = [str(_AA_BIN), *_AA_EXTRACT_ARGS, "-d", str(out_dir)]
     for path_prefix in include_paths:
         cmd.extend(["-include-path", path_prefix])
-    try:
+    return cmd
+
+
+def _copy_regular_file_no_follow(src: Path, dst: Path) -> None:
+    """
+    Copy regular file src into a new file dst (mode 0o644) without following a
+    symlink at either end. dst must not exist yet.
+    """
+    with os.fdopen(os.open(src, os.O_RDONLY | os.O_NOFOLLOW), "rb") as src_fh:
+        if not stat.S_ISREG(os.fstat(src_fh.fileno()).st_mode):
+            raise ValueError(f"Rejected non-regular file: {src}")
+        dst_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(dst_fd, "wb") as dst_fh:
+            shutil.copyfileobj(src_fh, dst_fh)
+
+
+def _merge_extracted_tree(stage_dir: Path, work_root: Path) -> None:
+    """
+    Copy the regular files of a fresh `aa extract` output directory into work_root.
+
+    `aa extract` only ever writes into a new, empty, private directory, so it cannot
+    follow anything planted by an earlier archive. Only directories and regular files
+    are accepted from it; any other entry (symlink, device, FIFO, socket) rejects the
+    whole archive. Files are copied, never linked, so work_root only ever holds real
+    directories and regular files that BridgePatcher created itself.
+    """
+    resolved_root = work_root.resolve(strict=True)
+    files: list[tuple[tuple[str, ...], Path]] = []
+    walk_errors: list[OSError] = []
+
+    for dirpath, dirnames, filenames in os.walk(stage_dir, onerror=walk_errors.append, followlinks=False):
+        cur_dir = Path(dirpath)
+        for name in [*dirnames, *filenames]:
+            entry = cur_dir / name
+            mode = os.lstat(entry).st_mode
+            if stat.S_ISDIR(mode):
+                continue
+            rel_parts = entry.relative_to(stage_dir).parts
+            if not stat.S_ISREG(mode):
+                raise ValueError(f"Rejected unsupported archive entry: {'/'.join(rel_parts)}")
+            files.append((rel_parts, entry))
+    if walk_errors:
+        raise ValueError(f"Unable to inspect extracted archive directory: {walk_errors[0]}")
+
+    for rel_parts, src in files:
+        dst_parent = _resolve_no_symlink_dir(resolved_root, rel_parts[:-1], create_dirs=True)
+        assert dst_parent is not None
+        dst = dst_parent / rel_parts[-1]
+        try:
+            dst_mode = os.lstat(dst).st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(dst_mode):
+                raise ValueError(f"Rejected archive entry replacing a non-file: {'/'.join(rel_parts)}")
+            dst.unlink()
+        _copy_regular_file_no_follow(src, dst)
+
+
+def _run_aa_extract(stream: bytes, out_dir: Path, include_paths: list[str]) -> None:
+    with tempfile.TemporaryDirectory(prefix=".aa-extract-", dir=out_dir) as stage_str:
+        stage_dir = Path(stage_str)
+        cmd = _aa_extract_cmd(stage_dir, include_paths)
         res = subprocess.run(cmd, input=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
         if res.returncode != 0:
             err = res.stderr.decode("utf-8", errors="replace").strip()
             raise ValueError(f"aa extract failed (exit {res.returncode}): {err or 'unknown error'}")
-    finally:
-        if out_dir.is_dir():
-            _sanitize_extracted_tree(out_dir)
+        _merge_extracted_tree(stage_dir, out_dir)
 
 
 def _probe_pbzx_first_path(raw_fh, block_off: int, block_len: int) -> str | None:
@@ -871,18 +840,14 @@ def _extract_from_compressed_payload(
     out_dir: Path,
 ) -> None:
     """Fallback sequential pbzx stream extraction for deflate-compressed payload.NNN members."""
-    if not _AA_BIN.is_file():
-        raise ValueError(f"macOS Apple Archive tool {_AA_BIN} is not available on this host.")
-    cmd = [str(_AA_BIN), *_AA_EXTRACT_ARGS, "-d", str(out_dir)]
-    for path_prefix in prefixes:
-        cmd.extend(["-include-path", path_prefix])
-
-    try:
-        with zf.open(info, "r") as stream_in:
-            if stream_in.read(4) != _PBZX_MAGIC:
-                return
-            if len(stream_in.read(8)) < 8:
-                return
+    with zf.open(info, "r") as stream_in:
+        if stream_in.read(4) != _PBZX_MAGIC:
+            return
+        if len(stream_in.read(8)) < 8:
+            return
+        with tempfile.TemporaryDirectory(prefix=".aa-extract-", dir=out_dir) as stage_str:
+            stage_dir = Path(stage_str)
+            cmd = _aa_extract_cmd(stage_dir, prefixes)
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             assert proc.stdin is not None and proc.stderr is not None
             try:
@@ -920,9 +885,7 @@ def _extract_from_compressed_payload(
             if proc.returncode != 0:
                 err = stderr_bytes.decode("utf-8", errors="replace").strip()
                 raise ValueError(f"aa extract failed on {info.filename} (exit {proc.returncode}): {err or 'unknown error'}")
-    finally:
-        if out_dir.is_dir():
-            _sanitize_extracted_tree(out_dir)
+            _merge_extracted_tree(stage_dir, out_dir)
 
 
 def _is_safe_rel_path(rel: str) -> bool:
@@ -978,7 +941,6 @@ def _resolve_no_symlink_dir(
 
 def _apply_hardlinks(work_root: Path, pairs: list[tuple[str, str]]) -> None:
     resolved_root = work_root.resolve(strict=True)
-    open_no_follow = getattr(os, "O_NOFOLLOW", 0)
 
     for src_rel, dst_rel in pairs:
         if not _is_safe_rel_path(src_rel) or not _is_safe_rel_path(dst_rel):
@@ -991,18 +953,15 @@ def _apply_hardlinks(work_root: Path, pairs: list[tuple[str, str]]) -> None:
         if src_parent is None:
             continue
         src_leaf = src_parent / src_parts[-1]
-        if not os.path.lexists(src_leaf):
-            continue
         try:
-            resolved_src = src_leaf.resolve(strict=True)
-        except (OSError, RuntimeError):
+            src_mode = os.lstat(src_leaf).st_mode
+        except FileNotFoundError:
             continue
-        if not _is_within(resolved_src, resolved_root):
-            raise ValueError(f"Rejected escaping hardlink source: {src_rel}")
+        if not stat.S_ISREG(src_mode):
+            continue
 
         # Skip any destination that already exists as a file, directory, or symlink (including dangling).
-        dst_raw = resolved_root.joinpath(*dst_parts)
-        if os.path.lexists(dst_raw):
+        if os.path.lexists(resolved_root.joinpath(*dst_parts)):
             continue
 
         dst_parent = _resolve_no_symlink_dir(resolved_root, dst_parts[:-1], create_dirs=True)
@@ -1011,23 +970,7 @@ def _apply_hardlinks(work_root: Path, pairs: list[tuple[str, str]]) -> None:
         if os.path.lexists(dst_leaf):
             continue
 
-        src_fd = os.open(resolved_src, os.O_RDONLY | open_no_follow)
-        try:
-            if not stat.S_ISREG(os.fstat(src_fd).st_mode):
-                continue
-            with os.fdopen(src_fd, "rb") as src_fh:
-                src_fd = -1
-                dst_fd = os.open(dst_leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | open_no_follow, 0o644)
-                try:
-                    with os.fdopen(dst_fd, "wb") as dst_fh:
-                        dst_fd = -1
-                        shutil.copyfileobj(src_fh, dst_fh)
-                finally:
-                    if dst_fd >= 0:
-                        os.close(dst_fd)
-        finally:
-            if src_fd >= 0:
-                os.close(src_fd)
+        _copy_regular_file_no_follow(src_leaf, dst_leaf)
 
 
 def _manifest_contains_prefix(zf: zipfile.ZipFile, manifest_info: zipfile.ZipInfo, target_prefix: str) -> bool:
