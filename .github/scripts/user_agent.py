@@ -84,6 +84,9 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Windows NT 6.3; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Windows 8.1
     # iOS 12, the last for iPhone 5s and 6: Safari 12.1.2
     "Mozilla/5.0 (iPhone; CPU iPhone OS 12_5_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1",  # frozen: iOS 12
+    # iOS 12, the last for iPad Air, iPad mini 2 and 3: Safari 12.1.2 (iPadOS 13 and later send macOS Safari's
+    # user agent by default, already above, or the iPad one above when asked for the mobile site)
+    "Mozilla/5.0 (iPad; CPU OS 12_5_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1",  # frozen: iOS 12 iPad
     # Internet Explorer: 11 (Windows 10, 8.1 and 7), 10 (Windows 8), 9 (Windows 7) and 8 (Windows 7, XP)
     "Mozilla/5.0 (Windows NT 10.0; WOW64; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 10
     "Mozilla/5.0 (Windows NT 6.3; WOW64; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 8.1
@@ -122,6 +125,13 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Windows NT 6.0; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows Vista 32-bit
     "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows XP
     "Mozilla/5.0 (Windows NT 5.1; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows XP
+    # TVs. Apple TV has no browser or web view, only Apple's media player, which sends this when it loads
+    # videos; Amazon Fire TV (Android TV based) is its documented Android WebView user agent; Samsung's
+    # Tizen TVs, Samsung Internet for TV's documented format. (Apple Vision Pro sends macOS Safari's user
+    # agent, which is already above.)
+    "AppleCoreMedia/1.0.0.20L563 (Apple TV; U; CPU OS 16_5 like Mac OS X; en_us)",  # frozen: Apple TV media player
+    "Mozilla/5.0 (Linux; U; Android 4.2.2; en-us; AFTB Build/JDQ39) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 Mobile Safari/534.30",  # frozen: Fire TV
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36",  # frozen: Samsung TV
 )
 
 # Tried in this order (typosquat_sites.fetch()): today's browsers first, then the older ones
