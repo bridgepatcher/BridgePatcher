@@ -530,6 +530,7 @@ class SettingsFrame(wx.Frame):
 
         lines = f"""Application Information:
     Application Version: {self.constants.patcher_version}
+    Nightly Build: {"Yes" if self.constants.nightly_build else "No"}
     PatcherSupportPkg Version: {self.constants.patcher_support_pkg_version}
     Application Path: {self.constants.launcher_binary}
     Application Mount: {self.constants.payload_path}

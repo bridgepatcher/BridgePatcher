@@ -240,7 +240,11 @@ class BridgePatcher:
             reroute_payloads.ensure_payloads_mounted(self.constants)
 
         # Generate commit info
-        self.constants.commit_info = commit_info.ParseCommitInfo(self.constants.launcher_binary).generate_commit_info()
+        commit_info_parser = commit_info.ParseCommitInfo(self.constants.launcher_binary)
+        self.constants.commit_info = commit_info_parser.generate_commit_info()
+        self.constants.nightly_build = commit_info_parser.is_nightly_build()
+        if self.constants.nightly_build:
+            logging.info("This is a nightly build")
         if self.constants.commit_info[0] not in ["Running from source", "Built from source"]:
             # Now that we have commit info, update nightly link securely
             branch = self.constants.commit_info[0]

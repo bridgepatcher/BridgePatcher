@@ -22,9 +22,12 @@ class GenerateApplication:
 
     def __init__(self, reset_pyinstaller_cache: bool = False, git_branch: str = None,
                  git_commit_url: str = None, git_commit_date: str = None,
-                 update_channel: str = None) -> None:
+                 update_channel: str = None, nightly: bool = False) -> None:
         """
         Initialize
+
+        nightly: GitHub Actions build of a push, never published on a release. Stored
+                 in Info.plist so the app can show that it's a nightly build.
         """
         self._pyinstaller = [sys.executable, "-m", "PyInstaller"]
         self._application_output = Path("./dist") / constants.APP_BUNDLE_NAME
@@ -38,6 +41,8 @@ class GenerateApplication:
         # Default update channel baked into Info.plist ("UpdateChannel"), read by
         # support/defaults.py at launch. None keeps the app on "official".
         self._update_channel = update_channel
+
+        self._nightly = nightly
 
     def _generate_application(self) -> None:
         """
@@ -164,6 +169,8 @@ class GenerateApplication:
             "Commit URL": _git_commit,
             "Commit Date": _git_commit_date
         }
+        if self._nightly:
+            _plist["Github"]["Nightly"] = True
 
         if self._update_channel:
             _plist["UpdateChannel"] = self._update_channel

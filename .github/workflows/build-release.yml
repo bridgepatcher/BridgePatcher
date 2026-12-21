@@ -264,7 +264,8 @@ jobs:
 
       # Only release builds are uploaded to a release and get a published checksum. Every
       # other build (push, manual run) is a nightly: its installer warns that it's an
-      # untested, unverified nightly build instead of reporting a checksum mismatch.
+      # untested, unverified nightly build instead of reporting a checksum mismatch, and
+      # the app shows "Nightly" next to its version.
       NIGHTLY_BUILD_ARGS: ${{ github.event_name != 'release' && '--nightly-build' || '' }}
     steps: &build-steps
       - name: Checkout BridgePatcher
@@ -441,6 +442,7 @@ jobs:
           --run-as-individual-steps
           --prepare-application
           $IGNORE_RELEASE_ARGS
+          $NIGHTLY_BUILD_ARGS
           --use-python-openssl
           --application-signing-identity "$APPLICATION_SIGNING_IDENTITY" 
 

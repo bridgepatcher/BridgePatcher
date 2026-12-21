@@ -691,7 +691,7 @@ def main() -> None:
     parser.add_argument("--no-install-openssl", action="store_true", help="Fail instead of installing OpenSSL 3 via MacPorts when it is missing")
     parser.add_argument("--use-python-openssl", action="store_true", help="Use the OpenSSL 3 bundled with this Python (python.org builds) instead of MacPorts' openssl3")
     parser.add_argument("--update-channel", type=str, default=None, choices=["official"], help="Set the default update channel for this build")
-    parser.add_argument("--nightly-build", action="store_true", help="Mark the packages as a nightly build (GitHub Actions build that isn't a release): the installer warns that it's untested and unverified instead of checking for a published checksum")
+    parser.add_argument("--nightly-build", action="store_true", help="Mark the app and packages as a nightly build (GitHub Actions build that isn't a release): the app shows it next to its version, and the installer warns that it's untested and unverified instead of checking for a published checksum")
 
     # Steps
     parser.add_argument("--run-as-individual-steps", action="store_true")
@@ -756,6 +756,7 @@ def main() -> None:
                 git_commit_url=args.git_commit_url,
                 git_commit_date=args.git_commit_date,
                 update_channel=args.update_channel,
+                nightly=args.nightly_build,
             ).generate()
 
             check_file_exists(Path("dist") / constants.APP_BUNDLE_NAME)

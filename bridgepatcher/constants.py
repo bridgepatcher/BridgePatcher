@@ -295,6 +295,7 @@ class Constants:
         self.oc_build_path:             Path = None
 
         self.commit_info: tuple = (None, None, None)  # Commit info (Branch, Commit Date, Commit URL)
+        self.nightly_build: bool = False  # Nightly build (GitHub Actions build of a push), set from Info.plist at launch
 
         ## Hardware
         self.computer: device_probe.Computer = None  # type: ignore
@@ -1319,12 +1320,15 @@ class Constants:
     def patcher_version_label(self) -> str:
         """
         Readable patcher version from CHANGELOG.md, ie. "4.0.0 alpha 20.6.2 (4.0.0.2000006.2)"
+        A nightly build adds " - Nightly", ie. "4.0.0 alpha 20.6.2 (4.0.0.2000006.2) - Nightly"
 
         Read on first use instead of in __init__: launcher_binary, needed to find the
         changelog in the built app, is only set after Constants is created.
         """
         if self._patcher_version_label is None:
             self._patcher_version_label = patcher_version_display_name(self.patcher_version, self.bundled_file_candidates(CHANGELOG_NAME))
+        if self.nightly_build:
+            return f"{self._patcher_version_label} - Nightly"
         return self._patcher_version_label
 
     def bundled_file_candidates(self, file_name: str) -> list:

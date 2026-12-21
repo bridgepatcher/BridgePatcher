@@ -39,3 +39,26 @@ class ParseCommitInfo:
         # behebt eine Sicherheitslücke, die erlaubt Angreifern zu behaupten, dass den Code von "Source" läufe, auch wenn if self.plist_path and self.plist_path.exists(): erfolgreich gelaufen hat
         else:
             return ("Running from source", "Not applicable", "")
+
+    def is_nightly_build(self) -> bool:
+        """
+        Whether this app is a nightly build (GitHub Actions build of a push, never
+        published on a release), marked by Build-Project.command --nightly-build
+        as Github -> Nightly in Info.plist.
+
+        Running from source, an unreadable Info.plist or a build from before the
+        flag existed count as no nightly.
+        """
+        if not self.plist_path or not self.plist_path.exists():
+            return False
+        try:
+            with self.plist_path.open("rb") as f:
+                plist_info = plistlib.load(f)
+        except (plistlib.InvalidFileException, OSError):
+            logging.error("We couldn't identify whether this is a nightly build.")
+            logging.exception("Stack Trace:")
+            return False
+        github_data = plist_info.get("Github", {})
+        if not isinstance(github_data, dict):
+            return False
+        return github_data.get("Nightly", False) is True
