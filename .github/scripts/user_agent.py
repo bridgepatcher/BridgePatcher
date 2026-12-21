@@ -54,6 +54,11 @@ CURRENT_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0",
     "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
     "Mozilla/5.0 (Android 16; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0",
+    # 32-bit Firefox: on 32-bit Windows 10, on 64-bit Windows (WOW64) and on 32-bit Linux. (Chrome and Edge
+    # report every Windows as "Win64; x64" whatever their build, so they have no 32-bit user agent of their own.)
+    "Mozilla/5.0 (Windows NT 10.0; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Mozilla/5.0 (Windows NT 10.0; WOW64; rv:162.0) Gecko/20100101 Firefox/162.0",
+    "Mozilla/5.0 (X11; Linux i686; rv:162.0) Gecko/20100101 Firefox/162.0",
     # Opera (Windows) and Samsung Internet (Android)
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36 OPR/143.0.0.0",
     "Mozilla/5.0 (Linux; Android 16; SM-S931B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/30.0 Chrome/160.0.0.0 Mobile Safari/537.36",
@@ -93,6 +98,30 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 6.0)",  # frozen: IE 7, Windows Vista
     "Mozilla/5.0 (Windows NT 6.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows Vista
     "Mozilla/5.0 (Windows NT 6.0; WOW64; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows Vista
+    # Safari for Windows 5.1.7 (2012, the last Apple made) on Windows 7, Vista and XP
+    "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/534.57.2 (KHTML, like Gecko) Version/5.1.7 Safari/534.57.2",  # frozen: Safari for Windows, Windows 7
+    "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/534.57.2 (KHTML, like Gecko) Version/5.1.7 Safari/534.57.2",  # frozen: Safari for Windows, Windows Vista
+    "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/534.57.2 (KHTML, like Gecko) Version/5.1.7 Safari/534.57.2",  # frozen: Safari for Windows, Windows XP
+    # Windows 8 (8.0; IE 10 above is the IE it shipped with and kept): Chrome 109 and Firefox 115 ESR, the last
+    # for it, and IE 10 in 64-bit
+    "Mozilla/5.0 (Windows NT 6.2; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109, Windows 8
+    "Mozilla/5.0 (Windows NT 6.2; Win64; x64; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR, Windows 8
+    "Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.2; Win64; x64; Trident/6.0)",  # frozen: IE 10 (64-bit), Windows 8
+    # 32-bit Windows (no WOW64 or Win64 token) and 32-bit browsers on 64-bit Windows (WOW64)
+    "Mozilla/5.0 (Windows NT 10.0; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 10 32-bit
+    "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 7 32-bit
+    "Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.2; Trident/6.0)",  # frozen: IE 10, Windows 8 32-bit
+    "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; Trident/5.0)",  # frozen: IE 9, Windows 7 32-bit
+    "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.0; Trident/5.0)",  # frozen: IE 9, Windows Vista 32-bit
+    "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109, Windows 7 32-bit
+    "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109 32-bit, Windows 7
+    "Mozilla/5.0 (Windows NT 6.2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109, Windows 8 32-bit
+    "Mozilla/5.0 (Windows NT 6.1; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR, Windows 7 32-bit
+    "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR 32-bit, Windows 7
+    "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows Vista 32-bit
+    "Mozilla/5.0 (Windows NT 6.0; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows Vista 32-bit
+    "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows XP
+    "Mozilla/5.0 (Windows NT 5.1; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows XP
 )
 
 # Tried in this order (typosquat_sites.fetch()): today's browsers first, then the older ones
