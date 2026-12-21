@@ -860,6 +860,24 @@ static void executeRequest(xpc_connection_t peer, xpc_object_t request, NSData *
     }
 }
 
+#ifndef BRIDGEPATCHER_XPC_TEST_MODE
+static void stripStaleSetuidBit(NSString *processPath) {
+    if (processPath == nil) {
+        return;
+    }
+    int fd = open(processPath.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return;
+    }
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
+        (st.st_mode & (S_ISUID | S_ISGID | S_IWGRP | S_IWOTH)) != 0) {
+        (void)fchmod(fd, 0755);
+    }
+    close(fd);
+}
+#endif
+
 static void setupBinaryReplacementWatcher(NSString *processPath) {
     if (processPath == nil) {
         return;
@@ -903,7 +921,7 @@ int main(int argc, const char *argv[]) {
         signal(SIGPIPE, SIG_IGN);
 
         #ifndef BRIDGEPATCHER_XPC_TEST_MODE
-        if (geteuid() != 0) {
+        if (getuid() != 0 || geteuid() != 0) {
             return BRIDGEPATCHER_PHT_ERROR_SET_UID_FAILED;
         }
         #endif
@@ -912,6 +930,12 @@ int main(int argc, const char *argv[]) {
         if (processPath == nil) {
             return BRIDGEPATCHER_PHT_ERROR_SELF_PATH_MISSING;
         }
+
+        #ifndef BRIDGEPATCHER_XPC_TEST_MODE
+        // Heal any stale setuid bit re-applied by a beta 12/13 in-app updater
+        // whose post-install cleanup invoked setuid repair on the new XPC binary.
+        stripStaleSetuidBit(processPath);
+        #endif
 
         NSData *pinnedLeaf = nil;
         #ifndef DEBUG

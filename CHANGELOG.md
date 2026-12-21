@@ -1,7 +1,7 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
 ## 4.0.0.2015000 - 4.0.0 beta 15
 This release:
-- fixes a bug where every time when trying to boot Windows 11 via OpenCorePkg on unsupported T2 Macs, it refused to boot and shows the error 0xc0000022 (Access Denied) instead:
+- fixes a bug where every time when trying to boot Windows 11 via OpenCorePkg on unsupported T2 Macs, it refused to boot and shows the error 0xc0000022 (EFI_SECURITY_VIOLATION) instead:
 <img width="5712" height="4284" alt="IMG_1349" src="https://github.com/user-attachments/assets/2cc938e2-a0d1-4450-82d9-35ef5e4ee4b9" />
 Now, via OpenCorePkg Windows 11 successfully boots:
 <img width="5712" height="4284" alt="IMG_1350" src="https://github.com/user-attachments/assets/a35e07c9-7b1f-4fad-9a78-a795fbbf340d" />

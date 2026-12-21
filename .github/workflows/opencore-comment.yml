@@ -112,7 +112,7 @@ jobs:
             };
             const explain = (g, n) =>
               `##### ${n}. ${esc(g.subject)} - ${FAILING[g.risk]}\n\n` +
-              `**${({'efi:drivers': 'Built EFI', 'opencore:code': 'Shipped OpenCore code'})[g.check] || 'ocvalidate'} says:** <code>${esc(g.detail)}</code>\n\n` +
+              `**${({'efi:drivers': 'Built EFI', 'efi:booter-quirks': 'Built EFI', 'opencore:code': 'Shipped OpenCore code'})[g.check] || 'ocvalidate'} says:** <code>${esc(g.detail)}</code>\n\n` +
               `**What causes it:** ${esc(g.cause, 2000)}\n\n` +
               `**T2 Macs affected:** ${macs(g.t2)}  \n` +
               `**Non-T2 Macs affected:** ${macs(g.non_t2)}  \n` +

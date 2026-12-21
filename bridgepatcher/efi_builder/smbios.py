@@ -152,7 +152,9 @@ class BuildSMBIOS:
             self._minimal_serial_patch()
         else:
             # T2 Macs: when serial_settings is "None", preserve native SMBIOS tables
-            # unless custom serial numbers are provided below.
+            # and ignore any leftover custom serial numbers (for example, persisted in
+            # NVRAM or settings from an earlier spoofed EFI). Re-enabling UpdateSMBIOS /
+            # SpoofVendor under "None" breaks T2 SEP APFS decryption (ERROR -69461).
             # Non-T2 Macs keep the template's values (SpoofVendor stays enabled), same as
             # Dortania's builder (issue #788).
             if self.model in model_array.T2Macs:
@@ -161,6 +163,13 @@ class BuildSMBIOS:
                 self.config["PlatformInfo"]["UpdateSMBIOS"] = False
                 self.config["PlatformInfo"]["UpdateDataHub"] = False
                 self.config["PlatformInfo"]["UpdateNVRAM"] = False
+                if "ProtocolOverrides" in self.config.get("UEFI", {}):
+                    self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = False
+                if self.constants.custom_serial_number != "" or self.constants.custom_board_serial_number != "":
+                    logging.warning(
+                        "- Ignoring leftover custom serial numbers on T2 Mac while SMBIOS Spoof Level is 'None' "
+                        "(preserves native SMBIOS for T2 SEP / APFS decryption)"
+                    )
 
             # Update DataHub to resolve Lilu Race Condition
             # macOS Monterey will sometimes not present the boardIdentifier in the DeviceTree on UEFI 1.2 or older Mac,
@@ -174,7 +183,7 @@ class BuildSMBIOS:
                 self.config["PlatformInfo"]["DataHub"]["BoardProduct"] = self.spoofed_board
                 self.config["PlatformInfo"]["UpdateDataHub"] = True
 
-            if self.constants.custom_serial_number != "" and self.constants.custom_board_serial_number != "":
+            if self.model not in model_array.T2Macs and self.constants.custom_serial_number != "" and self.constants.custom_board_serial_number != "":
                 logging.info("- Adding custom serial numbers")
                 self.config["PlatformInfo"]["Automatic"] = True
                 self.config["PlatformInfo"]["UpdateDataHub"] = True

@@ -1191,7 +1191,21 @@ class OCSettingsFrame(wx.Frame):
         tmp_value = value
         if tmp_value is None:
             tmp_value = "PYTHON_NONE_VALUE"
-        global_settings.GlobalEnviromentSettings().write_property(f"GUI:{variable}", tmp_value)
+        settings = global_settings.GlobalEnviromentSettings()
+        settings.write_property(f"GUI:{variable}", tmp_value)
+
+        target_model = self.constants.custom_model or self.constants.computer.real_model
+        if variable == "serial_settings" and value == "None" and target_model in model_array.T2Macs:
+            if self.constants.custom_serial_number or self.constants.custom_board_serial_number:
+                logging.info("- Clearing leftover custom serial settings on T2 Mac after switching SMBIOS Spoof Level to 'None'")
+                self.constants.custom_serial_number = ""
+                self.constants.custom_board_serial_number = ""
+            settings.delete_property("GUI:custom_serial_number")
+            settings.delete_property("GUI:custom_board_serial_number")
+            if hasattr(self, "custom_serial_number_textbox") and self.custom_serial_number_textbox:
+                self.custom_serial_number_textbox.ChangeValue("")
+            if hasattr(self, "custom_board_serial_number_textbox") and self.custom_board_serial_number_textbox:
+                self.custom_board_serial_number_textbox.ChangeValue("")
 
 
     def on_oc_settings_tab_changed(self, event: wx.Event) -> None:
@@ -1350,8 +1364,8 @@ class OCSettingsFrame(wx.Frame):
         custom_serial_number_textbox = wx.TextCtrl(panel, pos=(custom_serial_number_label.GetPosition()[0] - 27, custom_serial_number_label.GetPosition()[1] + 20), size=(200, 25))
         custom_serial_number_textbox.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         custom_serial_number_textbox.SetToolTip("Enter a custom serial number here. This will be used for the SMBIOS and iMessage.\n\nNote: This will not be used if the \"Use Custom Serial Number\" checkbox is not checked.")
-        custom_serial_number_textbox.Bind(wx.EVT_TEXT, self.on_custom_serial_number_textbox)
         custom_serial_number_textbox.SetValue(self.constants.custom_serial_number)
+        custom_serial_number_textbox.Bind(wx.EVT_TEXT, self.on_custom_serial_number_textbox)
         self.custom_serial_number_textbox = custom_serial_number_textbox
 
         # Label: Custom Board Serial Number
@@ -1362,8 +1376,8 @@ class OCSettingsFrame(wx.Frame):
         custom_board_serial_number_textbox = wx.TextCtrl(panel, pos=(custom_board_serial_number_label.GetPosition()[0] - 5, custom_serial_number_textbox.GetPosition()[1]), size=(200, 25))
         custom_board_serial_number_textbox.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         custom_board_serial_number_textbox.SetToolTip("Enter a custom board serial number here. This will be used for the SMBIOS and iMessage.\n\nNote: This will not be used if the \"Use Custom Board Serial Number\" checkbox is not checked.")
-        custom_board_serial_number_textbox.Bind(wx.EVT_TEXT, self.on_custom_board_serial_number_textbox)
         custom_board_serial_number_textbox.SetValue(self.constants.custom_board_serial_number)
+        custom_board_serial_number_textbox.Bind(wx.EVT_TEXT, self.on_custom_board_serial_number_textbox)
         self.custom_board_serial_number_textbox = custom_board_serial_number_textbox
 
         # Button: Generate Serial Number (below)

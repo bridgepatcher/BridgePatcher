@@ -650,9 +650,19 @@ class UpdateFrame(wx.Frame):
 
     def _install_update(self) -> None:
         logging.info(f"Installing update: {self.pkg_download_path}")
+        utilities.cleanup_stale_update_staging_dirs()
         started = time.time()
+        install_succeeded = False
         try:
-            with utilities.root_owned_staging_dir("update-pkg-") as stage_dir:
+            # Once /usr/sbin/installer replaces BridgePatcher.app on disk, this
+            # running process's code signature no longer matches the on-disk bundle,
+            # so any further run_as_root() call is rejected by the privileged helper
+            # and falls back to an administrator password prompt. Defer staging
+            # cleanup to the newly launched app (and future pkg postinstall) instead.
+            with utilities.root_owned_staging_dir(
+                "update-pkg-",
+                defer_cleanup=lambda: install_succeeded or self._app_was_rewritten(started),
+            ) as stage_dir:
                 staged_pkg = stage_dir / self.pkg_download_path.name
                 cp_res = subprocess_wrapper.run_as_root(
                     ["/bin/cp", str(self.pkg_download_path), str(staged_pkg)],
@@ -667,8 +677,20 @@ class UpdateFrame(wx.Frame):
                     logging.error("Failed to stage update package into root-owned directory")
                     self._install_status = "handoff"
                     return
-                subprocess_wrapper.run_as_root(["/usr/sbin/chown", "root:wheel", str(staged_pkg)], capture_output=True)
-                subprocess_wrapper.run_as_root(["/bin/chmod", "0644", str(staged_pkg)], capture_output=True)
+                for perm_cmd in (
+                    ["/usr/sbin/chown", "root:wheel", str(staged_pkg)],
+                    ["/bin/chmod", "0644", str(staged_pkg)],
+                ):
+                    perm_res = subprocess_wrapper.run_as_root(perm_cmd, capture_output=True)
+                    if perm_res.returncode != 0:
+                        perm_output = f"{self._to_text(perm_res.stdout)}\n{self._to_text(perm_res.stderr)}"
+                        if "user cancel" in perm_output.lower():
+                            logging.info("User cancelled update")
+                            self._install_status = "cancelled"
+                            return
+                        logging.error(f"Failed to set permissions on staged update package ({perm_cmd[0]})")
+                        self._install_status = "handoff"
+                        return
 
                 expected_digest = self._verified_pkg_sha256 or self.expected_sha256
                 if not expected_digest or updates.sha256_of_file(staged_pkg) != expected_digest:
@@ -703,6 +725,7 @@ class UpdateFrame(wx.Frame):
                     logging.error(f"Installer reported success, but {self._installed_app_path() / 'Contents' / 'Info.plist'} was not (re)written")
                     self._install_status = "handoff"
                     return
+                install_succeeded = True
         except PermissionError as exc:
             logging.error(f"Could not create root-owned staging directory for update: {exc}")
             self._install_status = "handoff"

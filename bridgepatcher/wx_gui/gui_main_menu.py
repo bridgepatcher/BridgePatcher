@@ -368,6 +368,19 @@ class MainFrame(wx.Frame):
         if self.constants.project_status_checked is False:
             threading.Thread(target=self._check_project_status, daemon=True, name="project-status").start()
 
+        # Reclaim any update-pkg-* staging directory left behind by a completed
+        # in-app update (which defers deletion to avoid calling the helper after
+        # replacing the running bundle on disk). Runs silently via the XPC helper
+        # without ever prompting for a password.
+        if self.constants.stale_update_staging_checked is False:
+            self.constants.stale_update_staging_checked = True
+            if utilities.has_stale_update_staging_dirs():
+                threading.Thread(
+                    target=utilities.cleanup_stale_update_staging_dirs,
+                    daemon=True,
+                    name="update-staging-cleanup",
+                ).start()
+
         try:
             if self.constants.computer.build_model is None:
                 logging.info("No build model detected. Defaulting to current host hardware.")

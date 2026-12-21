@@ -86,6 +86,14 @@ class NvidiaWebDriver(BaseHardware):
         return {
             "Nvidia Web Drivers": {
                 PatchType.OVERWRITE_SYSTEM_VOLUME: {
+                    # GeForceGLDriverWeb caches CFSTR("com.nvidia.OpenGL") in _CFXPreferences before
+                    # opening nvDevice; allow nvDevice/nvSharedUserClient so GLEngine does not dlclose
+                    # it and leave a dangling CFConstantString key in nsattributedstringagent.
+                    **({
+                        "/System/Library/Sandbox/Profiles": {
+                            "nsattributedstringagent.sb": "26.0-25G229",
+                        },
+                    } if self._xnu_major >= os_data.sequoia.value else {}),
                     "/System/Library/Extensions": {
                         "GeForceAIRPluginWeb.bundle":     "WebDriver-387.10.10.10.40.140",
                         "GeForceGLDriverWeb.bundle":      "WebDriver-387.10.10.10.40.140",

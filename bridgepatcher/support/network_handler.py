@@ -3,13 +3,16 @@ network_handler.py: Library dedicated to Network Handling tasks including downlo
 Refactored: Thread-safe, non-blocking shutdown, and full diagnostic logging preserved.
 """
 
+import ssl
 import time
+import http.client
 import requests
+import urllib3
 import logging
 import enum
 import hashlib
 import subprocess
-from typing import Optional
+from typing import Optional, Tuple
 from pathlib import Path
 from urllib.parse import urlsplit
 from . import utilities
@@ -98,12 +101,18 @@ class NetworkUtilities:
             return requests.Response()
 
 class DownloadObject:
-    # A single stalled socket read (common on swcdn.apple.com over long
-    # multi-GB transfers) should not discard an otherwise-healthy download.
-    # These control how many times a transient network error is retried,
-    # resuming via HTTP Range instead of restarting from byte 0.
+    # A single stalled socket read or mid-stream TCP reset (common on
+    # swcdn.apple.com over multi-GB transfers and on cross-border links to
+    # GitHub's CDN) should not discard an otherwise-healthy download.
+    # MAX_DOWNLOAD_RETRIES bounds *consecutive* failures that make no forward
+    # progress; any resume that advances past the previous high-water mark
+    # resets the consecutive counter, bounded overall by MAX_TOTAL_RESUMES.
     MAX_DOWNLOAD_RETRIES = 5
+    MAX_TOTAL_RESUMES = 250
     RETRY_BACKOFF_BASE_SECONDS = 3
+    PROGRESS_RESUME_WAIT_SECONDS = 1
+    CHUNK_SIZE = 64 * 1024
+    STREAM_TIMEOUT = (15, 30)
 
     def __init__(self, url: str, path: str, checksum_algo: Optional["hashlib._Hash"] = None,
                  fallback_url: Optional[str] = None, fallback_headers: Optional[dict] = None) -> None:
@@ -113,7 +122,7 @@ class DownloadObject:
             path (str): Where to save the file
             checksum_algo: hashlib object fed with every downloaded byte
             fallback_url (str): Second URL serving the same bytes, switched to (resuming
-                where the first one stopped) after a transient failure of the first one.
+                where the first one stopped) after a zero-progress failure of the first one.
                 For GitHub release assets this is the API asset URL, see
                 updates.release_asset_api_url().
             fallback_headers (dict): Extra request headers for fallback_url
@@ -124,6 +133,7 @@ class DownloadObject:
             self.fallback_headers = dict(fallback_headers or {})
             self._active_url = url
             self._active_headers: dict = {}
+            self._range_validator: Optional[str] = None
             self.status = DownloadStatus.INACTIVE
             self.error_msg = ""
             self.filename = self._get_filename()
@@ -135,6 +145,7 @@ class DownloadObject:
             self.should_stop = False
             self.download_complete = False
             self.has_network = self._detect_network()
+            self._checksum_algo_name: Optional[str] = getattr(checksum_algo, "name", None) if checksum_algo is not None else None
             self._checksum_storage = checksum_algo
             self.checksum = None
             if self.has_network:
@@ -172,23 +183,104 @@ class DownloadObject:
     @staticmethod
     def _is_transient_http_error(error: Exception) -> bool:
         """
-        Server-side or rate-limit errors (5xx, 429) that are worth retrying
+        Server-side or rate-limit errors (5xx, 408, 429) that are worth retrying
         """
         response = getattr(error, "response", None)
         status = getattr(response, "status_code", None)
-        return isinstance(status, int) and (status >= 500 or status == 429)
+        return isinstance(status, int) and (status >= 500 or status in (408, 429))
+
+    def _is_retryable_http_error(self, error: requests.exceptions.HTTPError) -> bool:
+        if self._is_transient_http_error(error):
+            return True
+        # An unauthenticated api.github.com fallback URL can return 403 when the
+        # IP's 60 req/hr quota is exhausted; switching back to the primary URL
+        # avoids failing the whole download.
+        response = getattr(error, "response", None)
+        status = getattr(response, "status_code", None)
+        return status == 403 and bool(self.fallback_url) and self._active_url == self.fallback_url and self.url != self.fallback_url
 
     def _switch_to_fallback(self) -> bool:
         """
-        Continue the download from fallback_url, if there is one and it isn't used yet
+        Alternate between primary and fallback download URLs when one stalls
         """
-        if not self.fallback_url or self._active_url == self.fallback_url:
+        if not self.fallback_url or self.fallback_url == self.url:
             return False
-        logging.warning(f"Wechsle zur alternativen Download-Adresse: {self.fallback_url}")
-        logging.warning(f"Switching to the alternative download URL: {self.fallback_url}")
-        self._active_url = self.fallback_url
-        self._active_headers = dict(self.fallback_headers)
+        self._range_validator = None
+        if self._active_url != self.fallback_url:
+            logging.warning(f"Wechsle zur alternativen Download-Adresse: {self.fallback_url}")
+            logging.warning(f"Switching to the alternative download URL: {self.fallback_url}")
+            self._active_url = self.fallback_url
+            self._active_headers = dict(self.fallback_headers)
+            return True
+        logging.warning(f"Wechsle zurück zur primären Download-Adresse: {self.url}")
+        logging.warning(f"Switching back to the primary download URL: {self.url}")
+        self._active_url = self.url
+        self._active_headers = {}
         return True
+
+    @staticmethod
+    def _parse_content_range(header: Optional[str]) -> Optional[Tuple[int, Optional[int]]]:
+        """
+        Parse an RFC 9110 byte Content-Range header into (start, total).
+        Returns None if the header is missing or malformed.
+        """
+        if not header:
+            return None
+        text = header.strip()
+        if not text.lower().startswith("bytes "):
+            return None
+        range_part, sep, total_part = text[6:].strip().partition("/")
+        if not sep or "-" not in range_part:
+            return None
+        start_str, _, end_str = range_part.partition("-")
+        if not (start_str.isdigit() and end_str.isdigit()):
+            return None
+        start = int(start_str)
+        end = int(end_str)
+        if end < start:
+            return None
+        if total_part == "*":
+            return start, None
+        if not total_part.isdigit():
+            return None
+        total = int(total_part)
+        if end >= total:
+            return None
+        return start, total
+
+    @staticmethod
+    def _parse_unsatisfiable_total(header: Optional[str]) -> Optional[int]:
+        """
+        Parse total size from a 416 Content-Range header (e.g. 'bytes */12345').
+        """
+        if not header:
+            return None
+        text = header.strip()
+        if not text.lower().startswith("bytes "):
+            return None
+        range_part, sep, total_part = text[6:].strip().partition("/")
+        if sep and range_part.strip() == "*" and total_part.isdigit():
+            return int(total_part)
+        return None
+
+    def _reset_download_state(self, unlink_file: bool = False) -> None:
+        self.downloaded_file_size = 0.0
+        self._range_validator = None
+        if self._checksum_algo_name:
+            self._checksum_storage = hashlib.new(self._checksum_algo_name)
+        elif self._checksum_storage is not None:
+            self._checksum_storage = self._checksum_storage.__class__()
+        if unlink_file:
+            try:
+                if self.filepath.exists():
+                    self.filepath.unlink()
+            except OSError:
+                pass
+
+    def _sleep_interruptible(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while not self.should_stop and time.monotonic() < deadline:
+            time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
 
     # --- RESTORED DIAGNOSTIC/HELPER METHODS ---
     def _get_filename(self) -> str:
@@ -211,7 +303,7 @@ class DownloadObject:
         If unable to get file size, set to zero.
         Uses a HEAD request to identify the Content-Length header.
         """
-        logging.info("Probieren, zu ermitteln der Datei-Größe für: {self.url}")
+        logging.info(f"Probieren, zu ermitteln der Datei-Größe für: {self.url}")
         logging.debug(f"Attempting to determine file size for: {self.url}")
 
         try:
@@ -255,7 +347,9 @@ class DownloadObject:
             )
 
     def get_percent(self) -> float:
-        return -1 if self.total_file_size == 0.0 else (self.downloaded_file_size / self.total_file_size * 100)
+        if self.total_file_size == 0.0:
+            return -1
+        return min(self.downloaded_file_size / self.total_file_size * 100, 100.0)
 
     def get_speed(self) -> float:
         elapsed = time.time() - self.start_time
@@ -308,39 +402,72 @@ class DownloadObject:
             if not self._prepare_working_directory(self.filepath):
                 raise IOError(f"Could not prepare working directory: {self.error_msg}")
 
-            # Stage 3: Request Execution with detailed logging.
-            # A stalled socket read is a transient condition, not a fatal
-            # one - retry it a bounded number of times, resuming from the
-            # last confirmed byte via a Range request, instead of failing
-            # (and forcing a full restart of) the entire download.
-            attempt = 0
+            # Stage 3: Request Execution with progress-aware HTTP Range resume.
+            # Transient mid-stream drops that made net forward progress reset the
+            # consecutive failure counter so large downloads survive repeated TCP
+            # resets on slow or cross-border links, while zero-progress failures
+            # still terminate after MAX_DOWNLOAD_RETRIES attempts.
+            consecutive_failures = 0
+            total_resumes = 0
+            high_water_mark = 0.0
             while True:
+                if self.should_stop:
+                    raise InterruptedError("Download manually aborted.")
                 try:
                     self._download_stream()
                     break
-                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError,
-                        requests.exceptions.ChunkedEncodingError, requests.exceptions.HTTPError) as transient_error:
+                except (
+                    requests.exceptions.Timeout,
+                    requests.exceptions.ConnectionError,
+                    requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError,
+                    requests.exceptions.HTTPError,
+                    urllib3.exceptions.HTTPError,
+                    http.client.HTTPException,
+                    ssl.SSLError,
+                ) as transient_error:
                     if self.should_stop:
                         raise
-                    if isinstance(transient_error, requests.exceptions.HTTPError) and not self._is_transient_http_error(transient_error):
+                    if isinstance(transient_error, requests.exceptions.HTTPError) and not self._is_retryable_http_error(transient_error):
                         raise
-                    attempt += 1
-                    if attempt > self.MAX_DOWNLOAD_RETRIES:
-                        logging.error(f"Maximale Anzahl an Wiederholungsversuchen ({self.MAX_DOWNLOAD_RETRIES}) erreicht, gebe auf.")
-                        logging.error(f"Exhausted maximum retries ({self.MAX_DOWNLOAD_RETRIES}), giving up.")
-                        raise
-                    # The same bytes from the alternative URL, resumed via Range like any retry
-                    switched = self._switch_to_fallback()
-                    wait = 1 if switched else min(self.RETRY_BACKOFF_BASE_SECONDS * (2 ** (attempt - 1)), 30)
-                    logging.warning(
-                        f"Netzwerkfehler beim Herunterladen (Versuch {attempt}/{self.MAX_DOWNLOAD_RETRIES}), "
-                        f"setze in {wait}s bei Byte {int(self.downloaded_file_size)} fort: {transient_error}"
-                    )
-                    logging.warning(
-                        f"Transient network error while downloading (attempt {attempt}/{self.MAX_DOWNLOAD_RETRIES}), "
-                        f"resuming in {wait}s from byte {int(self.downloaded_file_size)}: {transient_error}"
-                    )
-                    time.sleep(wait)
+
+                    if self.downloaded_file_size > high_water_mark:
+                        high_water_mark = self.downloaded_file_size
+                        consecutive_failures = 0
+                        total_resumes += 1
+                        if total_resumes > self.MAX_TOTAL_RESUMES:
+                            logging.error(f"Maximale Anzahl an Fortsetzungen ({self.MAX_TOTAL_RESUMES}) erreicht, gebe auf.")
+                            logging.error(f"Exhausted maximum resumes ({self.MAX_TOTAL_RESUMES}), giving up.")
+                            raise
+                        wait = self.PROGRESS_RESUME_WAIT_SECONDS
+                        logging.warning(
+                            f"Verbindung beim Herunterladen unterbrochen (Fortsetzung {total_resumes}/{self.MAX_TOTAL_RESUMES}), "
+                            f"setze in {wait}s bei Byte {int(self.downloaded_file_size)} fort: {transient_error}"
+                        )
+                        logging.warning(
+                            f"Connection interrupted while downloading (resume {total_resumes}/{self.MAX_TOTAL_RESUMES}), "
+                            f"resuming in {wait}s from byte {int(self.downloaded_file_size)}: {transient_error}"
+                        )
+                    else:
+                        consecutive_failures += 1
+                        if consecutive_failures > self.MAX_DOWNLOAD_RETRIES:
+                            logging.error(f"Maximale Anzahl an Wiederholungsversuchen ({self.MAX_DOWNLOAD_RETRIES}) erreicht, gebe auf.")
+                            logging.error(f"Exhausted maximum retries ({self.MAX_DOWNLOAD_RETRIES}), giving up.")
+                            raise
+                        # Only alternate URLs on zero-progress failures so mid-stream
+                        # resumes on a working primary URL do not burn api.github.com's
+                        # unauthenticated hourly rate limit.
+                        switched = self._switch_to_fallback()
+                        wait = 1 if switched else min(self.RETRY_BACKOFF_BASE_SECONDS * (2 ** (consecutive_failures - 1)), 30)
+                        logging.warning(
+                            f"Netzwerkfehler beim Herunterladen (Versuch {consecutive_failures}/{self.MAX_DOWNLOAD_RETRIES}), "
+                            f"setze in {wait}s bei Byte {int(self.downloaded_file_size)} fort: {transient_error}"
+                        )
+                        logging.warning(
+                            f"Transient network error while downloading (attempt {consecutive_failures}/{self.MAX_DOWNLOAD_RETRIES}), "
+                            f"resuming in {wait}s from byte {int(self.downloaded_file_size)}: {transient_error}"
+                        )
+                    self._sleep_interruptible(wait)
 
             # The retry/resume refactor above updates the running hash incrementally
             # in _download_stream(), but never finalized it into self.checksum - so
@@ -389,9 +516,12 @@ class DownloadObject:
         logging.debug("Opening network stream...")
 
         headers = dict(self._active_headers)
+        offset = int(self.downloaded_file_size)
         mode = 'wb'
-        if self.downloaded_file_size > 0:
-            headers['Range'] = f"bytes={int(self.downloaded_file_size)}-"
+        if offset > 0:
+            headers['Range'] = f"bytes={offset}-"
+            if self._range_validator:
+                headers['If-Range'] = self._range_validator
             mode = 'ab'
 
         # Talk to the session directly here (rather than through
@@ -400,47 +530,129 @@ class DownloadObject:
         # exceptions that the retry loop in _download() can catch.
         logging.info(f"Download-Adresse: {self._active_url}")
         logging.info(f"Download URL: {self._active_url}")
-        response = SESSION.get(self._active_url, stream=True, timeout=15, headers=headers)
+        with SESSION.get(self._active_url, stream=True, timeout=self.STREAM_TIMEOUT, headers=headers) as response:
+            if response.status_code == 416 and offset > 0:
+                unsatisfiable_total = self._parse_unsatisfiable_total(response.headers.get("Content-Range"))
+                if unsatisfiable_total is not None and offset == unsatisfiable_total:
+                    if self.total_file_size == 0.0:
+                        self.total_file_size = float(unsatisfiable_total)
+                    return
+                if self.total_file_size > 0 and offset == int(self.total_file_size):
+                    return
+                logging.warning(
+                    f"HTTP 416 bei Byte {offset} (Content-Range: {response.headers.get('Content-Range')}), "
+                    "starte Download von vorn."
+                )
+                logging.warning(
+                    f"HTTP 416 at byte {offset} (Content-Range: {response.headers.get('Content-Range')}), "
+                    "restarting download from byte 0."
+                )
+                self._reset_download_state(unlink_file=True)
+                raise requests.exceptions.ConnectionError(
+                    f"HTTP 416 Range Not Satisfiable at offset {offset}"
+                )
 
-        # 200 = full response, 206 = partial/resumed response.
-        if response.status_code not in (200, 206):
-            raise requests.exceptions.HTTPError(f"HTTP Status Code {response.status_code}", response=response)
+            # 200 = full response, 206 = partial/resumed response.
+            if response.status_code not in (200, 206):
+                raise requests.exceptions.HTTPError(f"HTTP Status Code {response.status_code}", response=response)
 
-        # The size pre-check (HEAD) can fail on a slow redirect; the GET's own headers
-        # still give the size, so the progress bar shows a percentage instead of pulsing.
-        if self.total_file_size == 0.0:
-            try:
-                if response.status_code == 200 and "Content-Length" in response.headers:
-                    self.total_file_size = float(response.headers["Content-Length"])
-                elif response.status_code == 206 and "/" in response.headers.get("Content-Range", ""):
-                    self.total_file_size = float(response.headers["Content-Range"].rsplit("/", 1)[1])
-                if self.total_file_size:
-                    logging.info(f"File size from the download response: {self.total_file_size} bytes")
-            except ValueError:
-                self.total_file_size = 0.0
+            compressed = bool(response.headers.get("Content-Encoding"))
+            validator = response.headers.get("ETag") or response.headers.get("Last-Modified")
+            if response.status_code != 206 or validator:
+                self._range_validator = validator
 
-        if response.status_code == 200 and mode == 'ab':
-            # Server ignored our Range request and is resending the whole
-            # file - restart the file on disk so it isn't corrupted.
-            logging.warning("Server hat Range-Anfrage ignoriert, Download wird neu gestartet.")
-            logging.warning("Server ignored Range request, restarting download from scratch.")
-            mode = 'wb'
-            self.downloaded_file_size = 0.0
-            if self._checksum_storage:
-                self._checksum_storage = self._checksum_storage.__class__()
+            if response.status_code == 206:
+                parsed = self._parse_content_range(response.headers.get("Content-Range"))
+                if parsed is None or parsed[0] != offset:
+                    logging.warning(
+                        f"Unerwarteter Content-Range-Header ({response.headers.get('Content-Range')}) "
+                        f"für Offset {offset}, starte Download neu."
+                    )
+                    logging.warning(
+                        f"Unexpected Content-Range header ({response.headers.get('Content-Range')}) "
+                        f"for offset {offset}, restarting download from byte 0."
+                    )
+                    self._reset_download_state(unlink_file=True)
+                    raise requests.exceptions.ConnectionError(
+                        f"Unexpected Content-Range header: {response.headers.get('Content-Range')}"
+                    )
+                if parsed[1] is not None:
+                    if self.total_file_size > 0 and parsed[1] != int(self.total_file_size):
+                        logging.warning(
+                            f"Dateigröße hat sich während des Downloads geändert "
+                            f"({int(self.total_file_size)} -> {parsed[1]}), starte neu."
+                        )
+                        logging.warning(
+                            f"Remote file size changed during download "
+                            f"({int(self.total_file_size)} -> {parsed[1]}), restarting from byte 0."
+                        )
+                        self.total_file_size = float(parsed[1])
+                        self._reset_download_state(unlink_file=True)
+                        raise requests.exceptions.ConnectionError("Remote file size changed during resume")
+                    if self.total_file_size == 0.0:
+                        self.total_file_size = float(parsed[1])
+                        logging.info(f"File size from the download response: {self.total_file_size} bytes")
+            else:
+                if offset > 0:
+                    # Server ignored our Range request (or If-Range detected a
+                    # changed file) and is resending from byte 0.
+                    logging.warning("Server hat Range-Anfrage ignoriert, Download wird neu gestartet.")
+                    logging.warning("Server ignored Range request, restarting download from scratch.")
+                    mode = 'wb'
+                    self._reset_download_state()
+                    self._range_validator = validator
+                # The size pre-check (HEAD) can fail on a slow redirect; the GET's own
+                # Content-Length still gives the size so the progress bar shows a percentage.
+                if not compressed and "Content-Length" in response.headers:
+                    try:
+                        cl = float(response.headers["Content-Length"])
+                        if cl > 0 and (self.total_file_size == 0.0 or offset > 0):
+                            self.total_file_size = cl
+                            logging.info(f"File size from the download response: {self.total_file_size} bytes")
+                    except ValueError:
+                        pass
 
-        with open(self.filepath, mode) as file:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if self.should_stop:
-                    logging.warning(f"Herunterladen gestoppt von Benutzer auf {self.downloaded_file_size} bytes.")
-                    logging.warning(f"Download stopped by user at {self.downloaded_file_size} bytes.")
-                    raise InterruptedError("Download manually aborted.")
+            expected_response_length: Optional[int] = None
+            if not compressed and "Content-Length" in response.headers:
+                try:
+                    expected_response_length = int(response.headers["Content-Length"])
+                except ValueError:
+                    expected_response_length = None
 
-                if chunk:
-                    file.write(chunk)
-                    self.downloaded_file_size += len(chunk)
-                    if self._checksum_storage:
-                        self._checksum_storage.update(chunk)
+            bytes_this_response = 0
+            with open(self.filepath, mode) as file:
+                for chunk in response.iter_content(chunk_size=self.CHUNK_SIZE):
+                    if self.should_stop:
+                        logging.warning(f"Herunterladen gestoppt von Benutzer auf {self.downloaded_file_size} bytes.")
+                        logging.warning(f"Download stopped by user at {self.downloaded_file_size} bytes.")
+                        raise InterruptedError("Download manually aborted.")
+
+                    if chunk:
+                        file.write(chunk)
+                        chunk_len = len(chunk)
+                        bytes_this_response += chunk_len
+                        self.downloaded_file_size += chunk_len
+                        if self._checksum_storage:
+                            self._checksum_storage.update(chunk)
+                file.flush()
+
+            # Catch silent mid-stream TCP FIN truncation that urllib3/requests
+            # might otherwise treat as a clean EOF.
+            if not compressed:
+                if self.total_file_size > 0:
+                    if self.downloaded_file_size < self.total_file_size:
+                        raise requests.exceptions.ConnectionError(
+                            f"Incomplete transfer: received {int(self.downloaded_file_size)} of {int(self.total_file_size)} bytes"
+                        )
+                    if self.downloaded_file_size > self.total_file_size:
+                        self._reset_download_state(unlink_file=True)
+                        raise requests.exceptions.ConnectionError(
+                            f"Corrupt transfer size: exceeded expected {int(self.total_file_size)} bytes"
+                        )
+                elif expected_response_length is not None and bytes_this_response < expected_response_length:
+                    raise requests.exceptions.ConnectionError(
+                        f"Incomplete response: received {bytes_this_response} of {expected_response_length} bytes"
+                    )
 
     def _prepare_working_directory(self, path: Path) -> bool:
         try:

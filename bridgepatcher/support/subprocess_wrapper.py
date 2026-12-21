@@ -542,6 +542,23 @@ def run_as_root(*args, **kwargs):
     return _run_via_authorization_services(_command, reason=reason, **kwargs)
 
 
+def run_as_root_without_prompt(*args, **kwargs) -> Optional[subprocess.CompletedProcess]:
+    """
+    Run subprocess as root only when it can succeed without showing an
+    administrator password prompt (already root, or via the Privileged Helper
+    XPC LaunchDaemon). Returns None when elevation would require a prompt.
+    """
+    if not Path(args[0][0]).exists():
+        raise FileNotFoundError(f"File not found: {args[0][0]}")
+
+    _command = list(args[0])
+
+    if os.geteuid() == 0:
+        return subprocess.run(_command, **kwargs)
+
+    return _run_via_privileged_helper(_command, **kwargs)
+
+
 # Wrapper run as root by _run_via_authorization_services(). Constant script, the real
 # command is passed as positional parameters ("$@"), so no argument is ever re-parsed
 # by the shell. 'set -C' (noclobber) opens the result files with O_EXCL, so a file or

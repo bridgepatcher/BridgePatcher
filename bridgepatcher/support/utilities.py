@@ -22,6 +22,7 @@ import fcntl
 import py_sip_xnu
 
 from pathlib import Path, PurePosixPath
+from typing import Callable, Optional
 
 from .. import constants
 
@@ -1267,13 +1268,19 @@ def verify_apple_pkg_signature(pkg_path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def root_owned_staging_dir(prefix: str = "stage-"):
+def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Callable[[], bool]] = None):
     """
     Create a unique root:wheel 0755 staging directory under system_lock.STATE_DIRECTORY.
 
     Files copied into this directory cannot be modified, unlinked, or replaced with
     symlinks by non-root processes, closing same-user TOCTOU windows between
     verification (SHA-256 / pkgutil signature) and privileged execution.
+
+    If defer_cleanup is supplied and returns True when leaving the block, the
+    caller takes responsibility for removing the staging directory later (used by
+    in-app updates once /usr/sbin/installer has replaced BridgePatcher.app on disk,
+    after which the old process's code signature no longer matches disk and any
+    privileged helper call would fail and fall back to a password prompt).
     """
     from . import subprocess_wrapper, system_lock
 
@@ -1311,9 +1318,106 @@ def root_owned_staging_dir(prefix: str = "stage-"):
             raise PermissionError(f"Staging directory is not root-only: {staging_dir}")
         yield staging_dir
     finally:
-        if created or staging_dir.exists() or staging_dir.is_symlink():
+        should_defer = False
+        if defer_cleanup is not None:
+            try:
+                should_defer = bool(defer_cleanup())
+            except Exception:
+                should_defer = False
+        if not should_defer and (created or staging_dir.exists() or staging_dir.is_symlink()):
             subprocess_wrapper.run_as_root(
                 ["/bin/rm", "-rf", str(staging_dir)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
             )
+
+
+_UPDATE_STAGING_DIR_RE = re.compile(r"^update-pkg-[0-9a-f]{24}$")
+
+
+def _find_stale_update_staging_dirs() -> list:
+    from . import system_lock
+
+    state_dir = Path(system_lock.STATE_DIRECTORY)
+    if not system_lock.path_is_root_only(state_dir) or not state_dir.is_dir():
+        return []
+
+    matches = []
+    try:
+        with os.scandir(state_dir) as entries:
+            for entry in entries:
+                if not _UPDATE_STAGING_DIR_RE.fullmatch(entry.name):
+                    continue
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+                candidate = state_dir / entry.name
+                if system_lock.path_is_root_only(candidate):
+                    matches.append(candidate)
+    except OSError:
+        return []
+    matches.sort()
+    return matches
+
+
+def _active_installer_commands() -> Optional[list]:
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-axww", "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return [line for line in result.stdout.splitlines() if "installer" in line]
+
+
+def has_stale_update_staging_dirs() -> bool:
+    """
+    Fast unprivileged check for leftover update-pkg-* staging directories under
+    STATE_DIRECTORY.
+    """
+    return bool(_find_stale_update_staging_dirs())
+
+
+def cleanup_stale_update_staging_dirs(exclude: Optional[Path] = None) -> int:
+    """
+    Remove leftover update-pkg-* staging directories under STATE_DIRECTORY
+    without ever showing an administrator password prompt.
+    """
+    from . import subprocess_wrapper
+
+    candidates = _find_stale_update_staging_dirs()
+    if not candidates:
+        return 0
+
+    installer_lines = _active_installer_commands()
+    if installer_lines is None:
+        logging.warning("Skipping stale update staging cleanup: could not inspect active installer processes")
+        return 0
+
+    exclude_resolved = Path(exclude).resolve(strict=False) if exclude is not None else None
+    removed = 0
+    for entry in candidates:
+        if exclude_resolved is not None and entry.resolve(strict=False) == exclude_resolved:
+            continue
+        entry_str = str(entry)
+        if any(entry_str in line or entry.name in line for line in installer_lines):
+            logging.info(f"Skipping active update staging directory: {entry}")
+            continue
+        result = subprocess_wrapper.run_as_root_without_prompt(
+            ["/bin/rm", "-rf", entry_str],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        if result is None:
+            # Helper unavailable (e.g. source build); never prompt on background cleanup.
+            break
+        if result.returncode == 0:
+            removed += 1
+            logging.info(f"Cleaned up stale update staging directory: {entry}")
+        else:
+            logging.warning(f"Failed to clean up stale update staging directory {entry} (rc={result.returncode})")
+    return removed

@@ -29,6 +29,9 @@ class DownloadFrame(wx.Frame):
     # Size of the release notes view shown while an app update downloads
     CHANGELOG_WIDTH:  int = 610
     CHANGELOG_HEIGHT: int = 320
+    # Throttle label / indeterminate pulse redraws while still yielding at
+    # thread_sleep_interval so Cancel and Cmd+Q stay immediate.
+    UI_UPDATE_INTERVAL: float = 0.2
 
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, download_obj: network_handler.DownloadObject, item_name: str, download_icon = None, cancel_message: str = None, changelog: str = None, allow_cancel: bool = True) -> None:
         logging.info("Initializing Download Frame")
@@ -110,6 +113,9 @@ class DownloadFrame(wx.Frame):
         frame.ShowWindowModal()
 
         self.download_obj.download()
+        last_percentage = None
+        last_amount_str = None
+        last_ui_update = 0.0
         while self.download_obj.is_active():
 
             # wx.Yield() at the bottom of this loop pumps the event queue, so a Cmd+Q
@@ -124,27 +130,43 @@ class DownloadFrame(wx.Frame):
                 self.download_obj.stop()
                 return
 
+            now = time.monotonic()
             percentage: int = round(self.download_obj.get_percent())
             if percentage == 0:
                 percentage = 1
+            elif percentage > 100:
+                percentage = 100
+
+            percent_changed = percentage != last_percentage
+            ui_due = (now - last_ui_update) >= self.UI_UPDATE_INTERVAL
 
             # The teardown can also land between the check above and these calls,
             # so the widget updates stay guarded on their own.
-            try:
-                if percentage == -1:
-                    amount_str = f"{utilities.human_fmt(self.download_obj.downloaded_file_size)} downloaded ({utilities.human_fmt(self.download_obj.get_speed())}/s)"
-                    progress_bar.Pulse()
-                else:
-                    amount_str = f"{utilities.seconds_to_readable_time(self.download_obj.get_time_remaining())}left - {utilities.human_fmt(self.download_obj.downloaded_file_size)} of {utilities.human_fmt(self.download_obj.total_file_size)} ({utilities.human_fmt(self.download_obj.get_speed())}/s)"
-                    progress_bar.SetValue(int(percentage))
+            # On macOS, wx.GA_PROGRESS updates the Dock tile bitmap (SetProcessBitmap)
+            # on every SetValue/Pulse call, so only push changed percentages (or pulse
+            # at UI_UPDATE_INTERVAL when total size is unknown).
+            if percent_changed or ui_due:
+                try:
+                    if percentage == -1:
+                        amount_str = f"{utilities.human_fmt(self.download_obj.downloaded_file_size)} downloaded ({utilities.human_fmt(self.download_obj.get_speed())}/s)"
+                        progress_bar.Pulse()
+                    else:
+                        amount_str = f"{utilities.seconds_to_readable_time(self.download_obj.get_time_remaining())}left - {utilities.human_fmt(self.download_obj.downloaded_file_size)} of {utilities.human_fmt(self.download_obj.total_file_size)} ({utilities.human_fmt(self.download_obj.get_speed())}/s)"
+                        if percent_changed:
+                            progress_bar.SetValue(int(percentage))
 
-                label_amount.SetLabel(amount_str)
-                label_amount.Centre(wx.HORIZONTAL)
-            except RuntimeError:
-                logging.info("Download window destroyed mid-update, stopping download")
-                self.user_cancelled = True
-                self.download_obj.stop()
-                return
+                    if amount_str != last_amount_str:
+                        label_amount.SetLabel(amount_str)
+                        label_amount.Centre(wx.HORIZONTAL)
+                        last_amount_str = amount_str
+
+                    last_percentage = percentage
+                    last_ui_update = now
+                except RuntimeError:
+                    logging.info("Download window destroyed mid-update, stopping download")
+                    self.user_cancelled = True
+                    self.download_obj.stop()
+                    return
 
             wx.Yield()
             time.sleep(self.constants.thread_sleep_interval)

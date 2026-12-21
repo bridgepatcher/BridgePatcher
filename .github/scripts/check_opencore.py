@@ -24,6 +24,11 @@ anywhere (off macOS with the pyobjc/wx stubs shared with check_secure_boot_model
               efi:drivers   every enabled UEFI > Drivers entry is in the built
                             EFI and is a PE image for the same CPU as
                             OpenCore.efi - OpenCore can't load it otherwise.
+              efi:booter-quirks  T2 EFI configs keep Booter > Quirks >
+                            ProtectSecureBoot disabled (#1173 / #1174) so
+                            OpenRuntime.efi doesn't reject Windows 11's UEFI
+                            Secure Boot / Microsoft variable writes with
+                            EFI_SECURITY_VIOLATION (0xc0000022).
               opencore:code known bugs in OpenCore's own code (OPENCORE_CODE_BUGS):
                             if the shipped OpenCore still has the code (its
                             DEBUG build carries that code's log line), every
@@ -213,7 +218,12 @@ UNKNOWN_MODEL_RE = re.compile(r"PlatformInfo->Generic->SystemProductName has unk
 PLATFORM_UPDATES = {"UpdateDataHub": "DataHub (board-id, SMC data)", "UpdateNVRAM": "NVRAM (BID, firmware features)",
                     "UpdateSMBIOS": "SMBIOS"}
 
-CHECK_LABELS = {"ocvalidate": "ocvalidate", "efi:drivers": "Built EFI", "opencore:code": "Shipped OpenCore code"}
+CHECK_LABELS = {
+    "ocvalidate": "ocvalidate",
+    "efi:drivers": "Built EFI",
+    "efi:booter-quirks": "Built EFI",
+    "opencore:code": "Shipped OpenCore code",
+}
 IMAGE_FILE_MACHINE = {0x014C: "IA32", 0x8664: "X64", 0xAA64: "AARCH64"}
 
 # Bugs in OpenCore's own code that a valid config.plist still runs into.
@@ -331,6 +341,30 @@ def _check_drivers(oc_folder: Path, config: dict) -> list:
     return found
 
 
+def _check_booter_quirks(config: dict, is_t2: bool) -> list:
+    """efi:booter-quirks findings for one built EFI: (subject, detail, risk, cause)."""
+    if not is_t2:
+        return []
+    booter = config.get("Booter")
+    quirks = booter.get("Quirks") if isinstance(booter, dict) else None
+    if not isinstance(quirks, dict):
+        return []
+    value = quirks.get("ProtectSecureBoot")
+    if value is not False:
+        return [(
+            "Booter > Quirks > ProtectSecureBoot",
+            f"ProtectSecureBoot is {value!r} on a T2 target (expected False)",
+            NO_BOOT,
+            ("With Booter > Quirks > ProtectSecureBoot enabled, OpenRuntime.efi returns "
+             "EFI_SECURITY_VIOLATION on writes to UEFI Secure Boot and Microsoft boot variables "
+             "(PK, KEK, db, dbx, gMicrosoftVariableGuid). Windows 11 booted through OpenCore on "
+             "T2 Macs then stops at the recovery screen with 0xc0000022 (STATUS_ACCESS_DENIED) "
+             "(Issue #1173, fixed in #1174). T2 Macs do not have the MacPro5,1 NVRAM fragmentation "
+             "bug this quirk is for, so ProtectSecureBoot must stay False on every T2 config."),
+        )]
+    return []
+
+
 def run_build(root: Path, out: Path) -> dict:
     import logging
     import plistlib
@@ -378,6 +412,7 @@ def run_build(root: Path, out: Path) -> dict:
                   "opencore_package": c.opencore_zip_name}
         manifest["scenarios"].append(record)
         for check, found in (("efi:drivers", _check_drivers(config_path.parent, config)),
+                             ("efi:booter-quirks", _check_booter_quirks(config, record["t2"])),
                              ("opencore:code", _check_code_bugs(config_path.parent, config, code_bugs,
                                                                 c.opencore_version))):
             for subject, detail, risk, cause in found:
@@ -747,7 +782,7 @@ def main() -> int:
             parser.error("build needs --out")
         out = Path(args.out).resolve()
         manifest = run_build(Path(args.root).resolve(), out)
-        print(f"Built {len(manifest['scenarios'])} configs, {len(manifest['findings'])} efi:drivers/opencore:code finding(s)")
+        print(f"Built {len(manifest['scenarios'])} configs, {len(manifest['findings'])} efi:drivers/efi:booter-quirks/opencore:code finding(s)")
         if manifest["fatal"]:
             print(f"could not run: {manifest['fatal']}", file=sys.stderr)
             return 2

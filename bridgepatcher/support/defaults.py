@@ -99,6 +99,7 @@ class GenerateDefaults:
         self._check_amfipass_supported()
         self._load_gui_defaults()
         self._enforce_secure_boot_consistency()
+        self._enforce_t2_smbios_consistency()
 
 
     def _general_probe(self) -> None:
@@ -301,6 +302,12 @@ class GenerateDefaults:
 
         if "-v" in (utilities.get_nvram("boot-args", decode=True) or "").split():
             self.constants.verbose_debug = True
+
+        if utilities.is_t2_mac(self.model):
+            # Do not carry leftover Spoofed-SN/MLB from NVRAM into T2 builds:
+            # T2 Macs default to native SMBIOS ("None"), and stale spoofed serials
+            # break SEP APFS decryption (ERROR -69461).
+            return
 
         self.constants.custom_serial_number = utilities.get_patcher_nvram("Spoofed-SN")
         self.constants.custom_board_serial_number = utilities.get_patcher_nvram("Spoofed-MLB")
@@ -638,6 +645,24 @@ class GenerateDefaults:
         if self.constants.sip_status is False or self.constants.custom_sip_value:
             logging.info("- SIP is lowered for root patching, disabling SecureBootModel (overrides stored GUI setting)")
             self.constants.secure_status = False
+
+
+    def _enforce_t2_smbios_consistency(self) -> None:
+        """
+        Ignore stale persisted custom serials on T2 Macs when SMBIOS spoofing is disabled ("None").
+
+        Older builds populated GUI:custom_serial_number / GUI:custom_board_serial_number from
+        NVRAM Spoofed-SN/MLB when Settings was opened; leaving them active after switching back
+        to "None" caused T2 EFI builds to re-enable UpdateSMBIOS and fail APFS decryption.
+        """
+        if not utilities.is_t2_mac(self.model):
+            return
+        if self.constants.serial_settings != "None":
+            return
+        if self.constants.custom_serial_number or self.constants.custom_board_serial_number:
+            logging.info("- T2 Mac with SMBIOS Spoof Level 'None': clearing leftover custom serial settings")
+            self.constants.custom_serial_number = ""
+            self.constants.custom_board_serial_number = ""
 
     # Persisted GUI:* attributes whose default on Constants is None.
     # getattr() returns None before _load_gui_defaults() runs, so type(default)

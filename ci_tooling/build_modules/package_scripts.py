@@ -338,6 +338,54 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_cleanup_stale_update_staging_dirs(self) -> str:
+        """
+        ZSH function to remove leftover update-pkg-* staging directories from prior
+        in-app updates without touching the directory containing the active package.
+        """
+
+        _script = ""
+
+        _script += "function _cleanupStaleUpdateStagingDirs() {\n"
+        _script += "    if [[ $pathToTargetVolume != \"/\" ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n\n"
+
+        _script += "    local stateDir=\"/var/db/com.bridgepatcher.bridgepatcher\"\n"
+        _script += "    if [[ -L \"$stateDir\" || ! -d \"$stateDir\" ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n\n"
+
+        _script += "    local stateUid stateMode\n"
+        _script += "    stateUid=$(/usr/bin/stat -f %u \"$stateDir\" 2>/dev/null) || return 0\n"
+        _script += "    stateMode=$(/usr/bin/stat -f %Lp \"$stateDir\" 2>/dev/null) || return 0\n"
+        _script += "    if [[ \"$stateUid\" != \"0\" ]] || ! print -r -- \"$stateMode\" | /usr/bin/grep -qE '^[0-7]{3,4}$' || (( (8#$stateMode & 8#022) != 0 )); then\n"
+        _script += "        echo \"Skipping update staging cleanup: $stateDir is not root-only\"\n"
+        _script += "        return 0\n"
+        _script += "    fi\n\n"
+
+        _script += "    local activePkgDir=\"\"\n"
+        _script += "    if [[ -n \"$pathToPackage\" ]]; then\n"
+        _script += "        activePkgDir=\"${pathToPackage:h:A}\"\n"
+        _script += "    fi\n\n"
+
+        _script += "    local entry name entryUid\n"
+        _script += "    for entry in \"$stateDir\"/update-pkg-*(N); do\n"
+        _script += "        name=\"${entry:t}\"\n"
+        _script += "        print -r -- \"$name\" | /usr/bin/grep -qE '^update-pkg-[0-9a-f]{24}$' || continue\n"
+        _script += "        [[ ! -L \"$entry\" && -d \"$entry\" ]] || continue\n"
+        _script += "        [[ -n \"$activePkgDir\" && \"${entry:A}\" == \"$activePkgDir\" ]] && continue\n"
+        _script += "        entryUid=$(/usr/bin/stat -f %u \"$entry\" 2>/dev/null) || continue\n"
+        _script += "        [[ \"$entryUid\" == \"0\" ]] || continue\n"
+        _script += "        echo \"Cleaning up stale update staging directory: $entry\"\n"
+        _script += "        /bin/rm -rf -- \"$entry\"\n"
+        _script += "    done\n"
+        _script += "    return 0\n"
+        _script += "}\n"
+
+        return _script
+
+
     def generate_create_alias(self) -> str:
         """
         ZSH function to create alias
@@ -907,6 +955,7 @@ class ZSHFunctions:
 
         _script += "function _main() {\n"
         _script += "    _installHelperDaemon \"$pathToTargetVolume/$helperPath\" \"$pathToTargetVolume/$helperPlistPath\"\n"
+        _script += "    _cleanupStaleUpdateStagingDirs\n"
         _script += "    _createAlias \"$pathToTargetVolume/$mainAppPath\" \"$pathToTargetVolume/$shimAppPath\"\n"
         _script += "    _linkLegacyInstallDirectory\n"
         _script += "    _migrateLaunchServices\n"
@@ -1138,6 +1187,8 @@ class GenerateScripts:
         _script += "\n"
 
         _script += self.zsh_functions.generate_install_helper_daemon()
+        _script += "\n"
+        _script += self.zsh_functions.generate_cleanup_stale_update_staging_dirs()
         _script += "\n"
         _script += self.zsh_functions.generate_create_alias()
         _script += "\n"
