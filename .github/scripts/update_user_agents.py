@@ -13,7 +13,7 @@ Version sources:
   Chrome  Google's VersionHistory API (stable channel, macOS)
   Edge    Microsoft's Edge update API (stable channel, macOS)
   Safari  Apple's Safari release notes index (betas are skipped)
-  Firefox Mozilla's product-details API (latest release)
+  Firefox Mozilla's product-details API (latest release, and latest ESR for lines marked "# esr:")
 
 Chrome and Edge send reduced user agents (Chrome/158.0.0.0), so only the major
 version is updated. In an Edge user agent the Chrome/ token follows the Edge
@@ -50,6 +50,9 @@ UA_MARKER = "Mozilla/5.0"
 # A line ending in this comment holds an old system's last browser version on purpose (see
 # user_agent.OLD_BROWSER_USER_AGENTS): it's never updated
 FROZEN_MARKER = "# frozen:"
+# A line ending in this comment holds a browser built on Firefox ESR (Tor Browser, Mullvad Browser): its
+# Firefox version follows the latest ESR, not the latest Firefox release
+ESR_MARKER = "# esr:"
 CHROME_RE = re.compile(r"(?<![\w.])Chrome/(\d+)\.0\.0\.0")
 EDGE_RE = re.compile(r"(?<![\w.])Edg/(\d+)\.0\.0\.0")
 # iPhone and iPad Safari put Mobile/<build> between Version/ and Safari/
@@ -100,6 +103,10 @@ def latest_firefox() -> int:
     return vtuple(fetch_json(FIREFOX_URL)["LATEST_FIREFOX_VERSION"].split("esr")[0])[0]
 
 
+def latest_firefox_esr() -> int:
+    return vtuple(fetch_json(FIREFOX_URL)["FIREFOX_ESR"].split("esr")[0])[0]
+
+
 def update_line(line: str, latest: dict) -> str:
     """Bump the browser versions in one source line that holds a user agent."""
     if UA_MARKER not in line or FROZEN_MARKER in line:
@@ -119,7 +126,7 @@ def update_line(line: str, latest: dict) -> str:
     elif CHROME_RE.search(line):
         bump_major(CHROME_RE, latest.get("chrome"))
 
-    firefox = latest.get("firefox")
+    firefox = latest.get("firefox_esr" if ESR_MARKER in line else "firefox")
     if firefox and "Firefox/" in line:
         line = FIREFOX_RE.sub(lambda m: m.group(0) if int(m.group(1)) >= firefox
                               else m.group(0).replace(f"{m.group(1)}.0", f"{firefox}.0", 1), line)
@@ -146,7 +153,7 @@ def main() -> int:
 
     latest, failed = {}, []
     for name, fn in (("chrome", latest_chrome), ("edge", latest_edge), ("safari", latest_safari),
-                     ("firefox", latest_firefox)):
+                     ("firefox", latest_firefox), ("firefox_esr", latest_firefox_esr)):
         try:
             latest[name] = fn()
             print(f"Latest stable {name}: {latest[name]}")

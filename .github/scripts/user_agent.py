@@ -59,8 +59,16 @@ CURRENT_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Windows NT 10.0; rv:162.0) Gecko/20100101 Firefox/162.0",
     "Mozilla/5.0 (Windows NT 10.0; WOW64; rv:162.0) Gecko/20100101 Firefox/162.0",
     "Mozilla/5.0 (X11; Linux i686; rv:162.0) Gecko/20100101 Firefox/162.0",
-    # Opera (Windows) and Samsung Internet (Android)
+    # Tor Browser and Mullvad Browser (both built on Firefox ESR by the Tor Project): Windows, macOS, Linux.
+    # They send the same user agent as each other, which drops the 64-bit token on Windows. Marked "# esr:",
+    # so update_user_agents.py keeps them on the latest Firefox ESR. (Brave sends Chrome's user agent, above.)
+    "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/153.0",  # esr: Tor/Mullvad Browser
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:153.0) Gecko/20100101 Firefox/153.0",  # esr: Tor/Mullvad Browser
+    "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0",  # esr: Tor/Mullvad Browser
+    # Opera (Windows, macOS, Linux) and Samsung Internet (Android)
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36 OPR/143.0.0.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36 OPR/143.0.0.0",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36 OPR/143.0.0.0",
     "Mozilla/5.0 (Linux; Android 16; SM-S931B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/30.0 Chrome/160.0.0.0 Mobile Safari/537.36",
 )
 
@@ -132,6 +140,10 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "AppleCoreMedia/1.0.0.20L563 (Apple TV; U; CPU OS 16_5 like Mac OS X; en_us)",  # frozen: Apple TV media player
     "Mozilla/5.0 (Linux; U; Android 4.2.2; en-us; AFTB Build/JDQ39) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 Mobile Safari/534.30",  # frozen: Fire TV
     "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36",  # frozen: Samsung TV
+    # Yandex Browser 26.10 (Chromium 152) on Windows and macOS. Frozen: its own version and the Chromium it
+    # ships don't follow Chrome's, so the updater can't keep them current.
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 YaBrowser/26.10.0.0 Safari/537.36",  # frozen: Yandex Browser, Windows
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 YaBrowser/26.10.0.0 Safari/537.36",  # frozen: Yandex Browser, macOS
 )
 
 # Tried in this order (typosquat_sites.fetch()): today's browsers first, then the older ones
