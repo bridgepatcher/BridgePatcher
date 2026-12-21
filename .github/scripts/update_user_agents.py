@@ -47,6 +47,9 @@ SAFARI_URL = "https://developer.apple.com/tutorials/data/documentation/safari-re
 FIREFOX_URL = "https://product-details.mozilla.org/1.0/firefox_versions.json"
 
 UA_MARKER = "Mozilla/5.0"
+# A line ending in this comment holds an old system's last browser version on purpose (see
+# user_agent.OLD_BROWSER_USER_AGENTS): it's never updated
+FROZEN_MARKER = "# frozen:"
 CHROME_RE = re.compile(r"(?<![\w.])Chrome/(\d+)\.0\.0\.0")
 EDGE_RE = re.compile(r"(?<![\w.])Edg/(\d+)\.0\.0\.0")
 # iPhone and iPad Safari put Mobile/<build> between Version/ and Safari/
@@ -99,7 +102,7 @@ def latest_firefox() -> int:
 
 def update_line(line: str, latest: dict) -> str:
     """Bump the browser versions in one source line that holds a user agent."""
-    if UA_MARKER not in line:
+    if UA_MARKER not in line or FROZEN_MARKER in line:
         return line
 
     def bump_major(regex, new_major):
