@@ -24,14 +24,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 AKS_PATCH_COMMENTS = (
-    "Fix AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks",
-    "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in get_device_state to local SKS",
-    "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in get_device_state_gated to local SKS",
-    "Route AppleKeyStore-Tahoe 1.2.0 booted volume (-6) in change_lock_state to local SKS",
-    "Allow AppleKeyStore-Tahoe 1.2.0 sel 0x0c (unlock_bag) Tahoe 5-scalar input",
-    "Allow AppleKeyStore-Tahoe 1.2.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
-    "Pad AppleKeyStore-Tahoe 1.2.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
-    "Pad AppleKeyStore-Tahoe 1.2.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
+    "Route AppleKeyStore-Tahoe 1.3.0 booted volume (-6) in get_device_state to local SKS",
+    "Route AppleKeyStore-Tahoe 1.3.0 booted volume (-6) in get_device_state_gated to local SKS",
+    "Route AppleKeyStore-Tahoe 1.3.0 booted volume (-6) in change_lock_state to local SKS",
+    "Allow AppleKeyStore-Tahoe 1.3.0 sel 0x0c (unlock_bag) Tahoe 5-scalar input",
+    "Allow AppleKeyStore-Tahoe 1.3.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
+    "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
+    "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
 )
 ACM_PATCH_COMMENTS = (
     "Allow AppleCredentialManager 1.0.0 Tahoe param 0x0e (transport encryption version)",
@@ -56,7 +55,7 @@ PATCH_GROUPS = (
     PatchGroup(
         label="AppleKeyStore-Tahoe",
         version_attr="t1_key_store_tahoe_version",
-        expected_version="1.2.0",
+        expected_version="1.3.0",
         identifier="com.apple.driver.AppleKeyStore",
         zip_template="AppleKeyStore-Tahoe-v{version}.zip",
         exec_suffix="/Contents/MacOS/AppleKeyStore",
@@ -156,8 +155,14 @@ def _verify_group(
     errors: list[str] = []
     version = _read_constant_str(root, group.version_attr)
     if version != group.expected_version:
-        print(f"Skipping {group.label} {group.expected_version} patch binary check: bundled version is {version}")
-        return []
+        return [
+            f"{group.label}: constants.py sets {group.version_attr}={version!r}, expected {group.expected_version!r} "
+            f"(update Kernel -> Patch entries, {misc_rel}, and check_t1_aks_patch.py after verifying the new binary)"
+        ]
+
+    version_gate = f'self.constants.{group.version_attr} == "{version}"'
+    if version_gate not in misc_src:
+        errors.append(f"'{version_gate}' missing from {misc_rel}")
 
     for comment in group.comments:
         if comment not in misc_src:

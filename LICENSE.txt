@@ -31,4 +31,4 @@ This project includes components from other people and organizations, such as ke
 
 Additional acknowledgements
 
-The OpenCore Kernel -> Patch for AppleKeyStore-Tahoe 1.2.0 Class C handle/selector checks is based on the reverse-engineering findings and fix analysis by herb2k (https://github.com/herb2k/DASDBypass).
+The Class C handle/selector fix for AppleKeyStore-Tahoe (included in AppleKeyStore-Tahoe 1.3.0 and previously applied via an OpenCore Kernel -> Patch for 1.2.0) is based on the reverse-engineering findings and fix analysis by herb2k (https://github.com/herb2k/DASDBypass).

@@ -151,7 +151,7 @@ T1 SECURITY CHIP & AUTHENTICATION ON MACOS TAHOE (26.x)
   keychain keeps asking for the Mac password.
 
 • OpenCore kernel patches fix this
-  1. 8 Kernel -> Patch entries for AppleKeyStore-Tahoe 1.2.0 and 1 for
+  1. 7 Kernel -> Patch entries for AppleKeyStore-Tahoe 1.3.0 and 1 for
      AppleCredentialManager 1.0.0 fix the Tahoe ABI differences.
   2. Touch ID, password authentication, keychain, iCloud sync and Apple
      Watch Auto Unlock work. Sonoma and Sequoia keep full T1 support from
