@@ -548,12 +548,27 @@ def watch_key(host, path):
 STOCK_PAGES_ERROR = re.compile(r"(?:site|page) not found\s*(?:&middot;|·)\s*github pages|"
                                r"there isn't a github pages site here|"
                                r"the site configured at this address does not contain the requested file", re.I)
+# Vercel's own error page for an address with nothing deployed (DEPLOYMENT_NOT_FOUND, a deleted, disabled
+# or paused deployment) or a path a deployment doesn't have (NOT_FOUND): "404: NOT_FOUND", a "Code:" line
+# and a request "ID:" line such as iad1::abcde-1732155841167-d75fd6006841. Like GitHub Pages' stock error
+# page, it's the host's answer, not a page of the owner's: a real 404, not a fake one.
+VERCEL_STOCK_ERROR = re.compile(
+    r"\b40[34]\s*:\s*(?:NOT_FOUND|DEPLOYMENT_[A-Z_]+)\b.{0,300}?\bCode\s*:\s*`?"
+    r"(?:NOT_FOUND|DEPLOYMENT_(?:NOT_FOUND|DELETED|DISABLED|PAUSED|BLOCKED))\b.{0,300}?\bID\s*:\s*`?[a-z]{3}\d::", re.S)
+
+
+def stock_error_page(page):
+    """Is an error page the hosting platform's own (GitHub Pages, Vercel) rather than one of the owner's?"""
+    return bool(STOCK_PAGES_ERROR.search(page) or VERCEL_STOCK_ERROR.search(re.sub(r"\s+", " ", TAG.sub(" ", page))))
+
+
 SAYS_NOT_FOUND = re.compile(r"\b404\b|not found|page (?:doesn't|does not) exist|\blost\b", re.I)
 
 
 def is_fake_404(host, status, page, need_marker=False):
     """Does a page claim "not found" while it's the owner's own page (see watched_state())? So it is for an
-    error status with a page that isn't the host's stock one (off GitHub, only if it shows something of the
+    error status with a page that isn't the host's stock one (GitHub Pages' or Vercel's, see
+    stock_error_page()) (off GitHub, only if it shows something of the
     project), and for a working page whose title or heading says "not found". With need_marker (lookalike
     candidates, not watched addresses), only pages that show something of the project count, apart from a
     custom 404 on a GitHub Pages account."""
@@ -562,7 +577,7 @@ def is_fake_404(host, status, page, need_marker=False):
     low = fold(page)
     of_project = any(m in low for m in MARKERS) or bool(OCLP_NAMES.search(low) or DOWNLOAD_EXT.search(page))
     if status >= 400:
-        if not page.strip() or STOCK_PAGES_ERROR.search(page):
+        if not page.strip() or stock_error_page(page):
             return False
         return host.endswith(".github.io") or of_project
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
