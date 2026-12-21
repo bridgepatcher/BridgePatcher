@@ -3,6 +3,16 @@ name: Impersonation watch
 on:
   schedule:
     - cron: "53 6 * * *"   # daily, 06:53 UTC
+  # Refresh the BridgePatcher tracker issue right away when the scan settings or scripts change, instead
+  # of waiting for the next scheduled slot (like the upstream watch)
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/impersonation-watch.yml
+      - .github/scripts/impersonation_watch.py
+      - .github/scripts/typosquat_watch.py
+      - .github/scripts/typosquat_sites.py
+      - .github/scripts/bridgepatcher_tracker.py
   workflow_dispatch:
     inputs:
       dry_run:

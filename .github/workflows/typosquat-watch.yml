@@ -3,6 +3,19 @@ name: Typosquat watch
 on:
   schedule:
     - cron: "17 4 * * *"   # daily, 04:17 UTC
+  # Refresh the BridgePatcher tracker issue right away when the scan settings or scripts change, instead
+  # of waiting for the next scheduled slot (like the upstream watch)
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/typosquat-watch.yml
+      - .github/scripts/typosquat_watch.py
+      - .github/scripts/bridgepatcher_tracker.py
+      - .github/scripts/malicious_forks.py
+      - .github/scripts/typosquat_sites.py
+      - .github/scripts/lookalike_malware.py
+      - .github/scripts/release_assets.py
+      - .github/scripts/check_license_compliance.py
   workflow_dispatch:
     inputs:
       dry_run:

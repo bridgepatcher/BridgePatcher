@@ -4,6 +4,17 @@ on:
   schedule:
     - cron: "41 5 * * *"   # daily, 05:41 UTC: full scan
     - cron: "17 */3 * * *" # every 3 hours: only watched and copycat-repo sites (see QUICK_RUN)
+  # Refresh the BridgePatcher tracker issue right away when the scan settings or scripts change, instead
+  # of waiting for the next scheduled slot (like the upstream watch)
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/typosquat-sites.yml
+      - .github/scripts/typosquat_sites.py
+      - .github/scripts/typosquat_watch.py
+      - .github/scripts/bridgepatcher_tracker.py
+      - .github/scripts/lookalike_malware.py
+      - .github/scripts/vpn_fallback.py
   workflow_dispatch:
     inputs:
       dry_run:
