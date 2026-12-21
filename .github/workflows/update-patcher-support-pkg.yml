@@ -4,7 +4,7 @@ name: Update PatcherSupportPkg and patch sets
 # and, if anything changed, opens a PR. It runs
 # .github/scripts/update_patcher_support_pkg.py, which:
 #   - ports every commit of dortania/OpenCore-Legacy-Patcher that changes the patch sets
-#     (opencore_legacy_patcher/sys_patch/patchsets) or patcher_support_pkg_version and
+#     or the root patcher (opencore_legacy_patcher/sys_patch) or patcher_support_pkg_version and
 #     came after the last one our history names in a "Ported from" line, oldest first,
 #     one commit each. The upstream author stays the author (AGENTS.md section 8), the
 #     committer is github-actions[bot] (section 9, automated updates).
@@ -23,7 +23,11 @@ name: Update PatcherSupportPkg and patch sets
 #     Macs and macOS versions need them isn't in the files.
 #   - stops at a commit that doesn't apply cleanly, fails the branding check or doesn't
 #     compile: that one and everything after it need a maintainer
-# Only the patch set part of an upstream commit is ported. Other files it changes are
+# Only the sys_patch part of an upstream commit is ported (the patch sets and the root
+# patcher running them, e.g. sys_patch.py and sys_patch_helpers.py). Each file is merged
+# 3-way with BridgePatcher's version, so upstream changes land next to BridgePatcher's own
+# (hardening, T2 code) as long as they don't touch the same lines. A real conflict is
+# never resolved automatically - it's root code - and stops the port. Other files it changes are
 # listed in the summary for a maintainer to look at.
 #
 # Root patches write to the system volume, so a bad patch set can stop a Mac from
@@ -37,7 +41,7 @@ name: Update PatcherSupportPkg and patch sets
 # Dortania's repository, runs the (ported) patch sets to list their paths and downloads
 # Universal-Binaries.dmg. It runs on macOS for BridgePatcher's venv. A second job takes the
 # commits from it, checks that they sit right on top of main, are committed by
-# github-actions[bot] and only touch the patch sets, constants.py and
+# github-actions[bot] and only touch .py files in sys_patch, constants.py and
 # patcher_support_pkg_data.py, and opens the PR from a bot/update-psp-<hash> branch.
 # The same update on a later run reuses the open PR; a newer update replaces it, and an
 # open bot PR is closed once main has nothing left to update.
@@ -45,7 +49,9 @@ name: Update PatcherSupportPkg and patch sets
 # Before anything is pushed, test-update.yml tests the update: --validate on arm64 and
 # Intel (the same steps as validate.yml and validate-external.yml), the OpenCore check of
 # opencore-check.yml, the kext check of kext-check.yml and the other repository checks
-# (root patching, Python, Bandit, branding, malware, ClamAV), each only counting
+# (root patching, Python, Bandit, branding), the malware check (malware techniques,
+# ClamAV) and the license check of build-gate.yml (License Guard, license compliance, kext
+# licences), each only counting
 # what the update adds. Only an update that passes all of them becomes a PR; one that
 # fails is reported in the tracking issue below instead. This doesn't replace the test
 # on a real Mac.
@@ -56,7 +62,8 @@ name: Update PatcherSupportPkg and patch sets
 # and the checks start normally. Without it, close and reopen the PR to start them.
 #
 # Anything that needs a maintainer (an upstream commit that has to be ported by hand,
-# files outside the patch sets that upstream changed alongside, ruff findings, a
+# a conflict with BridgePatcher's own changes, files outside sys_patch that upstream
+# changed alongside, ruff findings, a
 # release that can't be pinned) or a failed run is kept in one tracking issue
 # ("PatcherSupportPkg update check needs attention"), updated on every run and closed
 # once a run is clean again.
@@ -197,7 +204,7 @@ jobs:
     uses: ./.github/workflows/test-update.yml
     with:
       artifact: psp-update
-      allowed: '^bridgepatcher/(sys_patch/patchsets/[A-Za-z0-9_/]+\.py|constants\.py|datasets/patcher_support_pkg_data\.py)$'
+      allowed: '^bridgepatcher/(sys_patch/[A-Za-z0-9_/]+\.py|constants\.py|datasets/patcher_support_pkg_data\.py)$'
 
   # Only opens a PR for an update that passed the tests. Without an update it still runs,
   # to close outdated bot PRs.
@@ -280,7 +287,7 @@ jobs:
               echo "::error::The update contains commits not committed by github-actions[bot]."; exit 1
             fi
             outside=$(git diff --name-only --no-renames "$BASE_SHA" "$update" \
-              | grep -vE '^bridgepatcher/(sys_patch/patchsets/[A-Za-z0-9_/]+\.py|constants\.py|datasets/patcher_support_pkg_data\.py)$' || true)
+              | grep -vE '^bridgepatcher/(sys_patch/[A-Za-z0-9_/]+\.py|constants\.py|datasets/patcher_support_pkg_data\.py)$' || true)
             if [ -n "$outside" ]; then
               echo "::error::The update changes files it shouldn't touch:"
               echo "$outside"
@@ -334,17 +341,17 @@ jobs:
             echo
             echo "This PR is opened as a draft with the \`$HW_LABEL\` label, and the **Hardware test** check fails while the label is on it. After testing on a Mac, mark it ready for review and remove the label."
             echo
-            echo "Every ported commit keeps its Dortania author and names its source in a \`Ported from\` line. Only the patch set part of each upstream commit is ported; files listed above as changed outside the patch sets weren't. A PatcherSupportPkg release Dortania's patch sets don't use yet only changes the source folders the patch sets point to, and only where every path they use for every macOS version matched afterwards. Universal-Binaries.dmg was only pinned after its download matched the digest GitHub publishes for the release asset."
+            echo "Every ported commit keeps its Dortania author and names its source in a \`Ported from\` line. Only the sys_patch part of each upstream commit is ported (patch sets and root patcher), merged 3-way next to BridgePatcher's own changes; files listed above as changed outside sys_patch weren't. Root patcher files merged outside the patch sets are listed above: review them closely. A PatcherSupportPkg release Dortania's patch sets don't use yet only changes the source folders the patch sets point to, and only where every path they use for every macOS version matched afterwards. Universal-Binaries.dmg was only pinned after its download matched the digest GitHub publishes for the release asset."
             echo
-            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
+            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check, the malware and license checks and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
             echo
-            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
+            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check, Malware- und Lizenz-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
             echo
             echo "Opened by the daily update-patcher-support-pkg run. It's closed automatically when a newer update replaces it or \`$BASE\` is already up to date."
             echo
             echo "<details><summary>Deutsch</summary>"
             echo
-            echo "Automatische Aktualisierung von PatcherSupportPkg und der Root-Patch-Sets auf Dortanias Stand. Jeder portierte Commit behält seinen Dortania-Autor und nennt seine Quelle in einer \`Ported from\`-Zeile. Eine PatcherSupportPkg-Version, die Dortanias Patch-Sets noch nicht nutzen, ändert nur die Quellordner, auf die die Patch-Sets zeigen, und nur, wenn danach jeder Pfad für jede macOS-Version passt; neue Payloads ohne Patch-Set werden nur aufgelistet. Root-Patches schreiben auf das Systemvolume und können einen Mac am Starten hindern: bitte vor dem Mergen diesen Branch bauen, einen Test-Mac (T2 und ohne T2) root-patchen und \`--validate\` prüfen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
+            echo "Automatische Aktualisierung von PatcherSupportPkg und der Root-Patch-Sets auf Dortanias Stand. Jeder portierte Commit behält seinen Dortania-Autor und nennt seine Quelle in einer \`Ported from\`-Zeile. Portiert wird der sys_patch-Teil (Patch-Sets und Root-Patcher), per 3-Wege-Merge neben BridgePatchers eigenen Änderungen; oben gelistete Root-Patcher-Dateien bitte genau prüfen. Eine PatcherSupportPkg-Version, die Dortanias Patch-Sets noch nicht nutzen, ändert nur die Quellordner, auf die die Patch-Sets zeigen, und nur, wenn danach jeder Pfad für jede macOS-Version passt; neue Payloads ohne Patch-Set werden nur aufgelistet. Root-Patches schreiben auf das Systemvolume und können einen Mac am Starten hindern: bitte vor dem Mergen diesen Branch bauen, einen Test-Mac (T2 und ohne T2) root-patchen und \`--validate\` prüfen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
             echo "</details>"
           } > "$RUNNER_TEMP/pr.md"
 
@@ -435,7 +442,7 @@ jobs:
               `<details><summary>Deutsch</summary>\n\n` +
               `Automatischer Bericht des täglichen update-patcher-support-pkg-Laufs. Wird bei jedem Lauf aktualisiert und automatisch ` +
               `geschlossen, sobald ein Lauf nichts mehr findet. Fehlgeschlagen = nichts wurde geprüft; Warnungen = etwas braucht einen ` +
-              `Menschen (Dortania-Commit, der von Hand portiert werden muss, mitgeänderte Dateien außerhalb der Patch-Sets, ruff-Befunde, ...).\n</details>\n\n`;
+              `Menschen (Dortania-Commit, der von Hand portiert werden muss, Konflikte mit BridgePatchers eigenen Änderungen, mitgeänderte Dateien außerhalb von sys_patch, ruff-Befunde, ...).\n</details>\n\n`;
             if (failed) {
               body += ran
                 ? `## ❌ The check failed\n\nThe update script stopped (${outcome}), so nothing was updated and no PR was opened. ` +
@@ -446,7 +453,7 @@ jobs:
             if (testFailed) {
               body += `## ❌ The update didn't pass the tests\n\n` +
                 `An update was found, but it failed the automated tests (test-update.yml: --validate, the OpenCore ` +
-                `check, the kext check, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
+                `check, the kext check, the malware and license checks, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
                 `Die Aktualisierung hat die automatischen Tests nicht bestanden, deshalb wurde kein PR geöffnet.\n\n`;
             }
             if (warnings.length) {

@@ -6,25 +6,33 @@ Two things move together upstream: the PatcherSupportPkg release the app downloa
 (patcher_support_pkg_version in constants.py) and the patch sets that say which files
 of it go where (sys_patch/patchsets). This script brings both over:
 
-1. Patch sets: every commit on dortania/OpenCore-Legacy-Patcher's default branch that
-   changes opencore_legacy_patcher/sys_patch/patchsets or patcher_support_pkg_version
-   and isn't in BridgePatcher yet is ported, oldest first, one commit per upstream
-   commit (AGENTS.md section 8):
+1. Patch sets and root patcher: every commit on dortania/OpenCore-Legacy-Patcher's
+   default branch that changes opencore_legacy_patcher/sys_patch (the patch sets and
+   the root patcher that runs them, e.g. sys_patch.py, sys_patch_helpers.py) or
+   patcher_support_pkg_version and isn't in BridgePatcher yet is ported, oldest first,
+   one commit per upstream commit (AGENTS.md section 8):
      - author and author date are the upstream commit's, the committer is whoever
        runs the script (github-actions[bot] in CI)
      - the message is upstream's, plus "Ported from dortania/OpenCore-Legacy-Patcher@<sha>"
-     - only the patch set part of the commit is ported, with the paths moved to the
+     - only the sys_patch part of the commit is ported, with the paths moved to the
        bridgepatcher package. Other files the commit changes are reported, not ported.
+     - every file is merged 3-way (upstream before the commit, upstream after it,
+       ours), so upstream's change is ported next to BridgePatcher's own changes to
+       the same file as long as they don't touch the same lines. A file BridgePatcher
+       removed, or a new upstream file outside the patch sets that BridgePatcher
+       already has differently, counts as a conflict.
      - a PatcherSupportPkg version bump in the commit is applied to constants.py, and
        the SHA256 of the new Universal-Binaries.dmg is pinned in
        datasets/patcher_support_pkg_data.py
    "Not in BridgePatcher yet" means: newer than the last upstream commit in that list
    that our history names in a "Ported from" line. Older upstream commits that were
    never ported were skipped on purpose and stay skipped.
-   A commit whose patch doesn't apply cleanly (BridgePatcher changed the same lines),
-   or whose result fails the branding check or doesn't compile, stops the port: it and
-   everything after it are left for a maintainer, since later commits often build on it.
-   A commit that is already in BridgePatcher (its patch applies in reverse) is skipped.
+   A commit with a conflict (BridgePatcher changed the same lines, e.g. hardening or
+   T2-specific code), or whose result fails the branding check or doesn't compile,
+   stops the port: it and everything after it are left for a maintainer, since later
+   commits often build on it. The files and lines that conflict are listed. Conflicts
+   are never resolved automatically: this is code that runs as root.
+   A commit that is already in BridgePatcher (merging it changes nothing) is skipped.
 
 2. PatcherSupportPkg: if the repository in url_patcher_support_pkg has a newer release
    than the version after step 1 (Dortania published it, but the patch sets don't use
@@ -85,6 +93,8 @@ UPSTREAM_PACKAGE = "opencore_legacy_patcher"
 OUR_PACKAGE = "bridgepatcher"
 PATCHSET_DIR = "sys_patch/patchsets"
 UPSTREAM_PATCHSETS = f"{UPSTREAM_PACKAGE}/{PATCHSET_DIR}/"
+# What is ported of an upstream commit: the patch sets and the root patcher running them
+UPSTREAM_SYS_PATCH = f"{UPSTREAM_PACKAGE}/sys_patch/"
 UPSTREAM_CONSTANTS = f"{UPSTREAM_PACKAGE}/constants.py"
 CONSTANTS_FILE = f"{OUR_PACKAGE}/constants.py"
 CHECKSUM_FILE = f"{OUR_PACKAGE}/datasets/patcher_support_pkg_data.py"
@@ -112,8 +122,8 @@ CHECKSUM_TABLE_RE = re.compile(r"(UNIVERSAL_BINARIES_SHA256 = \{\n)(.*?)(^\})", 
 VERSION_RE = re.compile(r"^\d+(\.\d+)*$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 TRAILER_RE = re.compile(r"^(Co-authored-by|Signed-off-by):", re.IGNORECASE)
-# Header lines of a git diff that carry a path
-PATH_HEADER_RE = re.compile(r"^(diff --git |--- |\+\+\+ |rename from |rename to |copy from |copy to )")
+# Conflict hunks listed per file when a commit can't be merged
+MAX_CONFLICT_LINES = 3
 
 
 class UpdateError(Exception):
@@ -287,7 +297,7 @@ def upstream_commit(up: Path, sha: str) -> dict:
         psp = match.group(1) if match else None
     return {
         "sha": sha, "name": fields[0], "email": fields[1], "date": fields[2], "message": fields[3].strip(),
-        "files": files, "patchset_files": [f for f in files if f.startswith(UPSTREAM_PATCHSETS)], "psp": psp,
+        "files": files, "sys_patch_files": [f for f in files if f.startswith(UPSTREAM_SYS_PATCH)], "psp": psp,
     }
 
 
@@ -295,7 +305,7 @@ def pending_commits(up: Path, ported: set) -> tuple:
     """Upstream commits to port (oldest first) and the last one already ported"""
     candidates = git(
         ["rev-list", "--topo-order", "--no-merges", f"--max-count={MAX_UPSTREAM_COMMITS}", "HEAD",
-         "--", UPSTREAM_PATCHSETS, UPSTREAM_CONSTANTS],
+         "--", UPSTREAM_SYS_PATCH, UPSTREAM_CONSTANTS],
         up,
     ).stdout.split()
     pending = []
@@ -304,21 +314,165 @@ def pending_commits(up: Path, ported: set) -> tuple:
             return list(reversed(pending)), sha
         pending.append(sha)
     raise UpdateError(
-        f"None of the last {len(candidates)} upstream commits that touch the patch sets or constants.py "
+        f"None of the last {len(candidates)} upstream commits that touch sys_patch or constants.py "
         f"is named in a 'Ported from {UPSTREAM_REPO}@<sha>' line, so there's no starting point. "
         "Port the latest one by hand first."
     )
 
 
-def patchset_patch(up: Path, sha: str) -> str:
-    """The commit's patch set changes, with the paths moved to our package"""
-    diff = git(["diff", "--binary", "--no-renames", f"{sha}^", sha, "--", UPSTREAM_PATCHSETS], up).stdout
-    lines = []
-    for line in diff.splitlines(keepends=True):
-        if PATH_HEADER_RE.match(line):
-            line = line.replace(f"a/{UPSTREAM_PACKAGE}/", f"a/{OUR_PACKAGE}/").replace(f"b/{UPSTREAM_PACKAGE}/", f"b/{OUR_PACKAGE}/")
-        lines.append(line)
-    return "".join(lines)
+def upstream_blob(up: Path, rev: str, path: str) -> bytes | None:
+    """A file of Dortania's repository at `rev`, None if it doesn't exist there"""
+    result = subprocess.run(
+        [GIT, "-c", "core.hooksPath=/dev/null", "show", f"{rev}:{path}"],
+        cwd=up, capture_output=True, check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def merge_file(ours: bytes, base: bytes, theirs: bytes, workdir: Path) -> tuple:
+    """git merge-file of three versions of a text file: (merged bytes, conflict hunks)"""
+    paths = {}
+    for name, data in (("ours", ours), ("base", base), ("theirs", theirs)):
+        paths[name] = workdir / name
+        paths[name].write_bytes(data)
+    result = subprocess.run(
+        [GIT, "merge-file", "-p", "-L", "BridgePatcher", "-L", "base", "-L", "Dortania",
+         str(paths["ours"]), str(paths["base"]), str(paths["theirs"])],
+        capture_output=True, check=False,
+    )
+    if result.returncode < 0 or result.returncode > 127:
+        raise UpdateError(f"git merge-file failed: {result.stderr.decode(errors='replace').strip()}")
+    return result.stdout, result.returncode
+
+
+def conflict_lines(merged: bytes) -> list:
+    """Line numbers of the conflict hunks in a merged file"""
+    return [i for i, line in enumerate(merged.decode("utf-8", errors="replace").splitlines(), 1)
+            if line.startswith("<<<<<<< BridgePatcher")]
+
+
+def is_text(data: bytes | None) -> bool:
+    if data is None:
+        return True
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return b"\0" not in data
+
+
+def folder_symlink(path: str) -> bool:
+    """Whether a folder on the way to path (relative to ROOT) is a symlink"""
+    current = ROOT
+    for part in Path(path).parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def symlinked_file(target: Path) -> tuple:
+    """
+    For a file that is a symlink: (content of what it points to, or None, and where it
+    points). The link is only followed to a regular file inside our sys_patch folder;
+    anything outside it is never read.
+    """
+    link = os.readlink(target)
+    resolved = target.resolve()
+    if resolved.is_relative_to((ROOT / OUR_PACKAGE / "sys_patch").resolve()) and resolved.is_file():
+        return resolved.read_bytes(), link
+    return None, link
+
+
+def merge_upstream(up: Path, sha: str, files: list) -> tuple:
+    """
+    Merges the commit's sys_patch changes into our tree (unstaged), all or nothing.
+    Returns (changed paths, conflicts, notes); conflicts are "path: reason" strings,
+    and nothing is written when there are any.
+
+    A file that is a symlink is fixed: it's replaced by a regular file. If it pointed
+    to a file of our sys_patch folder, that file's content is BridgePatcher's side of
+    the merge; otherwise (outside the folder, or nothing) Dortania's file is taken.
+    A symlinked folder can't be fixed without moving everything in it, so it's a
+    conflict.
+    """
+    writes, conflicts, notes = {}, [], []
+    workdir = Path(tempfile.mkdtemp(prefix="psp-merge-"))
+    try:
+        for upstream_path in files:
+            path = OUR_PACKAGE + upstream_path[len(UPSTREAM_PACKAGE):]
+            base = upstream_blob(up, f"{sha}^", upstream_path)
+            theirs = upstream_blob(up, sha, upstream_path)
+            target = ROOT / path
+            if folder_symlink(path):
+                conflicts.append(f"`{path}`: a folder above it is a symlink, replace it with a real folder")
+                continue
+            if target.is_symlink():
+                ours, link = symlinked_file(target)
+                if ours is None and theirs is not None:
+                    # Pointed outside sys_patch or nowhere: take Dortania's file
+                    writes[path] = theirs
+                    notes.append(f"`{path}` was a symlink to `{link}`, replaced by Dortania's file")
+                    continue
+                if theirs is None:
+                    notes.append(f"`{path}` was a symlink to `{link}`, removed with the file")
+                else:
+                    notes.append(f"`{path}` was a symlink to `{link}`, replaced by a regular file")
+                # Whatever the merge gives, the link is replaced
+                writes[path] = ours if theirs is not None else None
+            else:
+                ours = target.read_bytes() if target.is_file() else None
+
+            if ours == theirs:
+                continue                      # already in
+            if theirs is None:                # removed upstream
+                if ours == base:
+                    writes[path] = None
+                else:
+                    conflicts.append(f"`{path}`: removed by Dortania, but BridgePatcher changed it")
+                continue
+            if ours is None:
+                if base is None and upstream_path.startswith(UPSTREAM_PATCHSETS):
+                    writes[path] = theirs     # new patch set file
+                elif base is None:
+                    conflicts.append(f"`{path}`: new file outside the patch sets, add it by hand if BridgePatcher needs it")
+                else:
+                    conflicts.append(f"`{path}`: changed by Dortania, but BridgePatcher doesn't have it")
+                continue
+            if base is None:
+                conflicts.append(f"`{path}`: added by Dortania, but BridgePatcher already has a different file there")
+                continue
+            if not (is_text(ours) and is_text(base) and is_text(theirs)):
+                if ours == base:
+                    writes[path] = theirs
+                else:
+                    conflicts.append(f"`{path}`: binary file BridgePatcher changed")
+                continue
+            merged, hunks = merge_file(ours, base, theirs, workdir)
+            if hunks:
+                lines = conflict_lines(merged)
+                shown = ", ".join(str(n) for n in lines[:MAX_CONFLICT_LINES]) + (" ..." if len(lines) > MAX_CONFLICT_LINES else "")
+                conflicts.append(f"`{path}`: {hunks} conflict(s) with BridgePatcher's own changes (around line {shown})")
+            elif merged != ours:
+                writes[path] = merged
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    if conflicts:
+        return [], conflicts, []
+    sys_patch = (ROOT / OUR_PACKAGE / "sys_patch").resolve()
+    for path, data in writes.items():
+        target = ROOT / path
+        # Only inside our sys_patch folder, never through a symlinked folder
+        if folder_symlink(path) or not target.parent.resolve().is_relative_to(sys_patch):
+            raise UpdateError(f"Refusing to write {path}: outside {OUR_PACKAGE}/sys_patch")
+        # A symlinked file is removed first, so the new content never goes where it pointed
+        if target.is_symlink() or data is None:
+            target.unlink(missing_ok=True)
+        if data is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    return list(writes), [], notes
 
 
 def ported_message(info: dict, extra: list) -> str:
@@ -656,13 +810,13 @@ def port(info: dict, apply: bool, rows: list, notes: list, warnings: list, up: P
     short = sha[:7]
     link = commit_link(sha)
     subject = info["message"].splitlines()[0] if info["message"] else ""
-    if not info["patchset_files"] and not info["psp"]:
+    if not info["sys_patch_files"] and not info["psp"]:
         # constants.py changed, but not the PatcherSupportPkg version
         return
 
-    other = [f for f in info["files"] if not f.startswith(UPSTREAM_PATCHSETS) and not (f == UPSTREAM_CONSTANTS and info["psp"])]
+    other = [f for f in info["files"] if not f.startswith(UPSTREAM_SYS_PATCH) and not (f == UPSTREAM_CONSTANTS and info["psp"])]
     if other:
-        warnings.append(f"Dortania {short} ({subject}) also changes files outside the patch sets that weren't ported: "
+        warnings.append(f"Dortania {short} ({subject}) also changes files outside sys_patch that weren't ported: "
                         + ", ".join(f"`{f}`" for f in other))
 
     if not apply:
@@ -671,15 +825,23 @@ def port(info: dict, apply: bool, rows: list, notes: list, warnings: list, up: P
 
     extra = []
     applied = False
-    if info["patchset_files"]:
-        patch = patchset_patch(up, sha)
-        if git(["apply", "--check", "--index", "-"], ROOT, stdin=patch, check=False).returncode == 0:
-            git(["apply", "--index", "-"], ROOT, stdin=patch)
+    if info["sys_patch_files"]:
+        changed, conflicts, fixed = merge_upstream(up, sha, info["sys_patch_files"])
+        notes += [f"Dortania {short}: {note}." for note in fixed]
+        if conflicts:
+            raise Stop(f"Dortania {short} ({subject}) conflicts with BridgePatcher's own changes, port it by hand: "
+                       + "; ".join(conflicts))
+        if changed:
+            git(["add", "-A", "--", *changed], ROOT)
             applied = True
-        elif git(["apply", "--check", "--reverse", "-"], ROOT, stdin=patch, check=False).returncode == 0:
-            notes.append(f"Dortania {short} ({subject}): its patch set changes are already in BridgePatcher.")
+            outside = [p for p in changed if not p.startswith(PATCHSET_PATH + "/")]
+            if outside:
+                notes.append(f"Dortania {short} ({subject}) also changes the root patcher outside the patch sets, merged into "
+                             + ", ".join(f"`{p}`" for p in outside) + ": review these closely.")
+                extra.append("Also merges the commit's root patcher changes into "
+                             + ", ".join(outside) + ",\nnext to BridgePatcher's own changes there.")
         else:
-            raise Stop(f"Dortania {short} ({subject}) doesn't apply cleanly to the patch sets, port it by hand")
+            notes.append(f"Dortania {short} ({subject}): its sys_patch changes are already in BridgePatcher.")
 
     if info["psp"]:
         current = current_psp_version()

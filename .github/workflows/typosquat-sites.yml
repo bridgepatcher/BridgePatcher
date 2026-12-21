@@ -30,7 +30,8 @@ jobs:
       done: ${{ steps.done.outputs.done }}
     env: &env
       PYTHONUTF8: "1"   # Windows defaults to cp1252 for files and pipes
-    timeout-minutes: 45
+    # a scan may run twice: again through the VPN when a site blocks the runner
+    timeout-minutes: 90
     steps: &steps
       # Windows runners check out text files with CRLF line endings; keep them as committed
       # (malware_tree_scan.js reads its rules from malware-scan.yml line by line)
@@ -50,7 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ORIGINAL_REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
-          # On Windows, a website that blocks the runner stops the scan (before anything is filed) and
+          # A website that blocks every user agent is checked again through a VPN (vpn_fallback.py).
+          # On Windows, a website that blocks the VPN too stops the scan (before anything is filed) and
           # the Linux fallback job runs it instead; on Linux a block counts like any error status
           SITE_BLOCK_FALLBACK: ${{ runner.os == 'Windows' && 'true' || 'false' }}
           SITE_URL: ""   # empty = detected from the repo's GitHub Pages settings
@@ -130,7 +132,9 @@ jobs:
           SEARCH_RESULTS: "20"
           # Forums, news, video and code sites that are never treated as content farms
           FARM_ALLOWLIST: "bridgepatcher.github.io reddit.com youtube.com youtu.be x.com twitter.com insanelymac.com tonymacx86.com macrumors.com forums.macrumors.com stackexchange.com stackoverflow.com apple.com wikipedia.org discord.com discord.gg gitlab.com"
-        run: python .github/scripts/typosquat_sites.py
+        # A website that still blocks the runner after every browser's user agent (typosquat_sites.fetch())
+        # stops the scan, which then runs again through a VPN (Cloudflare WARP, see vpn_fallback.py)
+        run: python .github/scripts/vpn_fallback.py .github/scripts/typosquat_sites.py
 
       - name: Mark the scan as done
         id: done
@@ -144,6 +148,7 @@ jobs:
     needs: scan
     if: ${{ !cancelled() && needs.scan.result != 'skipped' && needs.scan.outputs.done != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # a scan may run twice: again through the VPN when a site blocks the runner
+    timeout-minutes: 90
     env: *env
     steps: *steps

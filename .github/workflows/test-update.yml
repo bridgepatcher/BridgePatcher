@@ -19,9 +19,13 @@ name: Test an automated update
 #   checks   the repository's own checks, run from the unmodified tree on the updated tree
 #             with the unmodified tree as baseline, so only findings the update adds count
 #             (like the PR checks): kexts (check_kexts.py), root patching, T2 graphics,
-#             Python (pyflakes), Bandit, branding, the malware techniques of the PR scanner
-#             and ClamAV over the whole updated tree, and for kext updates the open-source
-#             kext licence check. A check that can't run fails too: untested isn't tested.
+#             Python (pyflakes), Bandit, branding, and the malware check: the malware
+#             techniques of the PR scanner and ClamAV over the whole updated tree.
+#   license   the license check of build-gate.yml on the updated tree: License Guard's full
+#             audit against Dortania's upstream, the license compliance check and the
+#             open-source kext licence check. An update that would block the build gate
+#             never becomes a PR.
+# A check that can't run fails too: untested isn't tested.
 #
 # This doesn't replace the test on a real Mac. Root patches, kexts, drivers and SSDTs can
 # still stop a Mac from booting in ways no runner can see, so every update PR is still
@@ -38,10 +42,6 @@ on:
         description: Extended regex every changed path has to match
         type: string
         required: true
-      kext-licenses:
-        description: Also run the open-source kext licence check (updates that change kexts)
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -194,8 +194,6 @@ jobs:
       # Exit codes: 0 = nothing new, 1 = new findings, anything else = couldn't run.
       - name: Run the checks
         id: checks
-        env:
-          KEXT_LICENSES: ${{ inputs.kext-licenses }}
         run: |
           set +e
           scripts="$GITHUB_WORKSPACE/trusted/.github/scripts"
@@ -227,9 +225,6 @@ jobs:
             "$scripts/branding_check.py" "$BASE_SHA"
           run "Malware techniques" node "$scripts/malware_tree_scan.js" updated
           run "ClamAV" bash "$scripts/clamav_tree_scan.sh" "$GITHUB_WORKSPACE/updated"
-          if [ "$KEXT_LICENSES" = true ]; then
-            run "Kext licences" python3 -I "$scripts/check_kext_licenses.py" updated
-          fi
 
           {
             echo "### Tests of the update"
@@ -261,3 +256,123 @@ jobs:
         run: |
           echo "::error::The update didn't pass every check, so no PR is opened - see the summary."
           exit 1
+
+  # The license job of build-gate.yml, on the updated tree. License Guard audits the git
+  # checkout it runs in, so it runs inside the updated tree, but always the unmodified
+  # copy of the script.
+  license:
+    name: License check of update
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      UPSTREAM_HOLDER: Dortania
+      UPSTREAM_REPO: dortania/OpenCore-Legacy-Patcher
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: updated
+          # License Guard compares the whole history with Dortania's
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/in
+
+      - name: Apply the update
+        env:
+          ALLOWED: ${{ inputs.allowed }}
+        run: bash trusted/.github/scripts/apply_update.sh updated "$RUNNER_TEMP/in" "$BASE_SHA" "$ALLOWED"
+
+      - name: Determine audit range (upstream vs. BridgePatcher)
+        id: range
+        working-directory: updated
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BRANCH=$(gh api "repos/$UPSTREAM_REPO" --jq .default_branch)
+          git fetch --no-tags "https://github.com/$UPSTREAM_REPO.git" "+refs/heads/$BRANCH:refs/remotes/upstream/$BRANCH"
+          UP="upstream/$BRANCH"
+          if git merge-base "$UP" HEAD >/dev/null 2>&1; then
+            echo "range=${UP}...HEAD" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No common history with $UPSTREAM_REPO, using a plain tree diff"
+            echo "range=${UP}..HEAD" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # Same tools as build-gate.yml (artwork and image text checks)
+      - name: Install Pillow, OpenCV, lzfse and tesseract
+        run: |
+          python -m pip install --disable-pip-version-check "pillow==11.3.0" "opencv-python-headless==4.11.0.86" "lzfse==0.4.2.post1"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
+
+      # Shares License Guard's OCR cache (read only), so only new or changed images are read again
+      - name: Restore OCR cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/license-guard-art-cache.json
+          key: license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py') }}-${{ github.run_id }}
+          restore-keys: |
+            license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py') }}-
+
+      - name: License Guard full audit
+        id: guard
+        working-directory: updated
+        env:
+          RANGE: ${{ steps.range.outputs.range }}
+          REPORT_PATH: ${{ runner.temp }}/license-report.md
+          ART_CACHE: ${{ runner.temp }}/license-guard-art-cache.json
+        run: python3 "$GITHUB_WORKSPACE/trusted/.github/scripts/license_guard.py" "$RANGE"
+
+      - name: License compliance check
+        id: compliance
+        if: always() && steps.range.outcome == 'success'
+        env:
+          CHECK_WEBSITE: "1"
+        run: python3 trusted/.github/scripts/check_license_compliance.py updated
+
+      - name: Open-source kext license check
+        id: kext_licenses
+        if: always() && steps.range.outcome == 'success'
+        run: python3 -I trusted/.github/scripts/check_kext_licenses.py updated
+
+      - name: Fail if the update breaks a license
+        if: always()
+        env:
+          GUARD: ${{ steps.guard.outcome }}
+          VIOLATIONS: ${{ steps.guard.outputs.violations }}
+          COMPLIANCE: ${{ steps.compliance.outcome }}
+          KEXT_LICENSES: ${{ steps.kext_licenses.outcome }}
+        run: |
+          fail=0
+          if [ "$GUARD" != "success" ] || [ -z "$VIOLATIONS" ]; then
+            echo "::error::License Guard couldn't audit the update."; fail=1
+          elif [ "$VIOLATIONS" != "0" ]; then
+            echo "::error::License Guard found $VIOLATIONS license/attribution violation(s) with the update - see the job summary."; fail=1
+          fi
+          if [ "$COMPLIANCE" != "success" ]; then
+            echo "::error::The license compliance check failed with the update."; fail=1
+          fi
+          if [ "$KEXT_LICENSES" != "success" ]; then
+            echo "::error::The open-source kext license check failed with the update (see the job summary)."; fail=1
+          fi
+          if [ "$fail" = 1 ]; then
+            echo "::error::The update breaks a license check, so no PR is opened."
+          fi
+          exit $fail

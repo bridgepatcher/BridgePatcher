@@ -279,7 +279,7 @@ def unreleased_version(full, limit=5, honest_ok=False):
 # Fields of a repository entry that make it malicious while they hold a reason (the last two only
 # for forks: see scan_forks() and scan_fork_sites())
 RELEASE_FIELDS = ("unreleased_version", "fake_version", "version_jump", "fake_release")
-MALICIOUS_FIELDS = ("malware",) + RELEASE_FIELDS + ("misleading_readme", "fake_404")
+MALICIOUS_FIELDS = ("malware",) + RELEASE_FIELDS + ("misleading_readme", "fake_404", "site_threat")
 # Fields of a fork's entry that list it with a warning (⚠️), not as malicious: what each is called
 WARNINGS = {"unofficial_version": "calls a release an official version that wasn't out yet"}
 WARNING_FIELDS = tuple(WARNINGS)
@@ -928,8 +928,10 @@ def scan_fork_sites(found_repos, skip):
     typosquat_sites.fork_downloads()), or when they serve a fake 404 (the owner's own "not found"
     page, not the docs' stock one), which also lists the fork as malicious. A mere copy of the docs,
     also on the owner's own domain or offering the owner's own builds, isn't listed.
-    Returns (deceptive sites keyed host/path, keys of the harmless ones, {fork: why its site is a
-    fake 404})."""
+    Sites that harm their visitors (ClickFix, phishing or malware, see typosquat_sites.site_threats())
+    are listed too, and make the fork malicious.
+    Returns (deceptive sites keyed host/path, keys of the harmless ones, {fork: {"fake_404" or
+    "site_threat": why}})."""
     roots = [UPSTREAM, ISSUE_REPO] + sorted(found_repos)
     ignore = ALLOW_OWNERS | {m.lstrip("@").lower() for m in MENTIONS} | {UPSTREAM.split("/")[0].lower()}
     # (repository, the root its network was reached from)
@@ -967,14 +969,16 @@ def scan_fork_sites(found_repos, skip):
         if not r:
             continue  # nothing published
         ours = top.lower() == ISSUE_REPO.lower()  # BridgePatcher's forks: its own watch lists their fake 404s
-        if r.get("fake404") and not own_domain and (
+        if r.get("fake404") and not r.get("threats") and not own_domain and (
                 ours or STOCK_DOCS_404.search(ts.fetch(r["url"], error_body=True)[2])):
             continue  # a broken build of the docs on the fork's own Pages address, or BridgePatcher's
         if r.get("fake404") and not ours:
-            fake.setdefault(repo, f"its site {key} serves its own 'not found' page (HTTP {r['status']}), "
-                                  "so it can switch to real content at any moment")
+            fake.setdefault(repo, {})["fake_404"] = (f"its site {key} serves its own 'not found' page "
+                                                     f"(HTTP {r['status']}), so it can switch to real content at any moment")
+        if r.get("threats"):  # ClickFix, phishing or malware (ts.site_threats()), BridgePatcher's forks too
+            fake.setdefault(repo, {})["site_threat"] = f"its site {key} harms visitors: {'; '.join(r['threats'])}"
         others, _own = ts.fork_downloads(r, repo, host)
-        if not (others or r.get("fake404")):
+        if not (others or r.get("fake404") or r.get("threats")):
             harmless.add(key)  # forks are only listed when deceptive
             continue
         title = html.unescape(r["title"]) or "—"
@@ -983,8 +987,9 @@ def scan_fork_sites(found_repos, skip):
             "owner": site_owner(host, r.get("ips") or None),
             "report": report_info(host, r.get("ips") or None),
             "title": cell(f"{title} · site of `{repo}`, a fork of `{root}`"
+                          + (f"; ⛔ {'; '.join(r['threats'])}" if r.get("threats") else "")
                           + (f"; downloads point to {', '.join(others)}" if others else ""), 160),
-            "status": FAKE_404 if r.get("fake404") else "🟢 online",
+            "status": "🟢 online, ⛔ harms visitors" if r.get("threats") else FAKE_404 if r.get("fake404") else "🟢 online",
             "fork": True,  # listed in the lookalike forks issue
         }
     return sites, harmless, fake
@@ -1534,15 +1539,17 @@ def main():
     found_spam = undismissed(state, scan_spam(set(found_repos)))
     seen = {"sites": set(found_sites), "repos": set(found_repos), "spam": set(found_spam)}
     found_sites.update(undismissed(state, scan_copycat_sites(found_repos)))
-    fork_sites, harmless, fake_404 = scan_fork_sites(found_repos, {k.lower() for k in found_sites})
+    fork_sites, harmless, site_bad = scan_fork_sites(found_repos, {k.lower() for k in found_sites})
     found_sites.update(undismissed(state, fork_sites))
     seen["sites"] = set(found_sites)
-    for full, why in sorted(undismissed(state, fake_404).items()):  # forks whose site serves a fake 404 are malicious
+    # forks whose site serves a fake 404 or harms visitors (ClickFix, phishing, malware) are malicious
+    for full, whys in sorted(undismissed(state, site_bad).items()):
         entry = found_repos.get(full) or fork_entry(full, {"parent": ""})
-        if entry and not entry.get("fake_404"):
-            entry["fake_404"] = why
-            entry["reasons"] = cell(f"{why}; {entry['reasons']}", 400)
-            found_repos[full] = entry
+        for field, why in sorted(whys.items()):
+            if entry and not entry.get(field):
+                entry[field] = why
+                entry["reasons"] = cell(f"{why}; {entry['reasons']}", 400)
+                found_repos[full] = entry
     seen["repos"] = set(found_repos)
     back = restore_handled(state, seen)  # before merge(), so they don't count as new
     new_spam = merge(state["spam"], found_spam)
@@ -1665,5 +1672,6 @@ if __name__ == "__main__":
     try:
         main()
     except ts.SiteBlocked as e:
-        summary(f"\nStopped: {e} may be blocking this runner. The Linux fallback job runs the scan instead.")
+        summary(f"\nStopped: {e} may be blocking this runner. The scan runs again through a VPN or, failing "
+                "that, on the Linux fallback job.")
         raise SystemExit(3) from None

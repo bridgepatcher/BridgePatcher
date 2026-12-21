@@ -6,13 +6,14 @@ BridgePatcher sends a browser-like User-Agent to some download servers
 (AppleDB, the KDK and Metallib catalogs, ...). A browser version that is
 months old looks like a bot and can get requests blocked, so this script:
   1. finds every Mozilla/5.0 user agent in the Python sources,
-  2. looks up the latest stable Chrome, Edge and Safari versions,
+  2. looks up the latest stable Chrome, Edge, Safari and Firefox versions,
   3. bumps every version token that is behind (never downgrades).
 
 Version sources:
   Chrome  Google's VersionHistory API (stable channel, macOS)
   Edge    Microsoft's Edge update API (stable channel, macOS)
   Safari  Apple's Safari release notes index (betas are skipped)
+  Firefox Mozilla's product-details API (latest release)
 
 Chrome and Edge send reduced user agents (Chrome/158.0.0.0), so only the major
 version is updated. In an Edge user agent the Chrome/ token follows the Edge
@@ -43,11 +44,15 @@ SEARCH_DIRS = ("bridgepatcher", "ci_tooling", ".github/scripts")
 CHROME_URL = "https://versionhistory.googleapis.com/v1/chrome/platforms/mac/channels/stable/versions?pageSize=20"
 EDGE_URL = "https://edgeupdates.microsoft.com/api/products"
 SAFARI_URL = "https://developer.apple.com/tutorials/data/documentation/safari-release-notes.json"
+FIREFOX_URL = "https://product-details.mozilla.org/1.0/firefox_versions.json"
 
 UA_MARKER = "Mozilla/5.0"
 CHROME_RE = re.compile(r"(?<![\w.])Chrome/(\d+)\.0\.0\.0")
 EDGE_RE = re.compile(r"(?<![\w.])Edg/(\d+)\.0\.0\.0")
-SAFARI_RE = re.compile(r"(?<![\w.])Version/(\d+(?:\.\d+){0,2})(?= Safari/)")
+# iPhone and iPad Safari put Mobile/<build> between Version/ and Safari/
+SAFARI_RE = re.compile(r"(?<![\w.])Version/(\d+(?:\.\d+){0,2})(?=(?: Mobile/\w+)? Safari/)")
+# Firefox: rv:, Firefox/ and (on Android) Gecko/ carry the major version; desktop's Gecko/20100101 is fixed
+FIREFOX_RE = re.compile(r"(?<![\w.])(?:rv:|Firefox/|Gecko/)(\d{2,3})\.0(?![\d.])")
 SAFARI_NOTES_RE = re.compile(r"^Safari (\d+(?:\.\d+){0,2}) Release Notes$")
 
 
@@ -88,6 +93,10 @@ def latest_safari() -> str:
     return best if "." in best else f"{best}.0"
 
 
+def latest_firefox() -> int:
+    return vtuple(fetch_json(FIREFOX_URL)["LATEST_FIREFOX_VERSION"].split("esr")[0])[0]
+
+
 def update_line(line: str, latest: dict) -> str:
     """Bump the browser versions in one source line that holds a user agent."""
     if UA_MARKER not in line:
@@ -106,6 +115,11 @@ def update_line(line: str, latest: dict) -> str:
         bump_major(CHROME_RE, latest.get("edge"))
     elif CHROME_RE.search(line):
         bump_major(CHROME_RE, latest.get("chrome"))
+
+    firefox = latest.get("firefox")
+    if firefox and "Firefox/" in line:
+        line = FIREFOX_RE.sub(lambda m: m.group(0) if int(m.group(1)) >= firefox
+                              else m.group(0).replace(f"{m.group(1)}.0", f"{firefox}.0", 1), line)
 
     safari = latest.get("safari")
     if safari:
@@ -128,7 +142,8 @@ def main() -> int:
     args = ap.parse_args()
 
     latest, failed = {}, []
-    for name, fn in (("chrome", latest_chrome), ("edge", latest_edge), ("safari", latest_safari)):
+    for name, fn in (("chrome", latest_chrome), ("edge", latest_edge), ("safari", latest_safari),
+                     ("firefox", latest_firefox)):
         try:
             latest[name] = fn()
             print(f"Latest stable {name}: {latest[name]}")

@@ -57,7 +57,8 @@ jobs:
       done: ${{ steps.done.outputs.done }}
     env: &env
       PYTHONUTF8: "1"   # Windows defaults to cp1252 for files and pipes
-    timeout-minutes: 120
+    # a scan may run twice: again through the VPN when a site blocks the runner
+    timeout-minutes: 240
     steps: &steps
       # Windows runners check out text files with CRLF line endings; keep them as committed
       # (malware_tree_scan.js reads its rules from malware-scan.yml line by line)
@@ -97,7 +98,8 @@ jobs:
           UPSTREAM_REPO: dortania/OpenCore-Legacy-Patcher
           ISSUE_REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
-          # On Windows, a website that blocks the runner stops the scan (before anything is filed) and
+          # A website that blocks every user agent is checked again through a VPN (vpn_fallback.py).
+          # On Windows, a website that blocks the VPN too stops the scan (before anything is filed) and
           # the Linux fallback job runs it instead; on Linux a block counts like any error status
           SITE_BLOCK_FALLBACK: ${{ runner.os == 'Windows' && 'true' || 'false' }}
           PROJECT_NAME: "OpenCore Legacy Patcher"
@@ -216,7 +218,9 @@ jobs:
           OFFICIAL_SOURCES: |
             - **OpenCore Legacy Patcher** by Dortania: https://github.com/dortania/OpenCore-Legacy-Patcher and https://dortania.github.io/OpenCore-Legacy-Patcher/
             - **BridgePatcher** (formerly OpenCore Legacy Patcher T2, not affiliated with Dortania): https://github.com/bridgepatcher/BridgePatcher and https://bridgepatcher.github.io/ . Anything else still called "OpenCore Legacy Patcher T2" or "OCLP-T2" is not official.
-        run: python .github/scripts/upstream_typosquat_watch.py
+        # A website that still blocks the runner after every browser's user agent (typosquat_sites.fetch())
+        # stops the scan, which then runs again through a VPN (Cloudflare WARP, see vpn_fallback.py)
+        run: python .github/scripts/vpn_fallback.py .github/scripts/upstream_typosquat_watch.py
 
       - name: Save the fork check results
         if: ${{ always() && hashFiles('.fork-watch-cache/*.json') != '' }}
@@ -238,7 +242,8 @@ jobs:
     needs: scan
     if: ${{ !cancelled() && needs.scan.result != 'skipped' && needs.scan.outputs.done != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # a scan may run twice: again through the VPN when a site blocks the runner
+    timeout-minutes: 240
     env: *env
     steps: *steps
 

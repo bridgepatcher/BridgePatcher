@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bridgepatcher_tracker import Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
                              paginate, request, skeleton, summary, variants)
-from user_agent import user_agent
+from user_agent import BROWSER_USER_AGENTS, user_agent
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
@@ -212,34 +212,53 @@ def resolve(host):
 # some always block GitHub's runners (Linux ones too), so stopping for them would hand nearly every run
 # to Linux. The fallback itself has nowhere else to go, so there a blocked or silent site counts as down.
 SITE_BLOCK_FALLBACK = os.environ.get("SITE_BLOCK_FALLBACK", "false").lower() == "true"
+# Before that, a block is met in two steps: fetch() tries the other browsers' user agents
+# (BROWSER_USER_AGENTS) when a site blocks the default one, and with VPN_FALLBACK=true a site that still
+# blocks the runner (or doesn't answer it) when it's about to be reported as down stops the scan, so
+# vpn_fallback.py runs it again through a VPN (Cloudflare WARP) with VPN_ACTIVE=true: a site that blocks
+# GitHub's IP addresses is still checked, and reported as what it is, from another address.
+VPN_FALLBACK = os.environ.get("VPN_FALLBACK", "false").lower() == "true"
+VPN_ACTIVE = os.environ.get("VPN_ACTIVE", "false").lower() == "true"
 # Bot challenges and firewall block pages of the big CDNs (Cloudflare, Akamai, Sucuri, Imperva)
 BLOCK_PAGE = re.compile(
     r"<title>\s*(?:Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*</title>|challenges\.cloudflare\.com"
     r"|errors\.edgesuite\.net|Sucuri WebSite Firewall - Access Denied|Incapsula incident ID", re.I)
+# Statuses a site may answer a user agent it doesn't like with: fetch() tries the other browsers then
+UA_REFUSED = (403, 406, 429, 503)
 
 
 class SiteBlocked(BaseException):
-    """A site that's about to be reported as down blocks the runner (SITE_BLOCK_FALLBACK). BaseException,
-    so the scan's own "except Exception" error handling doesn't swallow it and file the site as down."""
+    """A site that's about to be reported as down blocks the runner (VPN_FALLBACK or SITE_BLOCK_FALLBACK).
+    BaseException, so the scan's own "except Exception" error handling doesn't swallow it and file the
+    site as down."""
 
 
 # host -> why its last fetch() didn't get the site's own answer: a block page or 429 from that same
 # host, or no answer although its name resolved (a name that doesn't resolve isn't noted: no IP block
 # can cause that)
 NO_ANSWER = {}
+# host -> the user agent that last got through to it, tried first from then on (see fetch())
+HOST_UA = {}
 
 
-def no_answer(host, err):
-    """Note why fetch() got no answer from host (err: the exception, or URLError's reason)."""
+def no_answer(err):
+    """Why fetch() got no answer (err: the exception, or URLError's reason), or None if it can't be a block."""
     network = isinstance(err, (OSError, http.client.HTTPException)) and not isinstance(err, socket.gaierror)
-    NO_ANSWER[host] = f"{type(err).__name__}: {err}"[:120] if network else None
+    return f"{type(err).__name__}: {err}"[:120] if network else None
 
 
 def confirm_down(host):
-    """Call before reporting host as down. With SITE_BLOCK_FALLBACK, raises SiteBlocked when its last
-    fetch() was blocked or got no answer (NO_ANSWER), so the Linux fallback checks it instead."""
+    """Call before reporting host as down. Raises SiteBlocked when its last fetch() was blocked or got
+    no answer (NO_ANSWER): with VPN_FALLBACK (and no VPN yet), so vpn_fallback.py runs the scan again
+    through the VPN, and with SITE_BLOCK_FALLBACK, so the Linux fallback checks it instead."""
     why = NO_ANSWER.get(host.lower())
-    if SITE_BLOCK_FALLBACK and why:
+    if not why:
+        return
+    if VPN_FALLBACK and not VPN_ACTIVE:
+        print(f"::notice::{host} looks down from this runner, but it may be blocking its IP address ({why}); "
+              f"stopping so the scan runs again through a VPN", flush=True)
+        raise SiteBlocked(f"{host} ({why})")
+    if SITE_BLOCK_FALLBACK:
         print(f"::notice::{host} looks down from this runner, but it may be blocking it ({why}); stopping so "
               f"the Linux fallback job checks it", flush=True)
         raise SiteBlocked(f"{host} ({why})")
@@ -251,45 +270,73 @@ def blocked(status, headers, body):
         (headers.get("cf-mitigated") or "").lower() == "challenge" or bool(BLOCK_PAGE.search(body))))
 
 
-def fetch(url, limit=2_000_000, error_body=False):
-    """GET a page without running anything. Returns (status, final_url, html).
-    With error_body, the page sent along with an error status (e.g. a 404 page) is returned too.
-    A block page or no answer is noted in NO_ANSWER (see confirm_down())."""
-    host = (urllib.parse.urlsplit(url).hostname or "").lower()
-    NO_ANSWER.pop(host, None)
+def _fetch_as(url, host, agent, limit, error_body, any_type):
+    """One GET of url with the user agent agent (see fetch()). Returns (status, final_url, html, why, refused):
+    why: the block page or missing answer to note in NO_ANSWER (None if the site answered), refused: the
+    site answered with a status it may give a user agent it doesn't like (UA_REFUSED)."""
+    why = None
     for ctx in (ssl.create_default_context(), ssl._create_unverified_context()):
-        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
+        req = urllib.request.Request(url, headers={"User-Agent": agent, "Accept": "text/html,*/*;q=0.8"})
         try:
             with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
                 ctype = r.headers.get("Content-Type", "")
-                body = r.read(limit) if ("html" in ctype or "text" in ctype) else b""
-                NO_ANSWER.pop(host, None)  # answered on the retry without certificate verification
-                return r.status, r.geturl(), body.decode("utf-8", "replace")
+                body = r.read(limit) if (any_type or "html" in ctype or "text" in ctype) else b""
+                return r.status, r.geturl(), body.decode("utf-8", "replace"), None, False
         except urllib.error.HTTPError as e:
-            NO_ANSWER.pop(host, None)
             body = ""
             final = e.geturl() or url
-            if error_body or SITE_BLOCK_FALLBACK:
-                try:
-                    ctype = e.headers.get("Content-Type", "")
-                    raw = e.read(limit or 65536) if ("html" in ctype or "text" in ctype) else b""
-                    body = raw.decode("utf-8", "replace")
-                except Exception:
-                    pass
+            same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
+            try:
+                ctype = e.headers.get("Content-Type", "")
+                raw = e.read(limit or 65536) if ("html" in ctype or "text" in ctype) else b""
+                body = raw.decode("utf-8", "replace")
+            except Exception:
+                pass
             # Only a block by the site itself: one after a redirect elsewhere (e.g. a gitlab.io name
             # that doesn't exist, sent on to gitlab.com's sign-in page) is another site's answer
-            if blocked(e.code, e.headers, body) and (urllib.parse.urlsplit(final).hostname or "").lower() == host:
-                NO_ANSWER[host] = f"HTTP {e.code} block page"
-            return e.code, final, body if error_body else ""
+            if blocked(e.code, e.headers, body) and same_host:
+                why = f"HTTP {e.code} block page"
+            return e.code, final, body if error_body else "", why, same_host and e.code in UA_REFUSED
         except urllib.error.URLError as e:
-            no_answer(host, e.reason)
+            why = no_answer(e.reason)
             if isinstance(e.reason, ssl.SSLError):
                 continue  # retry once without certificate verification
             break
         except Exception as e:  # e.g. a timeout or reset while reading the page
-            no_answer(host, e)
+            why = no_answer(e)
             break
-    return None, url, ""
+    return None, url, "", why, False
+
+
+def fetch(url, limit=2_000_000, error_body=False, any_type=False):
+    """GET a page without running anything. Returns (status, final_url, html).
+    With error_body, the page sent along with an error status (e.g. a 404 page) is returned too; with
+    any_type, a body of any content type (e.g. a script), not only HTML and text.
+    When the site blocks the default user agent (a block page, or 403/406/429/503), the other browsers'
+    user agents (BROWSER_USER_AGENTS) are tried in turn, and the first that gets through is used for that
+    site from then on. A block or no answer that's left is noted in NO_ANSWER (see confirm_down())."""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    NO_ANSWER.pop(host, None)
+    first = HOST_UA.get(host, UA)
+    first_result = None
+    for agent in [first] + [a for a in (UA,) + BROWSER_USER_AGENTS if a != first]:
+        status, final, page, why, refused = _fetch_as(url, host, agent, limit, error_body, any_type)
+        if first_result is None:
+            first_result = (status, final, page, why)
+        if status is None and why is None:
+            break  # the name doesn't resolve: no user agent changes that
+        if status is None:
+            break  # no answer at all: an IP block, if anything, not one of the user agent (see confirm_down())
+        if not (why or refused):
+            if agent != first:
+                print(f"  {host} blocks the user agent {first[:60]}..., but lets in {agent[:60]}...")
+                HOST_UA[host] = agent
+            return status, final, page
+    # Nothing got through: the default user agent's answer stands
+    status, final, page, why = first_result
+    if why:
+        NO_ANSWER[host] = why
+    return status, final, page
 
 
 def fetch_json(url, timeout=30):
@@ -548,7 +595,11 @@ def inspect_watched(host, path, mark, repo=None, need_marker=False, report_down=
             "key": watch_key(host, path).replace("#live", "#down"), "label": f"{host}{path.rstrip('/')}",
         }
     low = fold(page)
-    if need_marker and state == "live" and not any(m in low for m in MARKERS):
+    threats = site_threats(page, final) if page else []
+    if threats:
+        print(f"::warning::{host}{path}" + (f" ({repo})" if repo else "") + f" harms its visitors: {'; '.join(threats)}")
+        summary(f"- `{host}{path}` (watched): ⛔ {'; '.join(threats)}")
+    elif need_marker and state == "live" and not any(m in low for m in MARKERS):
         print(f"  {host}{path} ({repo}) is up but doesn't name the project; not reported")
         return None
     if state == "fake404":
@@ -556,7 +607,7 @@ def inspect_watched(host, path, mark, repo=None, need_marker=False, report_down=
         summary(f"- `{host}{path}` (watched): fake 404 (HTTP {status}, the owner's own page)")
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     return {
-        "fake404": state == "fake404",
+        "fake404": state == "fake404", "threats": threats,
         "host": host, "url": final, "status": status, "ips": resolve(host),
         "title": re.sub(r"\s+", " ", html.unescape(title.group(1))).strip()[:150] if title else "",
         "markers": [mark] + [m for m in MARKERS if m in low],
@@ -658,9 +709,11 @@ def claims_project(r):
 
 
 def deceives(r, repo, host):
-    """Does the website of a fork (r: inspect_watched()'s result) deceive: does it serve a fake 404, or
-    do its download links lead to someone else (see fork_downloads())?"""
-    return bool(r.get("fake404") or (not r.get("down") and fork_downloads(r, repo, host)[0]))
+    """Does the website of a fork (r: inspect_watched()'s result) deceive: does it serve a fake 404, harm
+    its visitors (ClickFix, phishing or malware, see site_threats()), or do its download links lead to
+    someone else (see fork_downloads())?"""
+    return bool(r.get("fake404") or r.get("threats")
+                or (not r.get("down") and fork_downloads(r, repo, host)[0]))
 
 
 def link_target(url, base):
@@ -704,6 +757,130 @@ def download_links(page, base):
         u = link_target(u, base)
         if u and DOWNLOAD_EXT.search(u):
             found.add(u)
+    return found
+
+
+# ------------------------------------------- what a site does to visitors --
+# site_threats() looks for what a website does to the people who visit it, beyond pretending to be
+# this project. Only clear signs count, since a listed fork is publicly called malicious:
+# ClickFix: a fake check ("Verify you are human") or fix that puts a command on the clipboard and tells
+# the visitor to run it (Win+R, Terminal), so the visitor installs the malware themselves
+CLIPBOARD_WRITE = re.compile(r"navigator\.clipboard\.write(?:Text)?\s*\(|clipboardData\.setData\s*\("
+                             r"|execCommand\(\s*['\"]copy['\"]", re.I)
+SHELL_PAYLOAD = re.compile(
+    r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,300}?(?:\s-(?:e|ec|enc|encodedcommand)\s|\s-w(?:indowstyle)?\s+h"
+    r"|\biex\b|invoke-expression|invoke-webrequest|\biwr\b|\birm\b|downloadstring|downloadfile|start-process)"
+    r"|\bmshta(?:\.exe)?\s+['\"]?(?:https?:|vbscript:|javascript:)"
+    r"|\b(?:curl|wget)\b[^\n|;]{0,300}\|\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z)?sh\b"
+    r"|\bbase64\s+(?:-d|-D|--decode)\b[^\n]{0,200}\|\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z)?sh\b"
+    r"|\bosascript\s+-e\b|\bcmd(?:\.exe)?\s+/c\b[^\n]{0,200}?(?:https?:|\\\\)"
+    r"|\b(?:rundll32|regsvr32)(?:\.exe)?\s+\S*(?:https?:|\\\\)|\bcertutil(?:\.exe)?\s+-urlcache\b"
+    r"|\bbitsadmin(?:\.exe)?\s+/transfer\b|\bconhost(?:\.exe)?\s+--headless\b", re.I)
+# The visible instructions of a fake check: a human check, and keys that run what's on the clipboard
+HUMAN_CHECK = re.compile(r"verify (?:that )?you(?:'re| are) (?:a )?human|i(?:'m| am) not a robot|human verification"
+                         r"|captcha|verification (?:id|code|step)", re.I)
+RUN_KEYS = re.compile(r"(?:win(?:dows)?(?: key)?|⊞)\s*\+\s*r\b|(?:win(?:dows)?(?: key)?|⊞)\s*\+\s*x\b"
+                      r"|(?:ctrl|cmd|command|⌘)\s*\+\s*v\b|open (?:the )?terminal|paste (?:it )?(?:in|into) (?:the )?terminal",
+                      re.I)
+ATOB_LITERAL = re.compile(r"atob\(\s*(['\"`])([A-Za-z0-9+/=\s]{16,})\1\s*\)")
+# Phishing: a password, card or wallet recovery phrase asked for on a page that only documents a patcher,
+# or form data sent to a Telegram bot or Discord webhook
+PASSWORD_FIELD = re.compile(r"<input\b[^>]*\btype\s*=\s*['\"]?password\b", re.I)
+CARD_FIELD = re.compile(r"<input\b[^>]*\bautocomplete\s*=\s*['\"]?cc-(?:number|csc)\b", re.I)
+SEED_WORDS = re.compile(r"(?:seed|recovery|secret|mnemonic) phrase|private key|(?:12|24)[- ]word", re.I)
+TEXT_FIELD = re.compile(r"<(?:input|textarea)\b", re.I)
+EXFIL = re.compile(r"api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/", re.I)
+# Malware: Windows or script executables offered on a site of a macOS app, downloads behind an archive
+# password (which keeps virus scanners out), fake browser updates, script loaders that hide what they
+# run, and in-browser cryptominers
+RISKY_EXT = re.compile(r"\.(exe|scr|msi|bat|cmd|ps1|vbs|vbe|hta|lnk|jar|wsf|apk)(?:\?|#|$)", re.I)
+RISKY_EXT_OK = ("apple.com", "microsoft.com", "windowsupdate.com", "python.org", "git-scm.com")
+ARCHIVE_PASSWORD = re.compile(r"(?:archive|zip|rar|7z|file|download|extract(?:ion)?|unzip)\s*(?:password|pass|pwd?)\s*[:=]"
+                              r"|password\s+(?:for|to) (?:the )?(?:archive|zip|rar|7z|file|download)", re.I)
+FAKE_UPDATE = re.compile(r"(?:your )?(?:browser|chrome|safari|firefox|edge|flash player) (?:is )?(?:out of date|outdated"
+                         r"|needs (?:an )?update)|update (?:your )?(?:browser|chrome|safari|firefox) to (?:continue|view)", re.I)
+OBFUSCATED_LOADER = re.compile(r"eval\(\s*(?:atob|unescape|decodeURIComponent|String\.fromCharCode)\s*\("
+                               r"|eval\(function\(p,a,c,k,e,[rd]\)|document\.write\(\s*unescape\(", re.I)
+CRYPTOMINER = re.compile(r"coinhive\.min\.js|new\s+CoinHive\.|cryptonight\.wasm|webminepool\.com|minero\.cc"
+                         r"|coinimp\.com|crypto-loot\.com", re.I)
+SCRIPT_SRC = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*(["']?)([^"'\s>]+)\1""", re.I)
+MAX_SCRIPTS = 8
+
+
+def _decoded_atob(text):
+    """The base64 strings a script decodes with atob(), decoded: ClickFix pages hide their command so."""
+    out = []
+    for _q, b64 in ATOB_LITERAL.findall(text):
+        try:
+            out.append(base64.b64decode(re.sub(r"\s+", "", b64) + "==", validate=False).decode("utf-8", "replace"))
+        except (ValueError, UnicodeError):
+            pass
+    return "\n".join(out)
+
+
+def _clipboard_payload(text):
+    """A shell command placed near a clipboard write in a script (text), or None."""
+    for m in CLIPBOARD_WRITE.finditer(text):
+        near = text[max(0, m.start() - 1500): m.end() + 1500]
+        near += "\n" + _decoded_atob(near)
+        hit = SHELL_PAYLOAD.search(near.replace("\\n", "\n").replace("\\\\", "\\"))
+        if hit:
+            # Only the program it starts: the command's addresses don't go into the public issue
+            return re.match(r"\W*(\w[\w.-]*)", hit.group(0)).group(1).lower()
+    return None
+
+
+def site_scripts(page, base):
+    """The texts of the scripts a page runs: its inline scripts, and up to MAX_SCRIPTS of the files it loads."""
+    texts = re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, re.I | re.S)
+    srcs = []
+    for _q, src in SCRIPT_SRC.findall(page):
+        url = link_target(src, base)
+        if url and url.lower().startswith(("http://", "https://")) and url not in srcs:
+            srcs.append(url)
+    for url in srcs[:MAX_SCRIPTS]:
+        _status, _final, text = fetch(url, limit=1_500_000, any_type=True)
+        if text:
+            texts.append(text)
+    return texts
+
+
+def site_threats(page, base):
+    """What a website (page, at base) does to its visitors: ClickFix, phishing or malware, as a list of
+    short descriptions (empty when nothing is found). Nothing on the page is run: its HTML and scripts
+    are only read."""
+    found = []
+    scripts = site_scripts(page, base)
+    text = page_text(page)
+    # Only commands in the scripts themselves: a docs page that shows a command next to a copy button is fine
+    payload = next((p for p in map(_clipboard_payload, scripts) if p), None)
+    if payload:
+        found.append(f"ClickFix: copies a {payload} command to the clipboard for visitors to run")
+    elif HUMAN_CHECK.search(text) and RUN_KEYS.search(text):
+        found.append("ClickFix: a fake human check that tells visitors to paste and run a command")
+    if PASSWORD_FIELD.search(page):
+        found.append("phishing: asks for a password")
+    if CARD_FIELD.search(page):
+        found.append("phishing: asks for card details")
+    if SEED_WORDS.search(text) and TEXT_FIELD.search(page):
+        found.append("phishing: asks for a wallet recovery phrase or private key")
+    exfil = next((m.group(0) for m in map(EXFIL.search, [page] + scripts) if m), None)
+    if exfil:
+        found.append(f"sends data to {exfil.split('/')[0]} ({'Telegram bot' if 'telegram' in exfil.lower() else 'Discord webhook'})")
+    risky = sorted({describe_host(u) + " (" + RISKY_EXT.search(urllib.parse.urlsplit(u).path).group(1).lower() + ")"
+                    for u in download_links(page, base)
+                    if RISKY_EXT.search(urllib.parse.urlsplit(u).path)
+                    and not host_in((urllib.parse.urlsplit(u).hostname or "").lower(), RISKY_EXT_OK)})
+    if risky:
+        found.append(f"malware risk: offers Windows or script executables ({', '.join(risky[:3])})")
+    if ARCHIVE_PASSWORD.search(text):
+        found.append("malware risk: a password-protected download (keeps virus scanners out)")
+    if FAKE_UPDATE.search(text):
+        found.append("malware risk: a fake browser update")
+    if any(OBFUSCATED_LOADER.search(t) for t in scripts):
+        found.append("malware risk: a script that hides what it runs (eval of encoded code)")
+    if any(CRYPTOMINER.search(t) for t in scripts + [page]):
+        found.append("malware: an in-browser cryptominer")
     return found
 
 
@@ -1381,7 +1558,9 @@ def tracker_entry(r, tracker):
     key = norm_watch_key(r)
     label = r.get("label", r["host"])
     marks = [m for m in r.get("markers", []) if m not in (FORMER_HOST_MARK, KNOWN_SITE_MARK, COPYCAT_MARK)]
-    if r.get("down"):
+    if r.get("threats"):
+        status = f"🟢 online, ⛔ harms visitors (HTTP {r['status']})"
+    elif r.get("down"):
         status = f"⚪ set up, offline for now ({'HTTP ' + str(r['status']) if r['status'] else 'no response'})"
     elif r.get("fake404"):
         status = f"🟠 fake 404 (HTTP {r['status']})"
@@ -1389,7 +1568,7 @@ def tracker_entry(r, tracker):
         status = "🟢 content farm"
     else:
         status = f"🟢 online (HTTP {r['status']})" if r.get("status") else "🟢 registered"
-    parts = []
+    parts = list(r.get("threats") or [])
     if r.get("markers") and r["markers"][0] == FORMER_HOST_MARK:
         parts.append("former official address of this project, no longer ours")
     if r.get("markers") and r["markers"][0] == KNOWN_SITE_MARK:
@@ -1423,32 +1602,47 @@ def tracker_entry(r, tracker):
                           "what": "; ".join(parts) or "lookalike name", "report": report}
 
 
+# What makes a repository malicious through its website: tracker field -> (the reason for a site
+# result r, or None, and the status of an entry listed only for it once that's gone)
+SITE_REASONS = {
+    "fake_404": (lambda r: (f"its site {r.get('label', r['host'])} serves its own 'not found' page "
+                            f"(HTTP {r['status']}), so it can switch to real content at any moment")
+                 if r.get("fake404") else None,
+                 "✅ its site no longer serves a fake 404"),
+    "site_threat": (lambda r: f"its site {r.get('label', r['host'])} harms visitors: {'; '.join(r['threats'])}"
+                    if r.get("threats") else None,
+                    "✅ its site no longer harms visitors"),
+}
+
+
 def mark_fake_404_repos(tracker, results, checked):
     """A repository whose website serves a fake 404 (its own "not found" page: the site is set up
-    and can switch to real content at any moment) is malicious: its tracker entry gets the reason
-    in fake_404 (see bridgepatcher_tracker.MALICIOUS), and is added if no watch lists it yet. checked:
-    the repositories whose sites this run looked at; their reason is cleared once the fake 404 is gone."""
-    fake = {}
-    for r in results:
-        if r.get("fake404") and r.get("repo"):
-            reason = (f"its site {r.get('label', r['host'])} serves its own 'not found' page "
-                      f"(HTTP {r['status']}), so it can switch to real content at any moment")
-            fake.setdefault(r["repo"].lower(), (r["repo"], reason))
-    for key, (name, reason) in sorted(fake.items()):
-        if tracker.dismissed(key):
-            continue
-        if tracker.entry("repos", key):
-            tracker.upsert("repos", key, {"fake_404": reason})
-        else:
-            tracker.upsert("repos", key, {"name": name, "source": "typosquat-site", "status": "⚠️ suspicious",
-                                          "what": reason, "fake_404": reason})
-    for key in sorted(tracker.keys("repos") & checked - set(fake)):
-        e = tracker.entry("repos", key)
-        if e.get("fake_404"):
-            info = {"fake_404": ""}
-            if e.get("source") == "typosquat-site":  # listed only for its fake 404
-                info["status"] = "✅ its site no longer serves a fake 404"
-            tracker.upsert("repos", key, info)
+    and can switch to real content at any moment), or harms its visitors (ClickFix, phishing or malware,
+    see site_threats()), is malicious: its tracker entry gets the reason in fake_404 or site_threat (see
+    bridgepatcher_tracker.MALICIOUS), and is added if no watch lists it yet. checked: the repositories
+    whose sites this run looked at; their reason is cleared once it's gone."""
+    for field, (reason_of, gone) in SITE_REASONS.items():
+        found = {}
+        for r in results:
+            reason = r.get("repo") and reason_of(r)
+            if reason:
+                found.setdefault(r["repo"].lower(), (r["repo"], reason))
+        for key, (name, reason) in sorted(found.items()):
+            if tracker.dismissed(key):
+                continue
+            if tracker.entry("repos", key):
+                tracker.upsert("repos", key, {field: reason})
+            else:
+                tracker.upsert("repos", key, {"name": name, "source": "typosquat-site", "status": "⚠️ suspicious",
+                                              "what": reason, field: reason})
+        for key in sorted(tracker.keys("repos") & checked - set(found)):
+            e = tracker.entry("repos", key)
+            if e.get(field):
+                info = {field: ""}
+                others = [f for f in SITE_REASONS if f != field and e.get(f)]
+                if e.get("source") == "typosquat-site" and not others:  # listed only for its website
+                    info["status"] = gone
+                tracker.upsert("repos", key, info)
 
 
 def norm_watch_key(r):
@@ -1605,5 +1799,6 @@ if __name__ == "__main__":
     try:
         main()
     except SiteBlocked as e:
-        summary(f"\nStopped: {e} may be blocking this runner. The Linux fallback job runs the scan instead.")
+        summary(f"\nStopped: {e} may be blocking this runner. The scan runs again through a VPN or, failing "
+                "that, on the Linux fallback job.")
         raise SystemExit(3) from None

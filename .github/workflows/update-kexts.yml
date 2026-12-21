@@ -38,7 +38,9 @@ name: Update kexts
 # Before anything is pushed, test-update.yml tests the update: --validate on arm64 and
 # Intel (the same steps as validate.yml and validate-external.yml), the OpenCore check of
 # opencore-check.yml, the kext check of kext-check.yml and the other repository checks
-# (root patching, Python, Bandit, branding, malware, ClamAV, kext licences), each only counting
+# (root patching, Python, Bandit, branding), the malware check (malware techniques,
+# ClamAV) and the license check of build-gate.yml (License Guard, license compliance, kext
+# licences), each only counting
 # what the update adds. Only an update that passes all of them becomes a PR; one that
 # fails is reported in the tracking issue below instead. This doesn't replace the test
 # on a real Mac.
@@ -160,7 +162,6 @@ jobs:
     with:
       artifact: kext-update
       allowed: '^(payloads/Kexts/[^/]+/[^/]+\.zip|bridgepatcher/constants\.py|THIRD-PARTY-NOTICES\.txt)$'
-      kext-licenses: true
 
   # Only opens a PR for an update that passed the tests. Without an update it still runs,
   # to close outdated bot PRs.
@@ -281,9 +282,9 @@ jobs:
             echo
             echo "Release downloads were only used when their SHA-256 matched the digest GitHub publishes for the asset. Read the release notes of every updated kext; when AMFIPass is updated, check whether \`amfipass_compatibility_version\` in constants.py has to follow."
             echo
-            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
+            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check, the malware and license checks and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
             echo
-            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
+            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check, Malware- und Lizenz-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
             echo
             echo "Opened by the daily update-kexts run. It's closed automatically when a newer update replaces it or \`$BASE\` is already up to date."
             echo
@@ -385,7 +386,7 @@ jobs:
             if (testFailed) {
               body += `## ❌ The update didn't pass the tests\n\n` +
                 `An update was found, but it failed the automated tests (test-update.yml: --validate, the OpenCore ` +
-                `check, the kext check, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
+                `check, the kext check, the malware and license checks, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
                 `Die Aktualisierung hat die automatischen Tests nicht bestanden, deshalb wurde kein PR geöffnet.\n\n`;
             }
             if (warnings.length) {

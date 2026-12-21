@@ -1539,11 +1539,11 @@ def list_fork(tracker, full, parent, why):
 
 def unlist_fork(tracker, key, e):
     """A fork listed before with nothing malicious any more is marked ✅, and drops off the list a few
-    days later. If its website still serves a fake 404, it stays listed for that (by the lookalike-site
-    watch)."""
+    days later. If its website still serves a fake 404 or harms visitors, it stays listed for that (by the
+    lookalike-site watch)."""
     info = {**dict.fromkeys(FORK_FIELDS, ""), "source": "fork",
             "status": "✅ nothing malicious found any more"}
-    if e.get("fake_404"):
+    if e.get("fake_404") or e.get("site_threat"):
         info.update(source="typosquat-site", status="⚠️ suspicious")
     tracker.upsert("repos", key, info)
 
