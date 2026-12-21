@@ -161,7 +161,12 @@ class BuildOpenCore:
                     "EnableWriteUnprotector": False,
                     "SyncRuntimePermissions": False,
                     "DevirtualiseMmio": False,
-                    "ProtectSecureBoot": True,
+                    # Let the OS write the UEFI Secure Boot variables (db, dbx, PK, KEK) on T2 Macs:
+                    # Windows 11 updates them while it boots, and with ProtectSecureBoot those writes
+                    # are refused, so Windows 11 started through OpenCore stops at the recovery
+                    # screen with 0xc0000022 (#1173). The quirk is only meant against NVRAM
+                    # fragmentation on MacPro5,1, which T2 Macs don't have.
+                    "ProtectSecureBoot": False,
                     # Do not shim Mac EFI hibernation wake on T2 Macs: LauncherPath=Default
                     # hashes \EFI\OC\OpenCore.efi (626 KB), mismatching the 24 KB Bootstrap
                     # shim booted via Option -> EFI Boot / bless, and T2 hibernation wake

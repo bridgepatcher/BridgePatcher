@@ -260,7 +260,7 @@ class InstallOCFrame(wx.Frame):
             disk_button = wx.Button(dialog, label=f"{partitions[partition]['partition']} - {partitions[partition]['name']} - {partitions[partition]['size']}", size=(longest_label, 30))
             sizer.Add(disk_button, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.LEFT | wx.RIGHT, 10)
             if blocked_reason:
-                # T2 Macs: EFI partition shared with Windows/Linux - OpenCore needs its own partition
+                # T2 Macs: EFI partition shared with Linux - OpenCore needs its own partition
                 disk_button.Disable()
                 disk_button.SetToolTip(f"Not available on T2 Macs: {blocked_reason}")
                 if blocked_reason not in blocked_reasons:
