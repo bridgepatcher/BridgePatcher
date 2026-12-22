@@ -49,6 +49,7 @@ class SysPatchDisplayFrame(wx.Frame):
             self.frame = parent
         else:
             self.frame = self
+            gui_support.GenerateMenubar(self, global_constants).generate()
             self.frame.Centre()
 
         self.title = title
@@ -74,6 +75,8 @@ class SysPatchDisplayFrame(wx.Frame):
         self.root_volume_patched: bool = False
 
         self.frame_modal = wx.Dialog(self.frame, title=title, size=(360, 200))
+        if not parent:
+            self.Bind(wx.EVT_CLOSE, self._on_close)
         self.t2_wifi_spec: tuple | None = t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer)
         self.t2_wifi_status_label: wx.StaticText | None = None
 
@@ -722,6 +725,16 @@ by creating a new APFS snapshot.
         self.frame.Hide()
         self.frame.Destroy()
         frame.revert_root_patching()
+
+
+    def _on_close(self, event: wx.Event = None) -> None:
+        if self.frame_modal:
+            gui_support.end_window_modal(self.frame_modal)
+            self.frame_modal = None
+        if event:
+            event.Skip()
+        else:
+            self.Destroy()
 
 
     def on_return_to_main_menu(self, event: wx.Event = None):

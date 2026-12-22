@@ -3,6 +3,7 @@ logging_handler.py: Initialize logging framework for program
 """
 
 import os
+import stat
 import sys
 import pprint
 import faulthandler
@@ -121,6 +122,8 @@ class InitializeLoggingSupport:
                 for file in legacy.glob(f"{prefix}*.log"):
                     try:
                         file.rename(destination / file.name)
+                    except FileNotFoundError:
+                        continue
                     except Exception as e:
                         print(f"Failed to move {file} to {destination}: {e}")
 
@@ -150,22 +153,28 @@ class InitializeLoggingSupport:
             if not path.is_dir():
                 continue
             for file in [*path.glob(f"{self.LOG_PREFIX}*"), *path.glob(f"{self.LEGACY_LOG_PREFIX}*")]:
-                if not file.is_file():
-                    continue
-
                 if not file.name.endswith(".log"):
                     continue
 
                 if file.name == self.log_filename:
                     continue
 
-                logs.append(file)
+                try:
+                    st = file.lstat()
+                except OSError:
+                    # Another LaunchAgent starting at the same time may have pruned it
+                    continue
 
-        logs.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+                if not stat.S_ISREG(st.st_mode):
+                    continue
 
-        for log in logs[9:]:
+                logs.append((st.st_mtime, file))
+
+        logs.sort(key=lambda item: item[0], reverse=True)
+
+        for _, log in logs[9:]:
             try:
-                log.unlink()
+                log.unlink(missing_ok=True)
             except Exception as e:
                 logging.error(f"Failed to delete log file: {e}")
 

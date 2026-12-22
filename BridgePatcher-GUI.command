@@ -28,5 +28,9 @@ if __name__ == '__main__':
         print("-" * 60)
         logging.exception("Stack Trace:")
         print("="*60)
-        input("\nPress ENTER to close this window...")
+        if sys.stdin is not None and sys.stdin.isatty():
+            try:
+                input("\nPress ENTER to close this window...")
+            except EOFError:
+                pass
         sys.exit(3)

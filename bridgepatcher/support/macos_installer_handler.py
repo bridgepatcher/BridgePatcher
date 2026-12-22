@@ -9,6 +9,7 @@ import tempfile
 import subprocess
 import re
 import os
+import packaging.version
 
 from pathlib import Path, PurePosixPath
 
@@ -823,6 +824,14 @@ class InstallerImageCreation:
             self.work_dir = None
 
 
+def _installer_version_sort_key(raw_version: str) -> tuple:
+    normalized = re.sub(r"\s+", "", str(raw_version))
+    try:
+        return (0, packaging.version.Version(normalized), str(raw_version))
+    except packaging.version.InvalidVersion:
+        return (1, str(raw_version))
+
+
 class LocalInstallerCatalog:
     """
     Finds all macOS installers on the local machine.
@@ -920,7 +929,13 @@ class LocalInstallerCatalog:
             })
 
         # Sort Applications by version
-        application_list = {k: v for k, v in sorted(application_list.items(), key=lambda item: item[1]["Version"])}
+        application_list = {
+            k: v
+            for k, v in sorted(
+                application_list.items(),
+                key=lambda item: _installer_version_sort_key(item[1]["Version"]),
+            )
+        }
         return application_list
 
 

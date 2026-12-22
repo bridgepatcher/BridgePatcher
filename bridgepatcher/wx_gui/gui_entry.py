@@ -20,6 +20,7 @@ from ..wx_gui import (
     gui_main_menu,
     gui_build,
     gui_install_oc,
+    gui_sys_patch_display,
     gui_sys_patch_start,
     gui_support,
     gui_update,
@@ -31,13 +32,14 @@ class SupportedEntryPoints:
     """
     Enum for supported entry points
     """
-    MAIN_MENU  = gui_main_menu.MainFrame
-    MODE_SELECT = gui_mode_selector.ModeSelectorFrame
-    BUILD_OC   = gui_build.BuildFrame
-    INSTALL_OC = gui_install_oc.InstallOCFrame
-    SYS_PATCH  = gui_sys_patch_start.SysPatchStartFrame
-    UPDATE_APP = gui_update.UpdateFrame
-    OS_CACHE   = gui_cache_os_update.OSUpdateFrame
+    MAIN_MENU      = gui_main_menu.MainFrame
+    MODE_SELECT    = gui_mode_selector.ModeSelectorFrame
+    BUILD_OC       = gui_build.BuildFrame
+    INSTALL_OC     = gui_install_oc.InstallOCFrame
+    SYS_PATCH      = gui_sys_patch_start.SysPatchStartFrame
+    SYS_PATCH_MENU = gui_sys_patch_display.SysPatchDisplayFrame
+    UPDATE_APP     = gui_update.UpdateFrame
+    OS_CACHE       = gui_cache_os_update.OSUpdateFrame
 
 
 class PatcherApp(wx.App):
@@ -212,6 +214,10 @@ class EntryPoint:
         if is_patching_mode:
             entry = gui_sys_patch_start.SysPatchStartFrame
             patches = HardwarePatchsetDetection(constants=self.constants).device_properties
+        elif entry is gui_sys_patch_start.SysPatchStartFrame:
+            # SysPatchStartFrame stays hidden unless start_root_patching()/revert_root_patching()
+            # runs; show the Root Patching Menu instead of hanging invisibly in MainLoop().
+            entry = gui_sys_patch_display.SysPatchDisplayFrame
         elif entry is gui_mode_selector.ModeSelectorFrame:
             # Bypass Mode Selector entirely.
             # If Developer Mode is OFF -> Albert mode (Standard)

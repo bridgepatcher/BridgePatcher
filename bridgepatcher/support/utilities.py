@@ -1284,6 +1284,14 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
     """
     from . import subprocess_wrapper, system_lock
 
+    def _format_cmd_error(res) -> str:
+        raw = res.stdout
+        if isinstance(raw, bytes):
+            text = raw.decode("utf-8", errors="replace").strip()
+        else:
+            text = str(raw or "").strip()
+        return f" ({text})" if text else ""
+
     state_dir = Path(system_lock.STATE_DIRECTORY)
     if state_dir.exists() or state_dir.is_symlink():
         if not system_lock.path_is_root_only(state_dir):
@@ -1296,7 +1304,7 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
         ):
             res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if res.returncode != 0:
-                raise PermissionError(f"Failed to initialize root state directory: {state_dir}")
+                raise PermissionError(f"Failed to initialize root state directory: {state_dir}{_format_cmd_error(res)}")
         if not system_lock.path_is_root_only(state_dir):
             raise PermissionError(f"State directory is not root-only after creation: {state_dir}")
 
@@ -1311,7 +1319,7 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
         ):
             res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if res.returncode != 0:
-                raise PermissionError(f"Failed to create root staging directory: {staging_dir}")
+                raise PermissionError(f"Failed to create root staging directory: {staging_dir}{_format_cmd_error(res)}")
             if cmd[0] == "/bin/mkdir":
                 created = True
         if not system_lock.path_is_root_only(staging_dir):

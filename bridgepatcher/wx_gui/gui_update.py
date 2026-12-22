@@ -309,8 +309,17 @@ class UpdateFrame(wx.Frame):
             wx.CallAfter(self._finalize_ui_and_start_countdown)
         elif self._install_status == "cancelled":
             wx.CallAfter(self._handle_fatal_failure, "User cancelled update", "Update Cancelled", True)
-        else:
+        elif self._install_status == "verification_failed":
+            message = self._install_error or "Update package failed integrity verification after staging."
+            wx.CallAfter(self._handle_verification_failure, message)
+        elif self._install_status == "handoff":
             wx.CallAfter(self._hand_off_to_installer_app)
+        else:
+            message = self._install_error or (
+                f"Failed to install update automatically. Please visit {self.constants.repo_link.rstrip('/')}/releases "
+                "to manually download the package and perform an in-place upgrade."
+            )
+            wx.CallAfter(self._handle_fatal_failure, message, "Critical Error!")
 
     # =========================================================================
     # ATOMIC MAIN-THREAD UI MUTATORS (Prevents race conditions / split events)
@@ -695,7 +704,12 @@ class UpdateFrame(wx.Frame):
                 expected_digest = self._verified_pkg_sha256 or self.expected_sha256
                 if not expected_digest or updates.sha256_of_file(staged_pkg) != expected_digest:
                     logging.critical("Staged update package SHA256 mismatch - possible tampering, aborting install")
-                    self._install_status = "failed"
+                    for _path in (self.download_path, self.pkg_download_path):
+                        try:
+                            Path(_path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    self._install_status = "verification_failed"
                     self._install_error = "Update package failed integrity verification after staging."
                     return
 
@@ -727,6 +741,10 @@ class UpdateFrame(wx.Frame):
                     return
                 install_succeeded = True
         except PermissionError as exc:
+            if "user cancel" in str(exc).lower():
+                logging.info("User cancelled update")
+                self._install_status = "cancelled"
+                return
             logging.error(f"Could not create root-owned staging directory for update: {exc}")
             self._install_status = "handoff"
             return
@@ -760,7 +778,13 @@ class UpdateFrame(wx.Frame):
                 raise ValueError(f"Refusing symlink at handoff destination: {target}")
             if target.exists():
                 target.unlink()
+            expected_digest = self._verified_pkg_sha256 or self.expected_sha256
+            if not expected_digest:
+                raise ValueError("Refusing Installer handoff without an expected SHA256 digest")
             shutil.copy2(self.pkg_download_path, target)
+            if updates.sha256_of_file(target) != expected_digest:
+                target.unlink(missing_ok=True)
+                raise ValueError("Copied handoff package failed SHA256 verification")
             opened = subprocess.run(["/usr/bin/open", "-a", "Installer", str(target)], capture_output=True).returncode == 0
         except Exception:
             logging.exception("Failed to hand the update to the macOS Installer")

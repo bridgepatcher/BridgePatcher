@@ -209,7 +209,7 @@ class StartAutomaticPatching:
 
 
     def _open_root_patcher(self) -> None:
-        gui_entry.EntryPoint(self.constants).start(entry=gui_entry.SupportedEntryPoints.SYS_PATCH)
+        gui_entry.EntryPoint(self.constants).start(entry=gui_entry.SupportedEntryPoints.SYS_PATCH_MENU)
 
 
     def _check_for_updates(self) -> bool:

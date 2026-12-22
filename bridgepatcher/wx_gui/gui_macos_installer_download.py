@@ -149,24 +149,25 @@ class macOSInstallerDownloadFrame(wx.Frame):
         def _fetch_installers():
             logging.info("Fetching AppleDB products")
 
-            # AppleDBProducts() reaches out over the network. Anything from a dead
-            # route to a malformed payload can raise here; an uncaught exception in
-            # a worker thread kills the fetch silently and leaves the pulse spinning
-            # forever, so funnel every failure into _on_fetch_failed().
+            # AppleDBProducts() reaches out over the network, and .products /
+            # .latest_products are @cached_property attributes evaluated lazily on
+            # first access. Anything from a dead route to a malformed catalog entry
+            # can raise here; an uncaught exception in a worker thread kills the
+            # fetch silently and leaves the pulse spinning forever, so funnel every
+            # failure into _on_fetch_failed().
             try:
                 self.catalog_products = sucatalog.AppleDBProducts(self.constants)
+                if self.catalog_products.data is None:
+                    logging.error("Failed to fetch installers from AppleDB")
+                    self._safe_call_after(self._on_fetch_failed)
+                    return
+
+                self.available_installers = self.catalog_products.products
+                self.available_installers_latest = self.catalog_products.latest_products
             except Exception as error:
                 logging.error(f"Failed to fetch installers from AppleDB: {error}")
                 self._safe_call_after(self._on_fetch_failed)
                 return
-
-            if self.catalog_products.data is None:
-                logging.error("Failed to fetch installers from AppleDB")
-                self._safe_call_after(self._on_fetch_failed)
-                return
-
-            self.available_installers = self.catalog_products.products
-            self.available_installers_latest = self.catalog_products.latest_products
 
             # A non-None but unusable payload (network error swallowed further down,
             # schema change, empty list) leaves us with no products at all. Previously
