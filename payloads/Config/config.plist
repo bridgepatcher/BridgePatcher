@@ -2960,6 +2960,36 @@
                     <key>Base</key>
                     <string></string>
                     <key>Comment</key>
+                    <string>Notify lock state change after AppleKeyStore-Tahoe 1.3.0 unlock_the_device</string>
+                    <key>Count</key>
+                    <integer>1</integer>
+                    <key>Enabled</key>
+                    <false/>
+                    <key>Find</key>
+                    <data>VUiJ5UFXQVZBVUFUU0iD7BhJif8x20GD+AIPlMNIAdtIhcl0NEmJzkiLAUiJz0yJfdBBiddJifT/kHgBAABJicVJiwZMiff/kEABAABMieZEifpMi33Q6wVFMe0xwIkEJEyJ/zHJSYnYTYnp6OX8//+FwHUSQYuPGIIAAIPh+7jYAgDgD0TBSIPEGFtBXEFdQV5BX13DkJCQkJCQkJCQkJCQ</data>
+                    <key>Identifier</key>
+                    <string>com.apple.driver.AppleKeyStore</string>
+                    <key>Limit</key>
+                    <integer>0</integer>
+                    <key>Mask</key>
+                    <data>////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////</data>
+                    <key>MaxKernel</key>
+                    <string></string>
+                    <key>MinKernel</key>
+                    <string>25.0.0</string>
+                    <key>Replace</key>
+                    <data>VUiJ5UFWQVVBVFNIg+wQSYn9QYnUMdtBg/gCdQKzAkUxyTHA4y5Jic5IiXXYSIsBSInP/5B4AQAASIkEJEmLBkyJ9/+QQAEAAEiLddhMiwwkRIniiQQkTInvMclJidjo8vz//4XAdShBi40YggAAg+H7uNgCAOB1F0SJ5oP+/3QNTInvMdJFMcDoSNf//zHASIPEEFtBXEFdQV5dw5CQkJCQ</data>
+                    <key>ReplaceMask</key>
+                    <data>////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////</data>
+                    <key>Skip</key>
+                    <integer>0</integer>
+                </dict>
+                <dict>
+                    <key>Arch</key>
+                    <string>x86_64</string>
+                    <key>Base</key>
+                    <string></string>
+                    <key>Comment</key>
                     <string>Allow AppleCredentialManager 1.0.0 Tahoe param 0x0e (transport encryption version)</string>
                     <key>Count</key>
                     <integer>1</integer>
