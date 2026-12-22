@@ -251,19 +251,18 @@
       "id": "boot-menu-keys",
       "title": "Which key opens the boot menu / OpenCore boot picker",
       "match": {
-        "all": [
+        "any": [
           {
-            "regex": "\\b(?:which|what|welche[rsmn]?|wie)\\b"
+            "regex": "\\b(?:which|what(?:'s|\\s+(?:is|are))?|welche[rsmn]?)\\s+(?:(?:the|a|an|das|die|der)\\s+)?(?:keyboard\\s+)?(?:key|keys|button|hotkey|shortcut|taste|tasten|tastenkombination)\\b[^.\\n!?]{0,60}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)(?![A-Za-z0-9_])"
           },
           {
-            "any": [
-              {
-                "regex": "\\b(?:key|keys|button|hotkey|shortcut|taste|tasten|tastenkombination)\\b[^?\\n]{0,60}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)|(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)[^?\\n]{0,60}\\b(?:key|keys|button|hotkey|shortcut|taste|tasten|tastenkombination)\\b"
-              },
-              {
-                "regex": "\\b(?:open|get (?:to|into)|show|reach|access|bring up|öffne\\w*|komme ich (?:in|ins|zum)|aufrufen|anzeigen)\\b[^?\\n]{0,30}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)|(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)[^?\\n]{0,30}\\b(?:öffne\\w*|aufrufen|anzeigen|open)\\b"
-              }
-            ]
+            "regex": "\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)(?![A-Za-z0-9_])[^.\\n!?]{0,50}\\b(?:which|what(?:'s|\\s+(?:is|are))?|welche[rsmn]?)\\s+(?:(?:the|a|an|das|die|der)\\s+)?(?:keyboard\\s+)?(?:key|keys|button|hotkey|shortcut|taste|tasten|tastenkombination)\\b"
+          },
+          {
+            "regex": "\\bhow\\s+(?:do|can|could|should|would|to)\\b[^.\\n!?]{0,35}\\b(?:open|get\\s+(?:to|into)|show|reach|access|bring\\s+up|enter)\\b[^.\\n!?]{0,35}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)(?![A-Za-z0-9_])"
+          },
+          {
+            "regex": "\\bwie\\b[^.\\n!?]{0,35}(?:(?<![A-Za-zÄÖÜäöüß0-9_])(?:öffne\\w*|komm(?:e|t)\\s+(?:ich|man)\\s+(?:in|ins|zum|zur)|rufe\\s+(?:ich|man)|zeige\\s+(?:ich|man))\\b[^.\\n!?]{0,30}\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)(?![A-Za-z0-9_])|\\b(?:boot|startup|start-up|start)[\\s-]*(?:menu|menü|picker|manager|selector|auswahl)(?![A-Za-z0-9_])[^.\\n!?]{0,30}(?<![A-Za-zÄÖÜäöüß0-9_])(?:öffne\\w*|aufrufen|anzeigen|erreichen)\\b)"
           }
         ]
       },
