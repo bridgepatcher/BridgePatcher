@@ -31,6 +31,7 @@ Checks:
      in licenses/ that is the declared kind of license, reproduced in THIRD-PARTY-NOTICES.txt.
      Its copyright_notices (bundled components that aren't open source, e.g.
      PatcherSupportPkg) only need a text with a copyright line, reproduced there too
+  6. an app that bundles PatcherSupportPkg's Universal-Binaries.dmg lists its copyright notice
 
 Files are only read, never imported or executed, so a pull request's files can be
 checked safely by the base branch's copy of this script.
@@ -57,6 +58,9 @@ NOTICES_PATH = "THIRD-PARTY-NOTICES.txt"
 SPEC_PATH = "BridgePatcher-GUI.spec"
 KEXTS_DIR = "payloads/Kexts"
 LICENSES_DIR = "licenses/"
+PSP_NAME = "PatcherSupportPkg"
+PSP_IMAGE = "Universal-Binaries.dmg"
+PSP_NOTICE_MISSING = "PatcherSupportPkg's copyright notice is missing"
 
 MAX_PLIST_BYTES = 1024 * 1024   # an Info.plist is a few KB; don't inflate anything bigger
 MAX_LICENSE_BYTES = 256 * 1024
@@ -341,7 +345,7 @@ def analyse_software(root: Path, errors: list) -> tuple[list, list]:
     if not isinstance(manifest, dict) or not isinstance(manifest.get("components"), list):
         errors.append((SOFTWARE_PATH, 'needs a "components" list'))
         return [], []
-    # Optional: release_audit.py runs this script on older releases too, which don't have the list
+    # Older releases (release_audit.py) don't have the list: check_psp_notice reports that
     if not isinstance(manifest.get("copyright_notices", []), list):
         errors.append((SOFTWARE_PATH, '"copyright_notices" has to be a list'))
         return [], []
@@ -448,6 +452,15 @@ def without_removed(notices: str, removed: list) -> str:
     return notices
 
 
+def check_psp_notice(root: Path, copyright_notices: list, errors: list) -> None:
+    """Run check 6. release_audit.py knows the finding by PSP_NOTICE_MISSING."""
+    path = root / SPEC_PATH
+    if any(item["name"] == PSP_NAME for item in copyright_notices) or not path.is_file():
+        return
+    if PSP_IMAGE in path.read_text(encoding="utf-8"):
+        errors.append((SOFTWARE_PATH, f"{PSP_NOTICE_MISSING} ({PSP_IMAGE} is bundled, its LICENSE.txt isn't reproduced)"))
+
+
 def check_spec(root: Path, errors: list) -> None:
     path = root / SPEC_PATH
     if not path.is_file():
@@ -514,6 +527,8 @@ def main() -> int:
         errors.append((NOTICES_PATH, (f"{NOTICES_PATH} is out of date (a kext or license changed) - run: "
                                       "python3 .github/scripts/check_kext_licenses.py --write")))
     check_spec(root, errors)
+    if not any(file.startswith((SOFTWARE_PATH, LICENSES_DIR + PSP_NAME)) for file, _ in errors):
+        check_psp_notice(root, copyright_notices, errors)
 
     summary = ["## 📜 Open-source kext licenses", ""]
     if stale:

@@ -28,10 +28,13 @@ Safety rules, because a deleted release and tag can't be restored:
     build gate already blocks) and no release is deleted for it.
   - ClamAV "Heuristics.*" and "PUA.*" detections are reported but don't delete: they're
     guesses, not signatures.
+  - A release without PatcherSupportPkg's copyright notice (FLAG_ONLY) is flagged in the
+    summary and as a warning, but not deleted for it: every release up to 4.0.0.2017000
+    lacks the notice.
   - If more releases than --max-deletions would be deleted in one run, none are, and an
     issue asks a maintainer to look (most likely a false positive).
 
-Each step writes/reads JSON: {"check": {"status": "pass|violation|error|skipped",
+Each step writes/reads JSON: {"check": {"status": "pass|violation|flagged|error|skipped",
 "details": [...]}}.
 """
 
@@ -45,10 +48,12 @@ import subprocess
 import sys
 import tempfile
 
-PASS, VIOLATION, ERROR, SKIPPED = "pass", "violation", "error", "skipped"
+PASS, VIOLATION, FLAGGED, ERROR, SKIPPED = "pass", "violation", "flagged", "error", "skipped"
 TREE_CHECKS = ("license_guard", "compliance", "kext_licenses", "malware_patterns", "clamav_tree")
 CLAMAV_IMAGE = "clamav/clamav:stable"
 SOFT_SIGNATURES = re.compile(r"^(Heuristics|PUA)\.")
+# Findings that are reported but don't delete a release (check_kext_licenses.py, PSP_NOTICE_MISSING)
+FLAG_ONLY = "PatcherSupportPkg's copyright notice is missing"
 ISSUE_LABEL = "release-removed"
 MAX_DETAILS = 25
 MAX_LINES_PER_VIOLATION = 6
@@ -153,7 +158,7 @@ def check_script(checker, target, name):
         return result(PASS)
     findings = error_lines(stdout)
     if rc == 1 and findings:
-        return result(VIOLATION, findings)
+        return result(FLAGGED if all(FLAG_ONLY in f for f in findings) else VIOLATION, findings)
     return result(ERROR, [f"{name} failed (exit {rc}): {tail(err or stdout, 500)}"])
 
 
@@ -283,7 +288,7 @@ def cmd_decide(a):
     trusted = {c for c in TREE_CHECKS if control.get(c, {}).get("status") == PASS}
     untrusted = [c for c in TREE_CHECKS if control.get(c, {}).get("status") not in (PASS, SKIPPED)]
 
-    to_delete, errors, summary = {}, {}, ["## Release audit", ""]
+    to_delete, flagged, errors, summary = {}, {}, {}, ["## Release audit", ""]
     if untrusted:
         summary += ["The default branch currently fails or couldn't run these checks, so no release is deleted "
                     "for them: " + ", ".join(f"`{c}` ({control[c]['status']})" for c in untrusted), ""]
@@ -291,15 +296,18 @@ def cmd_decide(a):
     for tag, data in releases.items():
         checks = {**data.get("tree", {}), **data.get("assets", {})}
         bad = {c: r for c, r in checks.items() if r["status"] == VIOLATION and (c in trusted or c == "clamav_assets")}
+        flags = {c: r for c, r in checks.items() if r["status"] == FLAGGED}
         failed = {c: r for c, r in checks.items() if r["status"] == ERROR}
         if not checks:
             failed = {"audit": result(ERROR, ["the audit job produced no results"])}
         if bad:
             to_delete[tag] = bad
+        if flags:
+            flagged[tag] = flags
         if failed:
             errors[tag] = failed
         status = ("❌ violation: " + ", ".join(bad)) if bad else ("⚠️ couldn't check: " + ", ".join(failed)) if failed \
-            else "✅ clean"
+            else ("🚩 flagged: " + ", ".join(flags)) if flags else "✅ clean"
         summary.append(f"| `{tag}` | {status} |")
     summary.append("")
 
@@ -356,6 +364,8 @@ def cmd_decide(a):
     for tag, bad in to_delete.items():
         summary += [f"### `{tag}`" + (" (deleted)" if tag in deleted else " (dry run)" if a.dry_run and not hold
                                       else " (not deleted)"), *reasons(bad), ""]
+    for tag, flags in flagged.items():
+        summary += [f"### `{tag}`: flagged license/attribution violations (not deleted for them)", *reasons(flags), ""]
     for tag, failed in errors.items():
         summary += [f"### `{tag}`: checks that couldn't run (nothing deleted for them)", *reasons(failed), ""]
     text = "\n".join(summary)
@@ -363,6 +373,8 @@ def cmd_decide(a):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(text + "\n")
+    for tag, flags in flagged.items():
+        print(f"::warning::{tag}: license/attribution violation, not deleted for it: {', '.join(flags)} - see the summary")
     for tag, failed in errors.items():
         print(f"::warning::{tag}: couldn't run {', '.join(failed)} - see the summary")
     return 1 if (hold or failed_deletes) else 0
