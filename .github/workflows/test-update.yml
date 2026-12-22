@@ -15,7 +15,8 @@ name: Test an automated update
 #             Universal-Binaries.dmg. This runs the updated code, so the job can only read.
 #             validate-external.yml runs the same action for forks, so it adds nothing here.
 #   opencore  opencore-check.yml's check (check_opencore.py): which findings of the shipped
-#             ocvalidate on every built config can panic or stop a Mac from booting.
+#             ocvalidate on every built config can panic or stop a Mac from booting. If
+#             GitHub has no arm64 runner for it, it runs on the Intel runner instead.
 #   checks   the repository's own checks, run from the unmodified tree on the updated tree
 #             with the unmodified tree as baseline, so only findings the update adds count
 #             (like the PR checks): kexts (check_kexts.py), root patching, T2 graphics,
@@ -99,9 +100,14 @@ jobs:
     name: OpenCore check of update
     runs-on: macos-latest
     timeout-minutes: 45
-    permissions:
+    permissions: &opencore-permissions
       contents: read
-    steps:
+    # Not final: opencore-result below fails if the check didn't pass
+    continue-on-error: true
+    outputs: &opencore-outputs
+      ran: ${{ steps.ran.outputs.ran }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &opencore-steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -150,6 +156,43 @@ jobs:
             1) echo "::error::With this update the shipped OpenCore can panic or stop a Mac from booting - see the summary"; exit 1 ;;
             *) echo "::error::The OpenCore check could not run (exit $rc) - see the log above"; exit 1 ;;
           esac
+
+      - name: Mark as passed
+        id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mark as run
+        id: ran
+        if: always()
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  # Fallback: only when the arm64 job never ran. A check that ran and failed is a real
+  # result and isn't repeated. ocvalidate is universal (arm64 and x86_64).
+  opencore-intel:
+    name: OpenCore check of update (Intel fallback)
+    needs: opencore
+    if: "!cancelled() && needs.opencore.outputs.ran != 'true'"
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    permissions: *opencore-permissions
+    outputs: *opencore-outputs
+    steps: *opencore-steps
+
+  # The callers only open a PR if every job here passed, so this has to fail unless one of
+  # the two OpenCore jobs got through.
+  opencore-result:
+    name: OpenCore check result
+    needs: [opencore, opencore-intel]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail if the OpenCore check didn't pass
+        if: needs.opencore.outputs.passed != 'true' && needs.opencore-intel.outputs.passed != 'true'
+        run: |
+          echo "::error::The OpenCore check of the update failed or found no macOS runner - see the OpenCore check jobs of this run"
+          exit 1
 
   checks:
     name: Check update

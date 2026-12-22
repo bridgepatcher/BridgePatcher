@@ -45,6 +45,9 @@ name: Update venv packages
 # resume job re-runs them once the update job is done (see .github/scripts/macos_runners.js).
 # Release builds and the checks of a published release are never cancelled for this.
 #
+# If the update job fails on the arm64 runner or GitHub has none free, the same steps run on
+# the Intel runner of the same macOS version.
+#
 # Run it by hand from the Actions tab ("Run workflow") to check right away.
 
 on:
@@ -88,12 +91,16 @@ jobs:
     # Also runs if make-room failed; it may just have to wait for a runner then
     if: "!cancelled() && github.repository_owner == 'bridgepatcher'"
     runs-on: macos-latest
-    permissions:
+    permissions: &update-permissions
       contents: read
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
-      key: ${{ steps.diff.outputs.key }}
-    steps:
+    # A failure here isn't final: update-intel takes over, and the run only fails if that
+    # fails too. Whether this job got through every step is reported by `done`.
+    continue-on-error: true
+    outputs: &update-outputs
+      done: ${{ steps.done.outputs.done }}
+      changed: ${{ steps.done.outputs.changed }}
+      key: ${{ steps.done.outputs.key }}
+    steps: &update-steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -143,11 +150,36 @@ jobs:
           name: venv-update
           path: ${{ runner.temp }}/out/
           retention-days: 7
+          # The arm64 attempt may have uploaded it before failing
+          overwrite: true
+
+      # Only set once every step got through, so a job that failed halfway passes nothing on
+      - name: Mark as complete
+        id: done
+        env:
+          CHANGED: ${{ steps.diff.outputs.changed }}
+          KEY: ${{ steps.diff.outputs.key }}
+        run: |
+          echo "done=true" >> "$GITHUB_OUTPUT"
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+  # Fallback: same steps on the Intel runner of the same macOS version (macos-latest is
+  # macOS 26), only when the arm64 job didn't get through. The script resolves and checks
+  # both architectures whatever it runs on.
+  update-intel:
+    name: update (Intel fallback)
+    needs: update
+    if: "!cancelled() && needs.update.result != 'skipped' && needs.update.outputs.done != 'true'"
+    runs-on: macos-26-intel
+    permissions: *update-permissions
+    outputs: *update-outputs
+    steps: *update-steps
 
   # Also if the update failed or was cancelled, so no check or nightly is lost
   resume:
     name: Re-run the runs cancelled for the update
-    needs: [make-room, update]
+    needs: [make-room, update, update-intel]
     if: >-
       always() && needs.make-room.outputs.cancelled != '' &&
       needs.make-room.outputs.cancelled != '[]'
@@ -172,9 +204,9 @@ jobs:
             await resume({ github, context, core, purpose: 'the venv update', cancelled: process.env.CANCELLED });
 
   propose:
-    needs: update
+    needs: [update, update-intel]
     # Without this, a failed make-room job would skip it even if the update succeeded
-    if: "!cancelled() && needs.update.result == 'success'"
+    if: "!cancelled() && (needs.update.outputs.done || needs.update-intel.outputs.done) == 'true'"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -184,8 +216,8 @@ jobs:
       PREFIX: bot/update-venv-
       GH_REPO: ${{ github.repository }}
       HAS_APP: ${{ vars.UA_APP_ID != '' }}
-      CHANGED: ${{ needs.update.outputs.changed }}
-      KEY: ${{ needs.update.outputs.key }}
+      CHANGED: ${{ needs.update.outputs.changed || needs.update-intel.outputs.changed }}
+      KEY: ${{ needs.update.outputs.key || needs.update-intel.outputs.key }}
     steps:
       - uses: actions/checkout@v4
         with:
