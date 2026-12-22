@@ -3,6 +3,7 @@ sys_patch_helpers.py: Additional support functions for sys_patch.py
 """
 
 import os
+import re
 import logging
 import plistlib
 import subprocess
@@ -260,45 +261,51 @@ class SysPatchHelpers:
         return False
 
 
-    def disable_window_server_caching(self):
+    def clear_amd_shader_caches(self, drivers: set[str]) -> None:
         """
-        Disable WindowServer's asset caching
+        Clear preexisting AMD shader caches
 
-        On legacy GCN GPUs, the WindowServer cache generated creates
-        corrupted Opaque shaders.
-
-        To work-around this, we disable WindowServer caching
-        And force macOS into properly generating the Opaque shaders
+        The newer shaders on disk do not work with Monterey's shader format
+        and will crash the MTLDriver, delete them so that we can generate
+        them for the Monterey drivers
         """
-
-        if self.constants.detected_os < os_data.os_data.ventura:
+        groups = {
+            "AMDMTLBronzeDriver.bundle":      "400[0-5]",
+            "AMDRadeonX5000MTLDriver.bundle": "500[0-2]",
+            "AMDRadeonX6000MTLDriver.bundle": "600[0-5]",
+        }
+        architectures = "|".join(group for driver, group in groups.items() if driver in drivers)
+        if not architectures:
             return
+        logging.info("Clearing AMD Metal shader caches")
 
-        logging.info("Disabling WindowServer Caching")
+        # Upstream runs 'find -delete' as root. The Privileged Helper Tool doesn't allow
+        # find (its -exec would run anything as root), so list the caches and remove
+        # exactly those files instead. Other users' cache folders are only readable as root.
+        cache_folders = sorted(glob.glob("/private/var/folders/*/*/C"))
+        if not cache_folders:
+            return
+        result = subprocess_wrapper.run_as_root(["/bin/ls", "-1R", *cache_folders], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode != 0:
+            # Caches can disappear while they're listed, still clear the ones found
+            logging.warning("Could not list all AMD shader caches")
 
-        # Use glob to find matching paths and remove them without shell expansion
-        window_server_paths = glob.glob("/private/var/folders/*/*/*/WindowServer/com.apple.WindowServer")
-        if window_server_paths:
-            for path in window_server_paths:
-                try:
-                    subprocess_wrapper.run_as_root(["/bin/rm", "-rf", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                except Exception as e:
-                    logging.error(f"Failed to remove WindowServer cache at {path}: {e}")
-                    logging.exception("Stack Trace:")
+        shader_folder = re.compile(rf"/private/var/folders/[^/]+/[^/]+/C/([^/]+/)*com[.]apple[.]metal/16777236_({architectures})")
+        shader_caches = []
+        folder = None
+        for line in (result.stdout or b"").decode("utf-8", "surrogateescape").split("\n"):
+            # File names can't contain a slash, so these are always folder headers
+            if line.startswith("/"):
+                folder = line[:-1] if shader_folder.fullmatch(line[:-1]) else None
+            elif folder and line in ("functions.data", "functions.list"):
+                shader_caches.append(f"{folder}/{line}")
 
-        # Disable writing to WindowServer folder
-        window_server_dirs = glob.glob("/private/var/folders/*/*/*/WindowServer")
-        if window_server_dirs:
-            for path in window_server_dirs:
-                try:
-                    subprocess_wrapper.run_as_root(["/usr/bin/chflags", "uchg", path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                except Exception as e:
-                    logging.warning(f"Failed to set immutable flag on {path}: {e}")
-                    logging.exception("Stack Trace:")
-
-        # Reference:
-        #   To reverse write lock:
-        #   'chflags nouchg /private/var/folders/*/*/*/WindowServer'
+        # The Privileged Helper Tool limits the number of arguments
+        for i in range(0, len(shader_caches), 1000):
+            result = subprocess_wrapper.run_as_root(["/bin/rm", "-f", *shader_caches[i:i + 1000]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if result.returncode != 0:
+                logging.warning("Could not clear all AMD shader caches")
+                subprocess_wrapper.log(result)
 
 
     def install_rsr_repair_binary(self):
