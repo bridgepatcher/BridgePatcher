@@ -31,6 +31,10 @@ class SysPatchHelpers:
     Library of helper functions for sys_patch.py and related libraries
     """
 
+    # The Privileged Helper Tool silently drops output past this size
+    # Keep in sync with BRIDGEPATCHER_MAX_CAPTURE_BYTES in ci_tooling/privileged_helper_tool/main.m
+    HELPER_MAX_CAPTURE_BYTES: int = 64 * 1024 * 1024
+
     def __init__(self, global_constants: constants.Constants):
         self.constants: constants.Constants = global_constants
 
@@ -282,23 +286,41 @@ class SysPatchHelpers:
         # Upstream runs 'find -delete' as root. The Privileged Helper Tool doesn't allow
         # find (its -exec would run anything as root), so list the caches and remove
         # exactly those files instead. Other users' cache folders are only readable as root.
-        cache_folders = sorted(glob.glob("/private/var/folders/*/*/C"))
-        if not cache_folders:
-            return
-        result = subprocess_wrapper.run_as_root(["/bin/ls", "-1R", *cache_folders], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if result.returncode != 0:
-            # Caches can disappear while they're listed, still clear the ones found
-            logging.warning("Could not list all AMD shader caches")
-
         shader_folder = re.compile(rf"/private/var/folders/[^/]+/[^/]+/C/([^/]+/)*com[.]apple[.]metal/16777236_({architectures})")
         shader_caches = []
-        folder = None
-        for line in (result.stdout or b"").decode("utf-8", "surrogateescape").split("\n"):
-            # File names can't contain a slash, so these are always folder headers
-            if line.startswith("/"):
-                folder = line[:-1] if shader_folder.fullmatch(line[:-1]) else None
-            elif folder and line in ("functions.data", "functions.list"):
-                shader_caches.append(f"{folder}/{line}")
+        for cache_folder in sorted(glob.glob("/private/var/folders/*/*/C")):
+            # Users own the parent folder, so C could be a symlink to anywhere
+            if os.path.islink(cache_folder):
+                logging.warning(f"Skipping symlinked cache folder: {cache_folder}")
+                continue
+
+            # One listing per folder, so a large cache can't cut off another user's (ex. _windowserver)
+            # -F marks folders and symlinks, leaving only regular files with a bare name
+            # -P never follows symlinks, even if C is replaced after the check above
+            result = subprocess_wrapper.run_as_root(["/bin/ls", "-1FRP", cache_folder], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            output = result.stdout or b""
+            if result.returncode != 0:
+                # Caches can disappear while they're listed, still clear the ones found
+                logging.warning(f"Could not list all AMD shader caches in {cache_folder}")
+            if len(output) >= self.HELPER_MAX_CAPTURE_BYTES:
+                logging.warning(f"Listing of {cache_folder} was cut off, some AMD shader caches may remain")
+
+            folder = None
+            for line in output.decode("utf-8", "surrogateescape").split("\n"):
+                if not line:
+                    folder = None
+                elif line.startswith("/") and line.endswith(":"):
+                    # File names can't contain a slash, so these are always folder headers
+                    folder = line[:-1] if shader_folder.fullmatch(line[:-1]) else None
+                elif folder and line in ("functions.data", "functions.list"):
+                    shader_cache = f"{folder}/{line}"
+                    try:
+                        shader_cache.encode("utf-8")
+                    except UnicodeEncodeError:
+                        # The Privileged Helper Tool would refuse the whole rm command
+                        logging.warning(f"Skipping AMD shader cache with an invalid path: {shader_cache!a}")
+                        continue
+                    shader_caches.append(shader_cache)
 
         # The Privileged Helper Tool limits the number of arguments
         for i in range(0, len(shader_caches), 1000):

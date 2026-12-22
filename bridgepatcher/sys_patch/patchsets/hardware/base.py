@@ -188,7 +188,7 @@ class BaseHardware(BasePatchset):
         return "12.5-23.4"
 
 
-    def _resolve_polaris_skylake_metal_drivers(self) -> str | None:
+    def _resolve_polaris_skylake_metal_drivers(self) -> "str | None":
         """
         Resolve the hybrid Skylake + Polaris Metal driver payloads
         (AMDMTLBronzeDriver.bundle / AppleIntelSKLGraphicsMTLDriver.bundle).
