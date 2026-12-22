@@ -32,7 +32,7 @@ ORIGINAL = os.environ["ORIGINAL_REPO"]
 LABEL = "lookalike-tracker"
 MARKER = "<!-- bridgepatcher-tracker -->"
 STATE_RE = re.compile(r"<!-- tracker-state:([A-Za-z0-9+/=]*) -->")
-TITLE = "⚠️ Typosquatting: fake BridgePatcher repositories and websites, and misleading articles"
+TITLE = "⚠️ Typosquatting and cybersquatting: fake BridgePatcher repositories and websites, and misleading articles"
 # Lookalikes that aren't typosquats (forks, impersonations by description, websites of forks) get an
 # issue of their own, rendered from the state kept in the typosquatting issue (see is_lookalike())
 LOOKALIKE_LABEL = "bridgepatcher-lookalikes"
@@ -323,7 +323,7 @@ class Tracker:
                 lines.append(f"- {section[:-1]} `{e.get('name') or key}` — {cell(status_of(e), 80)}")
             elif section == "repos" and status_of(e).startswith("🐛") and not status_of(was).startswith("🐛"):
                 lines.append(f"- `{e.get('name') or key}` is now listed as malicious: {cell(status_of(e), 120)}")
-            elif str(was.get("status", "")).startswith("🔴") and str(e.get("status", "")).startswith(("🟢", "🟠")):
+            elif str(was.get("status", "")).startswith(("🔴", "🟡")) and online(e.get("status")):
                 lines.append(f"- `{e.get('name') or key}` is now online: {cell(e.get('status'), 60)}")
         body = render(state, (lookalikes or {}).get("number"))
         if not latest:
@@ -446,14 +446,20 @@ def render(state, other_issue=None, lookalike=False):
         out.append("None right now.")
     out += ["", f"### Websites ({len(sites)})"]
     if sites:
-        out += ["| Site | Status | What we found | Where to report | First seen | Last seen |",
-                "|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(e.get('status'), 80)} | {cell(e.get('what'))} "
+        out += ["| Site | Type | Status | What we found | Where to report | First seen | Last seen |",
+                "|---|---|---|---|---|---|---|"]
+        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(e.get('type') or '—')} | {cell(e.get('status'), 80)} | {cell(e.get('what'))} "
                 f"| {cell(e.get('report') or '—', 160)} | {e['first_seen']} | {e['last_seen']} |"
                 for k, e in sorted(sites.items())]
         if any(str(e.get("status", "")).startswith("🟠") for e in sites.values()):
             out += ["", "🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the host's "
                     "standard one: a site is deployed there and can switch to real content at any moment."]
+        if any(e.get("type") in ("Typosquatting", "Cybersquatting") for e in sites.values()):
+            out += ["", ("*Typosquatting*: the address misspells or imitates the project's name. *Cybersquatting*: it "
+                    "uses the exact name, but doesn't belong to this project.")]
+        if any(str(e.get("status", "")).startswith("🟡") for e in sites.values()):
+            out += ["", ("🟡 The name is registered, but nothing about the project is shown there (yet). That alone "
+                    "doesn't prove bad intent.")]
     else:
         out.append("None right now.")
     if not lookalike:

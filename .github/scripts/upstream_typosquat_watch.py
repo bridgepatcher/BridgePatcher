@@ -90,7 +90,7 @@ OTHER_SITES = [[c.strip() for c in line.split("|")] for line in os.environ.get("
 LABEL = "upstream-typosquat"
 MARKER = "<!-- upstream-typosquat-tracker -->"
 STATE_RE = re.compile(r"<!-- state:([A-Za-z0-9+/=]*) -->")
-TITLE = f"⚠️ Typosquatting: fake {PROJECT} websites and repositories"
+TITLE = f"⚠️ Typosquatting and cybersquatting: fake {PROJECT} websites and repositories"
 # Forks (found in upstream's fork network, not by their name) get an issue of their own: a fork isn't
 # a typosquat, it just has the name every fork gets, and only the malicious or misleading ones are listed.
 # Both issues are rendered from the one state kept in the typosquatting issue.
@@ -652,6 +652,7 @@ def site_owner(host, ips=None):
     return cell(", ".join(parts), 160)
 
 
+FOR_SALE = "🟡 parked or for sale"
 FAKE_404 = "🟠 deployed behind a fake 404 (its own \"not found\" page)"
 
 
@@ -665,6 +666,8 @@ def checked_status(r):
     """A checked website's Status column (r: typosquat_sites.inspect() or inspect_watched()'s result)."""
     if r.get("threats"):
         return f"🟢 online, ⛔ {', '.join(ts.attack_names(r['threats']))}"
+    if r.get("for_sale"):
+        return FOR_SALE
     if r.get("fake404"):
         return FAKE_404
     return "🟢 online" + (f" (HTTP {r['status']})" if r.get("status") not in (None, 200) else "")
@@ -686,7 +689,11 @@ def site_status(key):
         if state == "down":
             return "🔴 down (nothing published)"
         return FAKE_404 if state == "fake404" else "🟢 online, page changed"
+    servers = ts.nameservers(ts.registrable(host)) or ()
     if ts.resolve(host):
+        _st, final, page = ts.fetch(f"https://{host}{path}", error_body=True)
+        if ts.for_sale(final, page, servers):
+            return FOR_SALE
         return "🟡 registered, but no imitating page right now (parked, empty or blocked)"
     reg = domain_registered(host)
     if reg is True:
@@ -842,6 +849,7 @@ def scan_sites(watch):
         for d in ts.nrd_domains(ts.NRD_DAYS):
             if ts.nrd_match(d):
                 watch.setdefault(d, TODAY.isoformat())
+    noticed = dict(watch)
     cutoff = (TODAY - datetime.timedelta(days=WATCH_DAYS)).isoformat()
     for h, since in list(watch.items()):
         if since < cutoff:
@@ -852,6 +860,13 @@ def scan_sites(watch):
     print(f"{len(targets)} hostnames to check")
     with cf.ThreadPoolExecutor(max_workers=48) as ex:
         results = [r for r in ex.map(lambda hp: ts.inspect(*hp), targets.items()) if r]
+    results = ts.cybersquats(targets, results, ((get(f"/repos/{UPSTREAM}") or {}).get("created_at") or "")[:10])
+    # Domains registered under the exact name without a page about the project aren't fake websites (yet):
+    # they're listed with the newly registered ones, for as long as they stay registered
+    for r in results:
+        if r.get("unused"):
+            watch[r["host"]] = noticed.get(r["host"], TODAY.isoformat())
+    results = [r for r in results if not r.get("unused")]
     searched = {h: u for h, u in search_candidates().items() if h not in {r["host"] for r in results}}
     with cf.ThreadPoolExecutor(max_workers=8) as ex:
         hits = ex.map(lambda hu: ts.inspect(hu[0], urllib.parse.urlsplit(hu[1]).path or "/"), searched.items())
@@ -1272,7 +1287,8 @@ def render(state, seen, forks_issue=None):
     gone_repos.update({r: e for r, e in state["spam"].items() if r not in spam})
     other = state.get("other") or {}
     out = [
-        f"The websites and GitHub repositories below use names that imitate **{PROJECT}** (typosquatting). "
+        f"The websites and GitHub repositories below use names that imitate **{PROJECT}** (typosquatting) or its "
+        "exact name without belonging to it (cybersquatting). "
         "They are **not** run by its developers or by this project. Please don't download anything "
         "from them: lookalike download pages are a common way to spread malware.",
         "",
@@ -1288,9 +1304,9 @@ def render(state, seen, forks_issue=None):
         f"### Websites ({len(sites)})",
     ]
     if sites:
-        out += ["| Site | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
-                "|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}`{mentioned(state, e)} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += ["| Site | Type | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
+                "|---|---|---|---|---|---|---|---|"]
+        out += [f"| `{h}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or '—'} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", "🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the host's "
@@ -1303,10 +1319,11 @@ def render(state, seen, forks_issue=None):
     parked = state.get("parked") or {}
     if parked:
         out += ["", f"### Registered lookalike domains without a website yet ({len(parked)})",
-                "Newly registered names that imitate the project but don't show a page (yet). "
-                "They're listed so you recognise them if they go live.", "",
-                "| Domain | Status | Belongs to | Noticed |", "|---|---|---|---|"]
-        out += [f"| `{h}` | {e['status']} | {e['owner']} | {e['since']} |" for h, e in sorted(parked.items())]
+                "Newly registered names that imitate the project, and domains with its exact name, that don't show "
+                "a page about it (yet). They're listed so you recognise them if they go live; being registered "
+                "alone doesn't prove bad intent.", "",
+                "| Domain | Type | Status | Belongs to | Noticed |", "|---|---|---|---|---|"]
+        out += [f"| `{h}` | {ts.squat_type(h) or '—'} | {e['status']} | {e['owner']} | {e['since']} |" for h, e in sorted(parked.items())]
     if other:
         out += ["", f"### Other sites to avoid ({len(other)})",
                 "These don't imitate the name, but they mislead visitors about "

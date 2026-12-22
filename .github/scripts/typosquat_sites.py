@@ -29,7 +29,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bridgepatcher_tracker import Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
-                             paginate, request, skeleton, summary, variants)
+                             looks_like, paginate, request, skeleton, summary, variants)
 from user_agent import BROWSER_USER_AGENTS, user_agent
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
@@ -586,6 +586,110 @@ def nrd_match(domain):
     return False
 
 
+# -------------------------------------------------------- cybersquatting --
+# Typosquatting misspells the project's name, cybersquatting takes the name itself: somebody else
+# registers it under another TLD or on a hosting platform, often only to hold or sell it. Such a domain
+# may never show a page that names the project, so it's looked up in the DNS (see cybersquats()).
+
+# Names shorter than this (e.g. a four-letter abbreviation) mean many things: a domain that merely
+# contains one, or that's registered without a page about the project, says nothing
+SQUAT_MIN_LENGTH = 6
+# Domain marketplaces and parking services: the page's host after redirects, or the domain's nameservers
+DOMAIN_MARKETS = ("sedo.com", "sedoparking.com", "dan.com", "undeveloped.com", "afternic.com", "bodis.com",
+                  "parkingcrew.net", "above.com", "atom.com", "squadhelp.com", "hugedomains.com", "parklogic.com")
+FOR_SALE = re.compile(r"\bdomain(?: name)?\b.{0,60}\b(?:is|may be|could be) (?:available )?for sale\b"
+                      r"|\bbuy this domain\b|\bthis domain(?: name)? is (?:parked|available for purchase)\b"
+                      r"|\bdomain\b.{0,60}\bsteht zum verkauf\b", re.I)
+
+
+def squat_type(host):
+    """"Cybersquatting" if a hostname carries the project's exact name (current or former, also with words
+    around it), "Typosquatting" if it's a misspelled, reordered or lookalike spelling, "" if it's neither."""
+    platform = platform_of(host)
+    parts = (host[: -len(platform) - 1] if platform else host.rpartition(".")[0]).lower().split(".")
+    names = [n.lower() for n in KEYWORDS + FORMER_NAMES]
+    # Without fold(): a name spelled with lookalike letters isn't the exact name
+    plain = [re.sub(r"[^a-z0-9]", "", p) for p in parts]
+    if any(p in {_flat(n)} | {_flat(v) for v in affixed(n)} for n in names for p in plain):
+        return "Cybersquatting"
+    # Before looking for a name inside a longer one: a name reordered may contain a shorter one
+    if any(p in {_flat(v) for v in name_forms(n)} and _flat(n) not in p for n in names for p in plain):
+        return "Typosquatting"
+    if any(len(_flat(n)) >= SQUAT_MIN_LENGTH and _flat(n) in p for n in names for p in plain):
+        return "Cybersquatting"
+    for n in names:
+        spellings = {_flat(v) for v in variants(n)}
+        if any(_flat(unpuny(p)) in spellings or (len(_flat(n)) >= SQUAT_MIN_LENGTH and looks_like(unpuny(p), n))
+               for p in parts):
+            return "Typosquatting"
+    return ""
+
+
+def nameservers(domain):
+    """The nameservers a domain is delegated to, from Google's public DNS over HTTPS: a registered domain has
+    some even if it has no website, under every TLD (RDAP doesn't cover them all). [] if there are none,
+    None if the lookup failed."""
+    try:
+        name = domain.encode("idna").decode("ascii")
+        data = fetch_json(f"https://dns.google/resolve?{urllib.parse.urlencode({'name': name, 'type': 'NS'})}", timeout=15)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    if data.get("Status") not in (0, 3):  # NOERROR, NXDOMAIN
+        return None
+    return sorted({a["data"].rstrip(".").lower() for a in data.get("Answer", []) if a.get("type") == 2})
+
+
+def for_sale(final, page, servers=()):
+    """Is a domain parked or offered for sale? final, page: where its address leads; servers: its nameservers."""
+    hosts = [(urllib.parse.urlsplit(final).hostname or "").lower(), *servers]
+    return any(host_in(h, DOMAIN_MARKETS) for h in hosts) or bool(FOR_SALE.search(page_text(page)))
+
+
+def cybersquats(hosts, results, since):
+    """results (inspect()'s, for hosts), plus the domains among hosts that somebody registered under the
+    project's exact name without a page about it: parked or for sale, or without any website. Domains with
+    unrelated content aren't listed: their owner uses the name for something else. Nor are unused ones
+    registered before since (YYYY-MM-DD, when the project started): they can't have been aimed at it."""
+    def predates(host):
+        registered = rdap(host).get("registered") or ""
+        if registered and registered < since:
+            print(f"  {host} was registered on {registered}, before this project existed; not reported")
+            return True
+        return False
+
+    results = [r for r in results if not (r.get("for_sale") and predates(r["host"]))]
+    found = {r["host"] for r in results}
+    domains = sorted(h for h in hosts if h not in found and not platform_of(h) and registrable(h) == h
+                     and len(_flat(h.rpartition(".")[0])) >= SQUAT_MIN_LENGTH and squat_type(h) == "Cybersquatting")
+    with cf.ThreadPoolExecutor(max_workers=16) as ex:
+        servers = dict(zip(domains, ex.map(nameservers, domains)))
+    failed = sum(v is None for v in servers.values())
+    registered = [d for d in domains if servers[d]]
+    print(f"{len(registered)} of {len(domains)} domains with the project's exact name are registered"
+          + (f" ({failed} lookups failed)" if failed else ""))
+    if failed > len(domains) / 2:
+        print("::warning::Most DNS lookups for cybersquatted domains failed; the check is incomplete this run.")
+    for host in registered:
+        ips = resolve(host)
+        status, final, page = fetch(f"https://{host}/", error_body=True) if ips else (None, f"https://{host}/", "")
+        if ips and not page:
+            plain = fetch(f"http://{host}/", error_body=True)
+            if plain[2]:
+                status, final, page = plain
+        sale = for_sale(final, page, servers[host])
+        if not sale and (host in NO_ANSWER or (status and status < 400 and page.strip())):
+            print(f"  {host} is registered, but " + ("couldn't be checked" if host in NO_ANSWER else
+                                                     "shows a page that doesn't name the project") + "; not reported")
+            continue
+        if predates(host):
+            continue
+        results.append({
+            "host": host, "url": final, "status": status, "ips": ips, "title": "", "markers": [],
+            "download_hosts": [], "links_official": False, "for_sale": sale, "unused": True,
+        })
+    return results
+
+
 # ------------------------------------------------------------ inspection --
 
 def split_address(address):
@@ -605,17 +709,19 @@ STOCK_PAGES_ERROR = re.compile(r"(?:site|page) not found\s*(?:&middot;|·)\s*git
                                r"there isn't a github pages site here|"
                                r"the site configured at this address does not contain the requested file", re.I)
 # Vercel's own error page for an address with nothing deployed (DEPLOYMENT_NOT_FOUND, a deleted, disabled
-# or paused deployment) or a path a deployment doesn't have (NOT_FOUND): "404: NOT_FOUND", a "Code:" line
-# and a request "ID:" line such as iad1::abcde-1732155841167-d75fd6006841. Like GitHub Pages' stock error
-# page, it's the host's answer, not a page of the owner's: a real 404, not a fake one.
-VERCEL_STOCK_ERROR = re.compile(
-    r"\b40[34]\s*:\s*(?:NOT_FOUND|DEPLOYMENT_[A-Z_]+)\b.{0,300}?\bCode\s*:\s*`?"
-    r"(?:NOT_FOUND|DEPLOYMENT_(?:NOT_FOUND|DELETED|DISABLED|PAUSED|BLOCKED))\b.{0,300}?\bID\s*:\s*`?[a-z]{3}\d::", re.S)
+# or paused deployment) or a path a deployment doesn't have (NOT_FOUND): the error code and a request ID
+# such as iad1::abcde-1732155841167-d75fd6006841. The older design says "404: NOT_FOUND", "Code: ..." and
+# "ID: ...", the one of December 2026 "404 DEPLOYMENT_NOT_FOUND" and the bare ID. Like GitHub Pages' stock
+# error page, it's the host's answer, not a page of the owner's: a real 404, not a fake one.
+VERCEL_ERROR_CODE = re.compile(r"\b40[34]\s*:?\s*(?:NOT_FOUND|DEPLOYMENT_(?:NOT_FOUND|DELETED|DISABLED|PAUSED|BLOCKED))\b")
+VERCEL_REQUEST_ID = re.compile(r"\b(?:[a-z]{3}\d::)+[a-z0-9]+-\d{13}-[0-9a-f]{12}\b")
 
 
 def stock_error_page(page):
     """Is an error page the hosting platform's own (GitHub Pages, Vercel) rather than one of the owner's?"""
-    return bool(STOCK_PAGES_ERROR.search(page) or VERCEL_STOCK_ERROR.search(re.sub(r"\s+", " ", TAG.sub(" ", page))))
+    text = re.sub(r"\s+", " ", TAG.sub(" ", page))
+    return bool(STOCK_PAGES_ERROR.search(page)
+                or (VERCEL_ERROR_CODE.search(text) and VERCEL_REQUEST_ID.search(text)))
 
 
 SAYS_NOT_FOUND = re.compile(r"\b404\b|not found|page (?:doesn't|does not) exist|\blost\b", re.I)
@@ -1276,6 +1382,7 @@ def inspect(host, path):
         "title": re.sub(r"\s+", " ", title.group(1)).strip()[:150] if title else "",
         "markers": hits, "download_hosts": dl_hosts,
         "links_official": f"github.com/{ORIGINAL}".lower() in low,
+        "for_sale": not platform_of(host) and for_sale(final, page, nameservers(registrable(host)) or ()),
     }
 
 
@@ -1849,6 +1956,10 @@ def tracker_entry(r, tracker):
     marks = [m for m in r.get("markers", []) if m not in (FORMER_HOST_MARK, KNOWN_SITE_MARK, COPYCAT_MARK)]
     if r.get("threats"):
         status = f"🟢 online, ⛔ {', '.join(attack_names(r['threats']))} (HTTP {r['status']})"
+    elif r.get("for_sale"):
+        status = "🟡 parked or for sale"
+    elif r.get("unused"):
+        status = "🟡 registered, no website"
     elif r.get("down"):
         status = f"⚪ set up, offline for now ({'HTTP ' + str(r['status']) if r['status'] else 'no response'})"
     elif r.get("fake404"):
@@ -1868,6 +1979,8 @@ def tracker_entry(r, tracker):
         parts.append(f"“{r['title']}”")
     if marks:
         parts.append("names the project")
+    if r.get("unused"):
+        parts.append("somebody else registered the project's name as a domain")
     if r.get("new_registration"):
         parts.append(f"domain registered in the last {NRD_DAYS} days")
     if r.get("download_hosts"):
@@ -1889,7 +2002,8 @@ def tracker_entry(r, tracker):
                       "hosting provider, Google Safe Browsing")
     # The GitHub account behind the site, when it's known, is mentioned next to it (bridgepatcher_tracker.people())
     owner = github_owner(r["host"], r.get("repo")) if not DRY_RUN else ""
-    return "sites", key, {"name": label, "source": "typosquat-site", "status": status,
+    kind = squat_type(r["host"]) or ("Impersonation" if r.get("repo") or KNOWN_SITE_MARK in r.get("markers", []) else "")
+    return "sites", key, {"name": label, "source": "typosquat-site", "status": status, "type": kind,
                           "what": "; ".join(parts) or "lookalike name", "report": report,
                           "people": [owner] if owner else []}
 
@@ -1937,6 +2051,24 @@ def mark_fake_404_repos(tracker, results, checked):
                 tracker.upsert("repos", key, info)
 
 
+def clear_unpublished(tracker, found):
+    """Listed websites this run didn't find (found: the tracker keys it did) that turn out to have nothing
+    published, only the host's own error page (see stock_error_page()), or whose unused domain (🟡) isn't
+    registered any more: they drop off the list a few days later. Anything else stays as it is."""
+    for key in sorted(tracker.keys("sites") - found):
+        e = tracker.entry("sites", key)
+        status = str(e.get("status") or "")
+        if e.get("source") != "typosquat-site" or status.startswith(("🔴", "✅")):
+            continue
+        host, path = split_address(e.get("name") or key)
+        if status.startswith("🟡") and nameservers(registrable(host)) == []:
+            tracker.upsert("sites", key, {"status": "✅ no longer registered"})
+            continue
+        code, _final, page = fetch(f"https://{host}{path}", error_body=True)
+        if code and code >= 400 and stock_error_page(page):
+            tracker.upsert("sites", key, {"status": "✅ nothing is published there (the host's own error page)"})
+
+
 def norm_watch_key(r):
     return re.sub(r"#(live|down)$", "", (r.get("key") or r["host"]).lower()).rstrip("/")
 
@@ -1970,6 +2102,7 @@ def main():
 
     with cf.ThreadPoolExecutor(max_workers=48) as ex:
         results = [r for r in ex.map(lambda hp: inspect(*hp), targets.items()) if r]
+    results = cybersquats(targets, results, repo["created_at"][:10])
 
     # Content farms under unrelated domain names, found through web search
     farm_urls = {} if QUICK_RUN else {h: u for h, u in farm_candidates(site_host).items()
@@ -2083,6 +2216,7 @@ def main():
         for key, status in sorted(harmless.items()):
             if (tracker.entry("sites", key) or {}).get("source") == "typosquat-site":
                 tracker.upsert("sites", key, {"status": status})
+        clear_unpublished(tracker, {norm_watch_key(r) for r in results if not r.get("article")} | set(harmless))
     tracker.save()
     summary(f"\n{new} new lookalike sites or articles found ({len(results)} matching in total).")
 
