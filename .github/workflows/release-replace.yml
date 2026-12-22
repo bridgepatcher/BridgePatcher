@@ -1,0 +1,147 @@
+name: Release replacement
+
+# Publishes a fixed version of a release with license or attribution violations. The release
+# audit (release-audit.yml) calls this if every release has such violations, so the violating
+# releases can be deleted without leaving users with nothing to install:
+#   1. this workflow takes the newest release's own code (not main's untested code), adds the
+#      missing license and copyright notices, runs the whole release audit on the result and
+#      publishes it as a new version (4.0.0.2017000 -> 4.0.0.2017000.1). What exactly is
+#      changed: .github/scripts/release_replace.py
+#   2. "CI - Build BridgePatcher" builds it like every other release, behind the build gate. If
+#      that fails, it's turned back into a draft and nothing is deleted.
+#   3. the release audit runs again after the build and deletes the old releases, once the new
+#      one has all its packages and no violations.
+# Violations that can't be fixed this way are reported in an issue, and nothing is published.
+#
+# A release made with the default GITHUB_TOKEN doesn't start the build. So the release is only
+# published automatically if the bot app of update-user-agents.yml is set up (variable
+# UA_APP_ID, secret UA_APP_PRIVATE_KEY, with Contents: read and write). Without it, the fixed
+# version is prepared as a draft, and an issue asks a maintainer to press "Publish release".
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release to replace"
+        required: true
+        type: string
+    secrets:
+      app_private_key:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  replace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write   # push the tag, create the release
+      issues: write     # report it
+    env:
+      BASE: ${{ inputs.tag }}
+      HAS_APP: ${{ vars.UA_APP_ID != '' }}
+      UPSTREAM_REPO: dortania/OpenCore-Legacy-Patcher
+    steps:
+      - name: Checkout the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: checker
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install License Guard's tools
+        run: |
+          python -m pip install --disable-pip-version-check "pillow==11.3.0" "opencv-python-headless==4.11.0.86" "lzfse==0.4.2.post1"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          docker pull -q clamav/clamav:stable
+
+      - name: Restore OCR cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/license-guard-art-cache.json
+          key: license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py') }}-${{ github.run_id }}
+          restore-keys: |
+            license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py') }}-
+
+      - name: Fix the release and audit the result
+        id: fix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ART_CACHE: ${{ runner.temp }}/license-guard-art-cache.json
+        run: |
+          python3 checker/.github/scripts/release_replace.py --base "$BASE" --checker checker --target fixed \
+            --notes "$RUNNER_TEMP/notes.md" --audit "$RUNNER_TEMP/audit.json" --error "$RUNNER_TEMP/error.txt"
+
+      - name: Create a token for the bot app
+        id: app-token
+        if: steps.fix.outputs.status == 'ready' && env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.UA_APP_ID }}
+          private-key: ${{ secrets.app_private_key }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Publish the fixed version
+        id: publish
+        if: steps.fix.outputs.status == 'ready'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          PUBLISH: ${{ steps.app-token.outputs.token != '' }}
+          VERSION: ${{ steps.fix.outputs.version }}
+          TITLE: ${{ steps.fix.outputs.title }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          draft=true
+          if [ "$PUBLISH" = "true" ]; then draft=false; fi
+          prerelease=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BASE" --jq .prerelease)
+          git -C checker push --quiet "$url" "refs/tags/${VERSION}:refs/tags/${VERSION}"
+          if ! gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TITLE" \
+               --notes-file "$RUNNER_TEMP/notes.md" --draft="$draft" --prerelease="$prerelease"; then
+            git -C checker push --quiet "$url" ":refs/tags/${VERSION}" || true   # no tag without a release
+            echo "::error::Couldn't create the release $VERSION"
+            exit 1
+          fi
+
+      - name: Report it
+        if: always() && steps.fix.outputs.status != 'pending'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ steps.fix.outputs.status }}
+          PUBLISH_RESULT: ${{ steps.publish.outcome }}
+          PUBLISHED: ${{ steps.app-token.outputs.token != '' }}
+          VERSION: ${{ steps.fix.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/issue.md"
+          echo "Every release has license or attribution violations, so $BASE has to be replaced before it can be deleted." > "$body"
+          echo >> "$body"
+          if [ "$STATUS" = "ready" ] && [ "$PUBLISH_RESULT" = "success" ] && [ "$PUBLISHED" = "true" ]; then
+            title="Release $VERSION replaces $BASE (license violation)"
+            echo "$VERSION was published with the violations fixed and is being built. The old releases are deleted once it has all its packages." >> "$body"
+          elif [ "$STATUS" = "ready" ] && [ "$PUBLISH_RESULT" = "success" ]; then
+            title="Release $VERSION is ready to be published (replaces $BASE)"
+            echo "$VERSION has the violations fixed and is a **draft**. Please open it on the releases page and press **Publish release**: that starts its build. The old releases are deleted once it has all its packages." >> "$body"
+            echo >> "$body"
+            echo "It wasn't published automatically because the bot app (UA_APP_ID, UA_APP_PRIVATE_KEY) isn't set up." >> "$body"
+          else
+            title="Release $BASE has license violations that couldn't be fixed automatically"
+            echo "Nothing was published or deleted. Fix the violations and publish a new release." >> "$body"
+            if [ -f "$RUNNER_TEMP/error.txt" ]; then { echo; echo '```'; head -c 5000 "$RUNNER_TEMP/error.txt"; echo '```'; } >> "$body"; fi
+          fi
+          { echo; echo "Run: $RUN_URL"; } >> "$body"
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 --json title --jq '.[].title')
+          if grep -qxF "$title" <<< "$open"; then echo "Already reported."; exit 0; fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"

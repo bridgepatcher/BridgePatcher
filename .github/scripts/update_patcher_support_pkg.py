@@ -64,6 +64,7 @@ Only the Python standard library and /usr/bin/git are used.
 """
 import argparse
 import ast
+import base64
 import hashlib
 import io
 import json
@@ -98,6 +99,9 @@ UPSTREAM_SYS_PATCH = f"{UPSTREAM_PACKAGE}/sys_patch/"
 UPSTREAM_CONSTANTS = f"{UPSTREAM_PACKAGE}/constants.py"
 CONSTANTS_FILE = f"{OUR_PACKAGE}/constants.py"
 CHECKSUM_FILE = f"{OUR_PACKAGE}/datasets/patcher_support_pkg_data.py"
+# PatcherSupportPkg's own copyright notice, reproduced in THIRD-PARTY-NOTICES.txt
+PSP_LICENSE = "LICENSE.txt"
+LICENSE_FILE = "licenses/PatcherSupportPkg.txt"
 BRANDING_CHECK = ".github/scripts/branding_check.py"
 ASSET = "Universal-Binaries.dmg"
 
@@ -211,6 +215,19 @@ def set_psp_version(version: str, repo: str) -> str:
 
     return (f"Pins the SHA256 of the {version} {ASSET} ({size} bytes), computed from\n"
             f"the release asset downloaded from GitHub and matching GitHub's digest.")
+
+
+def license_changed(repo: str, version: str) -> str | None:
+    """A warning if LICENSE_FILE isn't the copyright notice of PatcherSupportPkg `version` any more"""
+    try:
+        content = github_api(f"repos/{repo}/contents/{PSP_LICENSE}?ref={version}")["content"]
+        theirs = base64.b64decode(content).decode("utf-8")
+    except (OSError, ValueError, KeyError) as error:
+        return f"Couldn't compare {LICENSE_FILE} with PatcherSupportPkg {version}: {error}"
+    if theirs.split() == read(LICENSE_FILE).split():
+        return None
+    return (f"The {PSP_LICENSE} of PatcherSupportPkg {version} differs from {LICENSE_FILE}: copy it over and run "
+            "python3 .github/scripts/check_kext_licenses.py --write")
 
 
 def verified_checksum(repo: str, version: str) -> tuple:
@@ -982,6 +999,9 @@ def main() -> int:
     args = parser.parse_args()
 
     rows, notes, warnings, version = update(apply=not args.check, upstream=args.upstream, references_python=args.references_python)
+    license_warning = license_changed(psp_repo(), version)
+    if license_warning:
+        warnings.append(license_warning)
 
     for upstream, change, _, status in rows:
         print(f"{status:<24} {upstream} {change}")
