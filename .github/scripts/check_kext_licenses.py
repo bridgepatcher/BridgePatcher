@@ -28,7 +28,9 @@ Checks:
   4. BridgePatcher-GUI.spec still bundles THIRD-PARTY-NOTICES.txt into the app
   5. licenses/software.json (open-source software other than kexts, e.g. curl_cffi in the
      app and curl-impersonate in the installer package): every entry has a license file
-     in licenses/ that is the declared kind of license, reproduced in THIRD-PARTY-NOTICES.txt
+     in licenses/ that is the declared kind of license, reproduced in THIRD-PARTY-NOTICES.txt.
+     Its copyright_notices (bundled components that aren't open source, e.g.
+     PatcherSupportPkg) only need a text with a copyright line, reproduced there too
 
 Files are only read, never imported or executed, so a pull request's files can be
 checked safely by the base branch's copy of this script.
@@ -325,28 +327,36 @@ def analyse(root: Path, errors: list, stale: list | None = None, removed: list |
     return sorted((c for c in components if "text" in c), key=lambda c: c["name"].lower())
 
 
-def analyse_software(root: Path, errors: list) -> list:
-    """Run check 5. Returns the components of licenses/software.json for the notices file."""
+def analyse_software(root: Path, errors: list) -> tuple[list, list]:
+    """Run check 5. Returns the components and copyright notices of licenses/software.json for the notices file."""
     path = root / SOFTWARE_PATH
     if not path.is_file():
         errors.append((SOFTWARE_PATH, f"{SOFTWARE_PATH} is missing"))
-        return []
+        return [], []
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError) as error:
         errors.append((SOFTWARE_PATH, f"not valid JSON: {error}"))
-        return []
+        return [], []
     if not isinstance(manifest, dict) or not isinstance(manifest.get("components"), list):
         errors.append((SOFTWARE_PATH, 'needs a "components" list'))
-        return []
+        return [], []
+    # Optional: release_audit.py runs this script on older releases too, which don't have the list
+    if not isinstance(manifest.get("copyright_notices", []), list):
+        errors.append((SOFTWARE_PATH, '"copyright_notices" has to be a list'))
+        return [], []
 
-    components, names = [], set()
-    for index, item in enumerate(manifest["components"]):
-        where = f"{SOFTWARE_PATH} components[{index}]"
+    components, copyright_notices, names = [], [], set()
+    items = [("components", index, item) for index, item in enumerate(manifest["components"])]
+    items += [("copyright_notices", index, item) for index, item in enumerate(manifest.get("copyright_notices", []))]
+    for section, index, item in items:
+        open_source = section == "components"
+        where = f"{SOFTWARE_PATH} {section}[{index}]"
         if not isinstance(item, dict):
             errors.append((SOFTWARE_PATH, f"{where} is not an object"))
             continue
-        missing = [key for key in ("name", "license", "license_file", "source", "shipped_in") if not isinstance(item.get(key), str) or not item[key]]
+        keys = ("name", "license", "license_file", "source", "shipped_in") if open_source else ("name", "license_file", "source", "shipped_in")
+        missing = [key for key in keys if not isinstance(item.get(key), str) or not item[key]]
         if missing:
             errors.append((SOFTWARE_PATH, f"{where}: missing {', '.join(missing)}"))
             continue
@@ -355,11 +365,17 @@ def analyse_software(root: Path, errors: list) -> list:
             errors.append((SOFTWARE_PATH, f"{where}: listed more than once"))
             continue
         names.add(item["name"].lower())
-        if item["license"] not in SOFTWARE_LICENSES:
+        if open_source and item["license"] not in SOFTWARE_LICENSES:
             errors.append((SOFTWARE_PATH, f"{where}: unknown license {item['license']!r} (known: {', '.join(sorted(SOFTWARE_LICENSES))})"))
             continue
         text = read_license(root, item["license_file"], errors, where)
         if text is None:
+            continue
+        if not open_source:
+            if not COPYRIGHT_RE.search(text):
+                errors.append((item["license_file"], f"{where}: no copyright line"))
+                continue
+            copyright_notices.append(dict(item, text=text))
             continue
         flat = squash(text)
         required = BSD_REQUIRED.get(item["license"]) or GPL_REQUIRED.get(item["license"]) or OTHER_REQUIRED[item["license"]]
@@ -368,14 +384,14 @@ def analyse_software(root: Path, errors: list) -> list:
             errors.append((item["license_file"], f"{where}: doesn't look like {item['license']} (missing: {absent[0]!r})"))
             continue
         components.append(dict(item, text=text))
-    return components
+    return components, copyright_notices
 
 
 def version_key(version: str):
     return [int(part) if part.isdigit() else part for part in re.split(r"[.\-_]", version)]
 
 
-def render_notices(components: list, software: list) -> str:
+def render_notices(components: list, software: list, copyright_notices: list) -> str:
     rule = "-" * 78
     out = [
         "BridgePatcher - third-party notices",
@@ -398,6 +414,11 @@ def render_notices(components: list, software: list) -> str:
         out += ["", "Other software:"]
         for component in software:
             out.append(f"  * {component['name']} ({component['license']}): {component['shipped_in']}")
+    if copyright_notices:
+        out += ["", "Not open source, listed with their own copyright notice. The rights to these files stay",
+                "with their respective authors, BridgePatcher claims none of them as its own:"]
+        for component in copyright_notices:
+            out.append(f"  * {component['name']}: {component['shipped_in']}")
     for component in components:
         versions = sorted(component["versions"], key=version_key)
         out += ["", rule, f"{component['name']} {', '.join(versions)}", f"License: {component['license']}",
@@ -408,6 +429,9 @@ def render_notices(components: list, software: list) -> str:
         out += [rule, "", component["text"].strip("\n")]
     for component in software:
         out += ["", rule, component["name"], f"License: {component['license']}", f"Project: {component['source']}",
+                f"Shipped in: {component['shipped_in']}", rule, "", component["text"].strip("\n")]
+    for component in copyright_notices:
+        out += ["", rule, component["name"], f"Project: {component['source']}",
                 f"Shipped in: {component['shipped_in']}", rule, "", component["text"].strip("\n")]
     return "\n".join(out) + "\n"
 
@@ -450,8 +474,8 @@ def main() -> int:
     stale: list = []
     removed: list = []
     components = analyse(root, errors, stale, removed)
-    software = analyse_software(root, errors)
-    notices = render_notices(components, software) if components else ""
+    software, copyright_notices = analyse_software(root, errors)
+    notices = render_notices(components, software, copyright_notices) if components else ""
 
     if write:
         if errors:
@@ -480,7 +504,7 @@ def main() -> int:
             for section, _, pattern in stale:
                 print(f"{MANIFEST_PATH}: dropped stale {section} pattern {pattern!r} (no such kext archive any more)")
         (root / NOTICES_PATH).write_text(notices, encoding="utf-8")
-        print(f"Wrote {NOTICES_PATH} ({len(components)} kexts, {len(software)} other components)")
+        print(f"Wrote {NOTICES_PATH} ({len(components)} kexts, {len(software)} other components, {len(copyright_notices)} copyright notices)")
         return 0
 
     notices_path = root / NOTICES_PATH

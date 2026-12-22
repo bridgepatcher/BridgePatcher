@@ -5,6 +5,7 @@
     "curl_cffi (in the app) and curl-impersonate (in the installer package) both contain libcurl-impersonate, statically",
     "linked with curl, BoringSSL, Brotli, c-ares, nghttp2, nghttp3, ngtcp2, zlib and Zstandard. Their license texts come",
     "from the curl-impersonate release archive (ci_tooling/build_modules/curl_impersonate.py).",
+    "copyright_notices: bundled components that aren't open source, whose own copyright notice is reproduced unchanged.",
     "After adding, updating or removing one: python3 .github/scripts/check_kext_licenses.py --write"
   ],
   "components": [
@@ -84,6 +85,14 @@
       "license_file": "licenses/curl-impersonate/LICENSE_ZSTD",
       "source": "https://github.com/facebook/zstd",
       "shipped_in": "part of curl_cffi and curl-impersonate"
+    }
+  ],
+  "copyright_notices": [
+    {
+      "name": "PatcherSupportPkg",
+      "license_file": "licenses/PatcherSupportPkg.txt",
+      "source": "https://github.com/dortania/PatcherSupportPkg",
+      "shipped_in": "BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), made and published by Dortania"
     }
   ]
 }
