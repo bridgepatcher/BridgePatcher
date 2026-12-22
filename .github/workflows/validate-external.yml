@@ -14,6 +14,8 @@ name: CI - Validation (External)
 #     full commit SHAs.
 #   - Python version from .python-version instead of a hard-coded older one.
 #   - Not on releases: a fork's release is not a BridgePatcher release.
+#   - If GitHub has no arm64 runner for the job, it runs on the Intel runner of the same
+#     macOS version. Validation that ran and failed is a real result and isn't repeated.
 
 on:
   pull_request:
@@ -37,9 +39,15 @@ jobs:
   validate:
     name: Validate
     if: github.repository_owner != 'bridgepatcher'
+    # Keep both runs-on labels on the same macOS version
     runs-on: macos-15
     timeout-minutes: 90
-    steps:
+    # Not final: the result job below fails the run if validation didn't pass
+    continue-on-error: true
+    outputs: &validate-outputs
+      ran: ${{ steps.ran.outputs.ran }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &validate-steps
       - name: Checkout BridgePatcher
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -48,4 +56,36 @@ jobs:
       - name: Validate
         uses: ./.github/actions/validate
         with:
-          arch: arm64
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x86_64' }}
+
+      - name: Mark as passed
+        id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mark as run
+        id: ran
+        if: always()
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  # Fallback: only when the arm64 job never ran
+  validate-intel:
+    name: Validate (Intel fallback)
+    needs: validate
+    if: "!cancelled() && needs.validate.result != 'skipped' && needs.validate.outputs.ran != 'true'"
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    outputs: *validate-outputs
+    steps: *validate-steps
+
+  result:
+    name: Validation result
+    needs: [validate, validate-intel]
+    if: always() && needs.validate.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if validation didn't pass
+        if: needs.validate.outputs.passed != 'true' && needs.validate-intel.outputs.passed != 'true'
+        run: |
+          echo "::error::Validation failed or found no macOS runner - see the Validate jobs of this run"
+          exit 1

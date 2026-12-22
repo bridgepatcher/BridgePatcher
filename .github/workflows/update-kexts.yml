@@ -57,6 +57,9 @@ name: Update kexts
 # attention"), opened by the report job, updated on every run and closed once a run is
 # clean again. Without it these only showed up as a warning on a green run.
 #
+# If the update job fails on the arm64 runner or GitHub has none free, the same steps run on
+# the Intel runner of the same macOS version.
+#
 # Run it by hand from the Actions tab ("Run workflow") to check right away.
 
 on:
@@ -75,12 +78,16 @@ jobs:
     if: github.repository_owner == 'bridgepatcher'
     # WhateverGreen's Navi variant is built with xcodebuild
     runs-on: macos-latest
-    permissions:
+    permissions: &update-permissions
       contents: read
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
-      key: ${{ steps.diff.outputs.key }}
-    steps:
+    # A failure here isn't final: update-intel takes over, and the run only fails if that
+    # fails too. Whether this job got through every step is reported by `done`.
+    continue-on-error: true
+    outputs: &update-outputs
+      done: ${{ steps.done.outputs.done }}
+      changed: ${{ steps.done.outputs.changed }}
+      key: ${{ steps.done.outputs.key }}
+    steps: &update-steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -144,6 +151,8 @@ jobs:
           name: kext-check
           path: ${{ runner.temp }}/result/
           retention-days: 7
+          # The arm64 attempt may have uploaded it before failing
+          overwrite: true
 
       - uses: actions/upload-artifact@v4
         if: steps.diff.outputs.changed == 'true'
@@ -151,11 +160,36 @@ jobs:
           name: kext-update
           path: ${{ runner.temp }}/out/
           retention-days: 7
+          overwrite: true
+
+      # Only set once every step got through, so a job that failed halfway passes nothing on
+      - name: Mark as complete
+        id: done
+        env:
+          CHANGED: ${{ steps.diff.outputs.changed }}
+          KEY: ${{ steps.diff.outputs.key }}
+        run: |
+          echo "done=true" >> "$GITHUB_OUTPUT"
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+  # Fallback: same steps on the Intel runner of the same macOS version (macos-latest is
+  # macOS 26), only when the arm64 job didn't get through.
+  update-intel:
+    name: update (Intel fallback)
+    needs: update
+    if: "!cancelled() && needs.update.result != 'skipped' && needs.update.outputs.done != 'true'"
+    runs-on: macos-26-intel
+    permissions: *update-permissions
+    outputs: *update-outputs
+    steps: *update-steps
 
   # Tests the update before it can become a PR (see test-update.yml)
   test:
-    needs: update
-    if: needs.update.outputs.changed == 'true'
+    needs: [update, update-intel]
+    if: >-
+      !cancelled() &&
+      (needs.update.outputs.changed || needs.update-intel.outputs.changed) == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/test-update.yml
@@ -166,10 +200,11 @@ jobs:
   # Only opens a PR for an update that passed the tests. Without an update it still runs,
   # to close outdated bot PRs.
   propose:
-    needs: [update, test]
+    needs: [update, update-intel, test]
     if: >-
-      always() && needs.update.result == 'success' &&
-      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.update.outputs.changed != 'true'))
+      always() && (needs.update.outputs.done || needs.update-intel.outputs.done) == 'true' &&
+      (needs.test.result == 'success' ||
+       (needs.test.result == 'skipped' && (needs.update.outputs.changed || needs.update-intel.outputs.changed) != 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -179,8 +214,8 @@ jobs:
       PREFIX: bot/update-kexts-
       GH_REPO: ${{ github.repository }}
       HAS_APP: ${{ vars.UA_APP_ID != '' }}
-      CHANGED: ${{ needs.update.outputs.changed }}
-      KEY: ${{ needs.update.outputs.key }}
+      CHANGED: ${{ needs.update.outputs.changed || needs.update-intel.outputs.changed }}
+      KEY: ${{ needs.update.outputs.key || needs.update-intel.outputs.key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -311,9 +346,10 @@ jobs:
 
   # Keeps whatever needs a maintainer in one tracking issue
   report:
-    needs: [update, test]
+    needs: [update, update-intel, test]
     if: >-
       always() && needs.update.result != 'skipped' && needs.update.result != 'cancelled' &&
+      needs.update-intel.result != 'cancelled' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
@@ -328,7 +364,8 @@ jobs:
       - name: Update tracking issue
         uses: actions/github-script@v8
         env:
-          UPDATE_RESULT: ${{ needs.update.result }}
+          # arm64 got through -> success; otherwise the Intel fallback's result
+          UPDATE_RESULT: ${{ needs.update.outputs.done == 'true' && 'success' || needs.update-intel.result }}
           TEST_RESULT: ${{ needs.test.result }}
         with:
           script: |
@@ -380,7 +417,7 @@ jobs:
               body += ran
                 ? `## ❌ The check failed\n\nThe update script stopped (${outcome}), so kexts weren't checked and no update PR was opened. ` +
                   `See the [run log](${runUrl}).\n\n`
-                : `## ❌ The check didn't run\n\nThe update job ended (${process.env.UPDATE_RESULT}) before its first step, usually because GitHub had no macOS runner free. ` +
+                : `## ❌ The check didn't run\n\nThe update job ended (${process.env.UPDATE_RESULT}) before its first step, usually because GitHub had no macOS runner free, neither arm64 nor Intel. ` +
                   `Kexts weren't checked and no update PR was opened. The next daily run retries; to check now, re-run the [run](${runUrl}).\n\n`;
             }
             if (testFailed) {
