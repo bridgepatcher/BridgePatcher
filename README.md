@@ -198,7 +198,7 @@ reword them freely.
 * [borderxngel](https://github.com/borderxngel)
     * work on the OpenCore EFI builder and config
     * work on the GUI: fix prevent infinite loading when AppleDB catalog parsing fails
-    * work on bug fixes and improvements to the patcher: CLI: prevent --build from overwriting probed SIP and SecureBootModel defaults
+    * work on bug fixes and improvements to the patcher: CLI: prevent --build from overwriting probed SIP and SecureBootModel defaults; subprocess_wrapper: fix XPC block use-after-free and refusal semantics
     * work on root patching
     * real-hardware UEFI diagnostic captures and testing on `MacBookPro15,1` (T2) for macOS 26 Tahoe cold-boot, forced power-off, and SMC-reset `BridgeVersion.bin` fixes
 * [herb2k](https://github.com/herb2k)
