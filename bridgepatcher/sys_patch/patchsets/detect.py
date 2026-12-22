@@ -130,8 +130,9 @@ ROOT_VOLUME_MANIFEST: str = constants.ROOT_PATCH_MANIFEST
 WIRELESS_PATCHSET_KEYS: set = {
     "Legacy Wireless",
     "Legacy Wireless Extended",
-    "Modern Wireless Common",
-    "Modern Wireless Extended",
+    "Modern Wireless Coexistence",
+    "Modern Wireless Common",   # Written by builds before the rootless wireless kexts
+    "Modern Wireless Extended", # Written by builds before the rootless wireless kexts
     "Modern Wireless", # Written by older fork builds
 }
 
@@ -705,7 +706,7 @@ class HardwarePatchsetDetection:
             logging.info("Network patches are already applied, requiring network connection")
             return requirements, device_properties
 
-        if not any([key.startswith("Networking:") for key in device_properties.keys()]):
+        if "Networking: Legacy Wireless" not in device_properties:
             logging.info("Network patches are not applicable, requiring network connection")
             return requirements, device_properties
 
@@ -767,6 +768,11 @@ class HardwarePatchsetDetection:
                     continue
                 if item.native_os() is True: # Skip if native OS
                     continue
+            # Nothing to install on Sonoma, wireless works through the OpenCore kexts alone.
+            # Upstream skips it in the second pass, but the Post-Install menu lists the
+            # patchsets before that.
+            if isinstance(item, modern_wireless.ModernWireless) and not item.patches():
+                continue
             present_hardware.append(item)
 
         if self._validation is False:
