@@ -60,7 +60,6 @@ KEXTS_DIR = "payloads/Kexts"
 LICENSES_DIR = "licenses/"
 PSP_NAME = "PatcherSupportPkg"
 PSP_IMAGE = "Universal-Binaries.dmg"
-PSP_NOTICE_MISSING = "PatcherSupportPkg's copyright notice is missing"
 
 MAX_PLIST_BYTES = 1024 * 1024   # an Info.plist is a few KB; don't inflate anything bigger
 MAX_LICENSE_BYTES = 256 * 1024
@@ -453,12 +452,12 @@ def without_removed(notices: str, removed: list) -> str:
 
 
 def check_psp_notice(root: Path, copyright_notices: list, errors: list) -> None:
-    """Run check 6. release_audit.py knows the finding by PSP_NOTICE_MISSING."""
+    """Run check 6"""
     path = root / SPEC_PATH
     if any(item["name"] == PSP_NAME for item in copyright_notices) or not path.is_file():
         return
     if PSP_IMAGE in path.read_text(encoding="utf-8"):
-        errors.append((SOFTWARE_PATH, f"{PSP_NOTICE_MISSING} ({PSP_IMAGE} is bundled, its LICENSE.txt isn't reproduced)"))
+        errors.append((SOFTWARE_PATH, f"{PSP_NAME}'s copyright notice is missing ({PSP_IMAGE} is bundled, its LICENSE.txt isn't reproduced)"))
 
 
 def check_spec(root: Path, errors: list) -> None:

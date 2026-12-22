@@ -28,13 +28,16 @@ Safety rules, because a deleted release and tag can't be restored:
     build gate already blocks) and no release is deleted for it.
   - ClamAV "Heuristics.*" and "PUA.*" detections are reported but don't delete: they're
     guesses, not signatures.
-  - A release without PatcherSupportPkg's copyright notice (FLAG_ONLY) is flagged in the
-    summary and as a warning, but not deleted for it: every release up to 4.0.0.2017000
-    lacks the notice.
+  - A release that only has license or attribution violations (LICENSE_CHECKS) is deleted once
+    there is a release without violations that has all its packages, so users always have one
+    to install. Until then it's kept and reported. If every release has such violations,
+    "decide" names the newest one in its "replace" output, and release-replace.yml publishes a
+    fixed version of it; the audit after that build then deletes the old ones. Releases with
+    malware are always deleted right away.
   - If more releases than --max-deletions would be deleted in one run, none are, and an
     issue asks a maintainer to look (most likely a false positive).
 
-Each step writes/reads JSON: {"check": {"status": "pass|violation|flagged|error|skipped",
+Each step writes/reads JSON: {"check": {"status": "pass|violation|error|skipped",
 "details": [...]}}.
 """
 
@@ -48,12 +51,14 @@ import subprocess
 import sys
 import tempfile
 
-PASS, VIOLATION, FLAGGED, ERROR, SKIPPED = "pass", "violation", "flagged", "error", "skipped"
+PASS, VIOLATION, ERROR, SKIPPED = "pass", "violation", "error", "skipped"
 TREE_CHECKS = ("license_guard", "compliance", "kext_licenses", "malware_patterns", "clamav_tree")
 CLAMAV_IMAGE = "clamav/clamav:stable"
 SOFT_SIGNATURES = re.compile(r"^(Heuristics|PUA)\.")
-# Findings that are reported but don't delete a release (check_kext_licenses.py, PSP_NOTICE_MISSING)
-FLAG_ONLY = "PatcherSupportPkg's copyright notice is missing"
+# Only these violations wait for a release without violations before a release is deleted
+LICENSE_CHECKS = ("license_guard", "compliance", "kext_licenses")
+# What a release needs so users can install it and the app can update to it
+REQUIRED_ASSETS = {"BridgePatcher.pkg", "BridgePatcher.pkg.sigstore.json", "SHA256SUMS"}
 ISSUE_LABEL = "release-removed"
 MAX_DETAILS = 25
 MAX_LINES_PER_VIOLATION = 6
@@ -158,7 +163,7 @@ def check_script(checker, target, name):
         return result(PASS)
     findings = error_lines(stdout)
     if rc == 1 and findings:
-        return result(FLAGGED if all(FLAG_ONLY in f for f in findings) else VIOLATION, findings)
+        return result(VIOLATION, findings)
     return result(ERROR, [f"{name} failed (exit {rc}): {tail(err or stdout, 500)}"])
 
 
@@ -274,6 +279,20 @@ def open_issue(repo, title, body):
     print(f"Opened issue #{issue['number']}: {issue['html_url']}")
 
 
+def version_key(tag):
+    return tuple(int(part) for part in tag.split(".")) if re.fullmatch(r"\d+(\.\d+)*", tag) else ()
+
+
+def has_packages(repo, tag):
+    """Whether a release has everything users need. False if it can't be looked up."""
+    try:
+        assets = gh_api(f"repos/{repo}/releases/tags/{tag}")["assets"]
+    except (RuntimeError, KeyError, TypeError, ValueError) as exc:
+        print(f"::warning::couldn't look up the files of {tag}: {exc}")
+        return False
+    return REQUIRED_ASSETS <= {x["name"] for x in assets if x.get("state") == "uploaded"}
+
+
 def cmd_decide(a):
     repo = os.environ["GITHUB_REPOSITORY"]
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
@@ -288,7 +307,7 @@ def cmd_decide(a):
     trusted = {c for c in TREE_CHECKS if control.get(c, {}).get("status") == PASS}
     untrusted = [c for c in TREE_CHECKS if control.get(c, {}).get("status") not in (PASS, SKIPPED)]
 
-    to_delete, flagged, errors, summary = {}, {}, {}, ["## Release audit", ""]
+    to_delete, kept, errors, clean, summary = {}, {}, {}, [], ["## Release audit", ""]
     if untrusted:
         summary += ["The default branch currently fails or couldn't run these checks, so no release is deleted "
                     "for them: " + ", ".join(f"`{c}` ({control[c]['status']})" for c in untrusted), ""]
@@ -296,20 +315,32 @@ def cmd_decide(a):
     for tag, data in releases.items():
         checks = {**data.get("tree", {}), **data.get("assets", {})}
         bad = {c: r for c, r in checks.items() if r["status"] == VIOLATION and (c in trusted or c == "clamav_assets")}
-        flags = {c: r for c, r in checks.items() if r["status"] == FLAGGED}
         failed = {c: r for c, r in checks.items() if r["status"] == ERROR}
         if not checks:
             failed = {"audit": result(ERROR, ["the audit job produced no results"])}
         if bad:
             to_delete[tag] = bad
-        if flags:
-            flagged[tag] = flags
         if failed:
             errors[tag] = failed
+        if not bad and not failed:
+            clean.append(tag)
         status = ("❌ violation: " + ", ".join(bad)) if bad else ("⚠️ couldn't check: " + ", ".join(failed)) if failed \
-            else ("🚩 flagged: " + ", ".join(flags)) if flags else "✅ clean"
+            else "✅ clean"
         summary.append(f"| `{tag}` | {status} |")
     summary.append("")
+
+    # License violations only delete a release while users keep one they can install
+    only_license = [t for t, bad in to_delete.items() if all(c in LICENSE_CHECKS for c in bad)]
+    if only_license and not any(has_packages(repo, tag) for tag in clean):
+        kept = {tag: to_delete.pop(tag) for tag in only_license}
+    # Every release was audited and none is clean or unknown: a fixed one is needed
+    replace = max(kept, key=version_key) if kept and a.all_releases and not clean and not errors else ""
+    if replace and not version_key(replace):
+        print(f"::warning::{replace} isn't a version number, so it can't be replaced automatically")
+        replace = ""
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"replace={'' if a.dry_run else replace}\n")
 
     def reasons(bad):
         lines = []
@@ -364,8 +395,11 @@ def cmd_decide(a):
     for tag, bad in to_delete.items():
         summary += [f"### `{tag}`" + (" (deleted)" if tag in deleted else " (dry run)" if a.dry_run and not hold
                                       else " (not deleted)"), *reasons(bad), ""]
-    for tag, flags in flagged.items():
-        summary += [f"### `{tag}`: flagged license/attribution violations (not deleted for them)", *reasons(flags), ""]
+    for tag, bad in kept.items():
+        summary += [f"### `{tag}`: license/attribution violations, kept until there is a release without violations", *reasons(bad), ""]
+    if replace:
+        summary += [f"Every release has license or attribution violations. A fixed version of `{replace}` is needed "
+                    "(release-replace.yml" + (", not started in a dry run)." if a.dry_run else ")."), ""]
     for tag, failed in errors.items():
         summary += [f"### `{tag}`: checks that couldn't run (nothing deleted for them)", *reasons(failed), ""]
     text = "\n".join(summary)
@@ -373,8 +407,8 @@ def cmd_decide(a):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write(text + "\n")
-    for tag, flags in flagged.items():
-        print(f"::warning::{tag}: license/attribution violation, not deleted for it: {', '.join(flags)} - see the summary")
+    for tag, bad in kept.items():
+        print(f"::warning::{tag}: license/attribution violation ({', '.join(bad)}), kept until there is a release without violations")
     for tag, failed in errors.items():
         print(f"::warning::{tag}: couldn't run {', '.join(failed)} - see the summary")
     return 1 if (hold or failed_deletes) else 0
@@ -395,6 +429,7 @@ def main():
     d.add_argument("--results", required=True, help="folder of {tag, tree, assets} JSON files")
     d.add_argument("--max-deletions", type=int, default=120)
     d.add_argument("--dry-run", action="store_true")
+    d.add_argument("--all-releases", action="store_true", help="the results cover every published release")
     a = ap.parse_args()
     return {"tree": cmd_tree, "assets": cmd_assets, "decide": cmd_decide}[a.cmd](a) or 0
 
