@@ -31,6 +31,7 @@ AKS_PATCH_COMMENTS = (
     "Allow AppleKeyStore-Tahoe 1.3.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
     "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
     "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
+    "Notify lock state change after AppleKeyStore-Tahoe 1.3.0 unlock_the_device",
 )
 ACM_PATCH_COMMENTS = (
     "Allow AppleCredentialManager 1.0.0 Tahoe param 0x0e (transport encryption version)",

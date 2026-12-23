@@ -48,6 +48,13 @@
 >
 > This product includes software developed by Dortania and OpenCore Legacy
 > Patcher contributors. See [LICENSE.txt](LICENSE.txt).
+>
+> **Root patches:** BridgePatcher's root patch sets are based on those of Dortania's OpenCore Legacy
+> Patcher. The files they install come from [Dortania's PatcherSupportPkg](https://github.com/dortania/PatcherSupportPkg),
+> which BridgePatcher bundles unmodified from Dortania's own releases. PatcherSupportPkg isn't
+> BridgePatcher's work: the rights to its files stay with their respective authors. Its
+> [copyright notice](licenses/PatcherSupportPkg.txt) ships with the app
+> (Settings -> Third-Party Notices), and the people behind the patches are listed under [Credits](#credits).
 
 ### 👑 Authorship & Contributions
 BridgePatcher is led by **albert-steinhof (Albert Steinhof)**. It is built on [Dortania's OpenCore Legacy Patcher](https://github.com/dortania/OpenCore-Legacy-Patcher) and on [Acidanthera's](https://github.com/acidanthera) OpenCorePkg, Lilu and kexts. On top of that, BridgePatcher and its contributors engineered the solutions that make macOS 26 Tahoe usable on legacy and T1/T2 hardware. Who did what is listed under [Credits](#credits):

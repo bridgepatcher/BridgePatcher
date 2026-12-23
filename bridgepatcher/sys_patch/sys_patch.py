@@ -853,11 +853,16 @@ class PatchSysVolume:
                             logging.exception("Stack Trace:")
 
         # Handle GPU-specific patches
-        if any(x in required_patches for x in ["AMD Legacy GCN", "AMD Legacy Polaris", "AMD Legacy Vega"]):
+        if "AVX2" not in self.constants.computer.cpu.leafs:
+            drivers = {
+                name
+                for patch in required_patches.values()
+                for name in patch.get(PatchType.OVERWRITE_SYSTEM_VOLUME, {}).get("/System/Library/Extensions", {})
+            }
             try:
-                sys_patch_helpers.SysPatchHelpers(self.constants).disable_window_server_caching()
+                sys_patch_helpers.SysPatchHelpers(self.constants).clear_amd_shader_caches(drivers)
             except Exception as e:
-                logging.error(f"- Failed to disable window server caching: {e}")
+                logging.error(f"- Failed to clear AMD shader caches: {e}")
                 logging.exception("Stack Trace:")
 
         # AppleHDA Tahoe: patch binary on system volume and re-sign after installation.

@@ -16,6 +16,9 @@ name: Release audit
 # tag check the default branch currently fails as well (the failure then isn't specific to
 # the release). If more than MAX_DELETIONS releases would go in one run, none are deleted
 # and an issue is opened instead. Every deletion opens an issue (label "release-removed").
+# A release with only license or attribution violations is kept until there is a release
+# without violations that has all its packages, so users always have one to install. If every
+# release has such violations, release-replace.yml publishes a fixed version of the newest one.
 # The build gate's open-issue blockers (attribution-violation, needs-credit, ...) apply to
 # the repository as a whole, not to a release, so they don't delete releases.
 #
@@ -72,7 +75,9 @@ jobs:
         id: list
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.tag }}
+          # After a release build every release is audited: a new release without violations
+          # is what older ones with license violations wait for before they're deleted
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
           echo "branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)" >> "$GITHUB_OUTPUT"
@@ -212,6 +217,8 @@ jobs:
     # Also runs when some audit jobs failed: their releases count as "couldn't check".
     if: always() && needs.releases.outputs.count != '0' && needs.control.result == 'success'
     runs-on: ubuntu-latest
+    outputs:
+      replace: ${{ steps.decide.outputs.replace }}
     permissions:
       contents: write   # delete releases and tags
       issues: write     # report deletions
@@ -241,10 +248,26 @@ jobs:
           mv results/control.json control.json
 
       - name: Delete releases with violations
+        id: decide
         env:
+          ALL_RELEASES: ${{ !github.event.release.tag_name && !inputs.tag && '--all-releases' || '' }}
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '--dry-run' || '' }}
           MAX_DELETIONS: ${{ inputs.max_deletions || '120' }}
         run: |
           python3 checker/.github/scripts/release_audit.py decide --control control.json --results results \
-            --max-deletions "$MAX_DELETIONS" $DRY_RUN
+            --max-deletions "$MAX_DELETIONS" $DRY_RUN $ALL_RELEASES
+
+  # Every release has license or attribution violations: publish a fixed version of the newest
+  # one. Its build starts this audit again, which then deletes the old ones.
+  replace:
+    needs: decide
+    if: always() && needs.decide.outputs.replace != ''
+    permissions:
+      contents: write   # push the tag, create the release
+      issues: write     # report it
+    uses: ./.github/workflows/release-replace.yml
+    with:
+      tag: ${{ needs.decide.outputs.replace }}
+    secrets:
+      app_private_key: ${{ secrets.UA_APP_PRIVATE_KEY }}

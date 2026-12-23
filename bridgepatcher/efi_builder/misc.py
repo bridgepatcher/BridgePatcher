@@ -558,6 +558,11 @@ class BuildMiscellaneous:
                 # - sel 0x39 (remote_peer_get_state): pad T1/Ventura 4-key DER dicts (puts/puers/
                 #   pwers/ps) with empty "pub" and zero 3-byte "pkcv" entries required by Tahoe's
                 #   AppleKeyStore.framework decode_peer_state() for Apple Watch Auto Unlock.
+                # - unlock_the_device: T1 sepOS omits the async lock-change event and returns
+                #   ret_flags == 0 when password unlock transitions Locked (1) -> Unlocked (0),
+                #   leaving UserEventAgent / NotificationCenter / chronod / coreauthd stuck on
+                #   locked (grey placeholder widgets) until Touch ID fires a notification. Emit
+                #   notify_change_device_state(this, handle, 0, 0, 0) on successful unlock.
                 if self.constants.t1_key_store_tahoe_version == "1.3.0":
                     self.config.setdefault("Kernel", {}).setdefault("Patch", [])
                     aks_patch_comments = (
@@ -568,6 +573,7 @@ class BuildMiscellaneous:
                         "Allow AppleKeyStore-Tahoe 1.3.0 sel 0x0f (change_secret) Tahoe 12-scalar input",
                         "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER hook",
                         "Pad AppleKeyStore-Tahoe 1.3.0 sel 0x39 (remote_peer_get_state) Tahoe DER helper",
+                        "Notify lock state change after AppleKeyStore-Tahoe 1.3.0 unlock_the_device",
                     )
                     enabled_count = 0
                     for comment in aks_patch_comments:

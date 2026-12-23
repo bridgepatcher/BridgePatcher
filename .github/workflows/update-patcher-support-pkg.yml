@@ -84,8 +84,9 @@ concurrency:
 jobs:
   update:
     if: github.repository_owner == 'bridgepatcher'
-    # patchset_references.py runs with .bridgepatcher-venv, which only runs on macOS
-    runs-on: macos-latest
+    # patchset_references.py runs with .bridgepatcher-venv, which only runs on macOS. Nothing
+    # here needs Apple Silicon, so it uses the Intel runner instead of the busier arm64 ones.
+    runs-on: macos-15-intel
     permissions:
       contents: read
     outputs:

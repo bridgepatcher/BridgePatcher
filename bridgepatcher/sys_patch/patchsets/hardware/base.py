@@ -174,8 +174,6 @@ class BaseHardware(BasePatchset):
     def _resolve_monterey_framebuffers(self) -> str:
         """
         Resolve patchset directory for framebuffers last supported in Monterey:
-        - AppleIntelBDWGraphics.kext
-        - AppleIntelBDWGraphicsFramebuffer.kext
         - AppleIntelFramebufferAzul.kext
         - AppleIntelHD5000Graphics.kext
         - AppleIntelSKLGraphics.kext
@@ -190,32 +188,27 @@ class BaseHardware(BasePatchset):
         return "12.5-23.4"
 
 
-    def _resolve_gcn_skylake_metal_drivers(self) -> "str | None":
+    def _resolve_polaris_skylake_metal_drivers(self) -> "str | None":
         """
-        Resolve the hybrid Skylake + Legacy GCN/Polaris Metal driver payloads
+        Resolve the hybrid Skylake + Polaris Metal driver payloads
         (AMDMTLBronzeDriver.bundle / AppleIntelSKLGraphicsMTLDriver.bundle).
 
-        Machines with a Skylake iGPU and an AMD GCN dGPU (ex. MacBookPro13,3)
+        Machines with a Skylake iGPU and an AMD Polaris dGPU (ex. MacBookPro13,3)
         black screen on Tahoe with the regular per-OS drivers, both drivers
         must come from the matching 12.5-GCN-SKL-<xnu_major> set instead.
 
         Returns None when the hybrid set does not apply.
-        Ported from dortania/OpenCore-Legacy-Patcher@8da3856 and @b18b200
+        Ported from dortania/OpenCore-Legacy-Patcher@8da3856, @b18b200 and @04df2cb
         """
         if self._xnu_major < os_data.ventura.value or self._computer.rosetta_active:
             return None
         if self._is_gpu_architecture_present([device_probe.Intel.Archs.Skylake]) is False:
             return None
 
-        gcn_present = self._is_gpu_architecture_present([
-            device_probe.AMD.Archs.Legacy_GCN_7000,
-            device_probe.AMD.Archs.Legacy_GCN_8000,
-            device_probe.AMD.Archs.Legacy_GCN_9000,
-        ])
         polaris_present = self._is_gpu_architecture_present([device_probe.AMD.Archs.Polaris]) and (
             self._computer.real_model == "MacBookPro13,3" or "AVX2" not in self._computer.cpu.leafs
         )
-        if not (gcn_present or polaris_present):
+        if not polaris_present:
             return None
 
         # PatcherSupportPkg only ships 12.5-GCN-SKL-22 through -25

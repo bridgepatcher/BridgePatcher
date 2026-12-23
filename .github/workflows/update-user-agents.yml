@@ -29,7 +29,9 @@ name: Update browser user agents
 # install Apple's Safari update on a macOS runner if one is offered, record the real
 # Safari's handshake (.github/scripts/safari_tls_fingerprint.py) and the update job
 # commits it together with the user agents. The dataset is never downgraded; until
-# the runner has the latest Safari, the newest one it has is stored.
+# the runner has the latest Safari, the newest one it has is stored. If the capture fails on
+# the arm64 runner or GitHub has none free, it runs on the Intel runner of the same macOS
+# version.
 #
 # Run it by hand from the Actions tab ("Run workflow") to check right away.
 
@@ -76,9 +78,14 @@ jobs:
     # the next daily run tries again.
     runs-on: macos-26
     timeout-minutes: 60
-    permissions:
+    permissions: &capture-permissions
       contents: read
-    steps:
+    # A failure here isn't final: safari-tls-capture-intel takes over, and the run only
+    # fails if that fails too. Whether this job got through is reported by `done`.
+    continue-on-error: true
+    outputs: &capture-outputs
+      done: ${{ steps.done.outputs.done }}
+    steps: &capture-steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -105,10 +112,27 @@ jobs:
           name: safari-tls
           path: ${{ runner.temp }}/safari-tls.json
           retention-days: 7
+          # The arm64 attempt may have uploaded it before failing
+          overwrite: true
+      - name: Mark as complete
+        id: done
+        run: echo "done=true" >> "$GITHUB_OUTPUT"
+
+  # Fallback: same steps on the Intel runner. Keep both runs-on labels on the same macOS
+  # version, so both have the same Safari.
+  safari-tls-capture-intel:
+    name: Capture Safari's TLS handshake (Intel fallback)
+    needs: safari-tls-capture
+    if: "!cancelled() && needs.safari-tls-capture.result != 'skipped' && needs.safari-tls-capture.outputs.done != 'true'"
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    permissions: *capture-permissions
+    outputs: *capture-outputs
+    steps: *capture-steps
 
   update:
     # Runs whether or not the Safari TLS capture ran or worked: the user agents don't depend on it
-    needs: [safari-tls-check, safari-tls-capture]
+    needs: [safari-tls-check, safari-tls-capture, safari-tls-capture-intel]
     if: ${{ !cancelled() && github.repository_owner == 'bridgepatcher' }}
     runs-on: ubuntu-latest
     permissions:
@@ -141,7 +165,7 @@ jobs:
           python-version: "3.13"
 
       - name: Download the Safari TLS capture
-        if: needs.safari-tls-capture.result == 'success'
+        if: (needs.safari-tls-capture.outputs.done || needs.safari-tls-capture-intel.outputs.done) == 'true'
         uses: actions/download-artifact@v4
         with:
           name: safari-tls

@@ -570,7 +570,8 @@ Hardware Information:
     def _populate_third_party_notices(self, panel: wx.Frame) -> None:
         """
         THIRD-PARTY-NOTICES.txt: the licenses of the bundled open-source kexts, which
-        their BSD/GPL licenses require to ship with the app.
+        their BSD/GPL licenses require to ship with the app, and PatcherSupportPkg's
+        copyright notice.
         """
         title: wx.StaticText = None
         for child in panel.GetChildren():

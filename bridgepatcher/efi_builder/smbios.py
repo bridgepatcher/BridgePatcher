@@ -342,6 +342,18 @@ class BuildSMBIOS:
             self.config["NVRAM"]["Add"][constants.NVRAM_GUID][f"{constants.NVRAM_PREFIX}Spoofed-MLB"] = mlb
 
 
+    def _set_datahub_override(self) -> None:
+        """
+        Replace Apple's DataHub protocol with OpenCore's when spoofing, except on T2 Macs
+
+        OpenCore's DataHub starts empty and never gets apple-coprocessor-version, so macOS no
+        longer sees the T2 and panics while authenticating the root hash (issue #1215).
+        With the override off, UpdateDataHub adds the spoofed values to Apple's DataHub instead.
+        """
+
+        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = self.model not in model_array.T2Macs
+
+
     def _moderate_serial_patch(self) -> None:
         """
         Moderate SMBIOS Spoofing Handler
@@ -360,7 +372,7 @@ class BuildSMBIOS:
         self.config["PlatformInfo"]["UpdateDataHub"] = True
         self.config["PlatformInfo"]["UpdateNVRAM"] = True
         self.config["PlatformInfo"]["UpdateSMBIOS"] = True
-        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
+        self._set_datahub_override()
         self.config["PlatformInfo"]["Generic"]["SystemProductName"] = self.spoofed_model
 
 
@@ -387,7 +399,7 @@ class BuildSMBIOS:
         self.config["PlatformInfo"]["UpdateDataHub"] = True
         self.config["PlatformInfo"]["UpdateNVRAM"] = True
         self.config["PlatformInfo"]["UpdateSMBIOS"] = True
-        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
+        self._set_datahub_override()
         if self.constants.opencore_build_for_t2 is True:
             self.config["PlatformInfo"]["Generic"]["ROM"] = binascii.unhexlify("112233000000")
         else:

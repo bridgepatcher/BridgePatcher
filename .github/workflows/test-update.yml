@@ -15,7 +15,9 @@ name: Test an automated update
 #             Universal-Binaries.dmg. This runs the updated code, so the job can only read.
 #             validate-external.yml runs the same action for forks, so it adds nothing here.
 #   opencore  opencore-check.yml's check (check_opencore.py): which findings of the shipped
-#             ocvalidate on every built config can panic or stop a Mac from booting.
+#             ocvalidate on every built config can panic or stop a Mac from booting. The
+#             EFIs are built on Linux, ocvalidate runs on macOS. If GitHub has no arm64
+#             runner for it, it runs on the Intel runner instead.
 #   checks   the repository's own checks, run from the unmodified tree on the updated tree
 #             with the unmodified tree as baseline, so only findings the update adds count
 #             (like the PR checks): kexts (check_kexts.py), root patching, T2 graphics,
@@ -47,6 +49,9 @@ permissions: {}
 
 env:
   BASE_SHA: ${{ github.sha }}
+  # What the patcher imports besides the macOS-only modules (pyobjc, wx, ...), which the
+  # check scripts replace with inert stubs on Linux only: jobs that use this and run the
+  # patcher have to run on Linux.
   CHECK_DEPS: "requests packaging py_sip_xnu markdown markdown2"
   BANDIT: "bandit==1.9.4"
   PYFLAKES: "pyflakes==4.0.1"
@@ -91,55 +96,99 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
 
-  # The same check as opencore-check.yml, in one job: build an EFI for every scenario of
-  # --validate with the updated and the unmodified EFI builder, then run each tree's
-  # payloads/OpenCore/ocvalidate (a macOS binary) on its configs. Only findings the update
-  # adds fail.
-  opencore:
-    name: OpenCore check of update
-    runs-on: macos-latest
+  # The same check as opencore-check.yml: build an EFI for every scenario of --validate with
+  # the updated and the unmodified EFI builder here, then run each tree's
+  # payloads/OpenCore/ocvalidate (a macOS binary) on its configs in the jobs below. Only
+  # findings the update adds fail.
+  opencore-build:
+    name: Build EFIs for the OpenCore check
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - &checkout-trusted
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - &checkout-updated
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           path: updated
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - &download-update
+        uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/in
 
-      - name: Apply the update
+      - &apply-update
+        name: Apply the update
         env:
           ALLOWED: ${{ inputs.allowed }}
         run: bash trusted/.github/scripts/apply_update.sh updated "$RUNNER_TEMP/in" "$BASE_SHA" "$ALLOWED"
 
-      - uses: actions/setup-python@v5
+      - &setup-python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
       - name: Install the check's dependencies
         run: python3 -m pip install --quiet --disable-pip-version-check $CHECK_DEPS
 
-      - name: Check the shipped OpenCore
+      # A failed build still uploads what it got; the check reports it as "could not run"
+      - name: Build an EFI for every Mac
         run: |
-          set +e
           script=trusted/.github/scripts/check_opencore.py
           configs="$RUNNER_TEMP/opencore-configs"
           python3 "$script" build --root updated --out "$configs/current" || \
             echo "::warning::The updated EFI builder could not build every Mac - see above"
           python3 "$script" build --root trusted --out "$configs/base" || \
             echo "::warning::The unmodified EFI builder could not build every Mac - see above"
+
+      - name: Upload configs
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencore-configs
+          path: ${{ runner.temp }}/opencore-configs/
+          retention-days: 1
+          # Nothing built at all: fail here instead of waiting for a macOS runner
+          if-no-files-found: error
+
+  opencore:
+    name: OpenCore check of update
+    needs: opencore-build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions: &opencore-permissions
+      contents: read
+    # Not final: opencore-result below fails if the check didn't pass
+    continue-on-error: true
+    outputs: &opencore-outputs
+      ran: ${{ steps.ran.outputs.ran }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &opencore-steps
+      - *checkout-trusted
+      - *checkout-updated
+      - *download-update
+      - *apply-update
+      - *setup-python
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: opencore-configs
+          path: ${{ runner.temp }}/opencore-configs
+
+      - name: Check the shipped OpenCore
+        run: |
+          set +e
+          script=trusted/.github/scripts/check_opencore.py
+          configs="$RUNNER_TEMP/opencore-configs"
           python3 "$script" validate --root updated --configs "$configs/current" \
             --baseline-root trusted --baseline-configs "$configs/base" \
             --summary "$RUNNER_TEMP/opencore.md"
@@ -150,6 +199,43 @@ jobs:
             1) echo "::error::With this update the shipped OpenCore can panic or stop a Mac from booting - see the summary"; exit 1 ;;
             *) echo "::error::The OpenCore check could not run (exit $rc) - see the log above"; exit 1 ;;
           esac
+
+      - name: Mark as passed
+        id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mark as run
+        id: ran
+        if: always()
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  # Fallback: only when the arm64 job never ran. A check that ran and failed is a real
+  # result and isn't repeated. ocvalidate is universal (arm64 and x86_64).
+  opencore-intel:
+    name: OpenCore check of update (Intel fallback)
+    needs: [opencore-build, opencore]
+    if: "!cancelled() && needs.opencore-build.result == 'success' && needs.opencore.outputs.ran != 'true'"
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    permissions: *opencore-permissions
+    outputs: *opencore-outputs
+    steps: *opencore-steps
+
+  # The callers only open a PR if every job here passed, so this has to fail unless one of
+  # the two OpenCore jobs got through.
+  opencore-result:
+    name: OpenCore check result
+    needs: [opencore-build, opencore, opencore-intel]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail if the OpenCore check didn't pass
+        if: needs.opencore.outputs.passed != 'true' && needs.opencore-intel.outputs.passed != 'true'
+        run: |
+          echo "::error::The OpenCore check of the update failed, could not build the EFIs or found no macOS runner - see the OpenCore check jobs of this run"
+          exit 1
 
   checks:
     name: Check update
