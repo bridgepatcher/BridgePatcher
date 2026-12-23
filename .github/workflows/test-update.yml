@@ -13,6 +13,8 @@ name: Test an automated update
 #             validate.yml: an EFI for every supported Mac and the example hardware dumps,
 #             ocvalidate on every config.plist, and the root patch file checks against
 #             Universal-Binaries.dmg. This runs the updated code, so the job can only read.
+#             If GitHub has no macOS 15 runner for it, it runs on the macOS 26 runner of the
+#             same architecture instead.
 #             validate-external.yml runs the same action for forks, so it adds nothing here.
 #   opencore  opencore-check.yml's check (check_opencore.py): which findings of the shipped
 #             ocvalidate on every built config can panic or stop a Mac from booting. The
@@ -46,7 +48,7 @@ on:
         required: true
     outputs:
       # Use this instead of the result of the calling job: that one also counts a job GitHub
-      # found no runner for, even if its Intel fallback passed.
+      # found no runner for, even if its fallback passed.
       result:
         description: passed, failed (a test found something or broke) or not-run (nothing failed, but a test got no runner)
         value: ${{ jobs.result.outputs.result }}
@@ -63,28 +65,20 @@ env:
   PYFLAKES: "pyflakes==4.0.1"
 
 jobs:
-  validate:
-    name: Validate update (${{ matrix.arch }})
-    # Keep both labels on the same macOS version as validate.yml and build-release.yml.
-    runs-on: ${{ matrix.runner }}
+  validate-arm64:
+    name: Validate update (arm64)
+    # Keep this and validate-x86_64 on the same macOS version as validate.yml and
+    # build-release.yml.
+    runs-on: macos-15
     timeout-minutes: 90
-    permissions:
+    permissions: &validate-permissions
       contents: read
-    # One output per architecture: the matrix jobs would overwrite a shared one
-    outputs:
-      ran_arm64: ${{ steps.ran.outputs.arm64 }}
-      ran_x86_64: ${{ steps.ran.outputs.x86_64 }}
-      passed_arm64: ${{ steps.passed.outputs.arm64 }}
-      passed_x86_64: ${{ steps.passed.outputs.x86_64 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x86_64
-            runner: macos-15-intel
-    steps:
+    env:
+      ARCH: arm64
+    outputs: &validate-outputs
+      ran: ${{ steps.ran.outputs.ran }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps: &validate-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
@@ -106,20 +100,53 @@ jobs:
       - name: Validate
         uses: ./.github/actions/validate
         with:
-          arch: ${{ matrix.arch }}
+          arch: ${{ env.ARCH }}
 
       - name: Mark as passed
         id: passed
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: echo "$ARCH=true" >> "$GITHUB_OUTPUT"
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
 
       - name: Mark as run
         id: ran
         if: always()
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: echo "$ARCH=true" >> "$GITHUB_OUTPUT"
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  # Fallbacks: only when the job before never ran, on the other macOS image of the same
+  # architecture (Intel doesn't test the arm64 side). --validate doesn't depend on the
+  # macOS version. A test that ran and failed is a real result and isn't repeated.
+  validate-arm64-fallback:
+    name: Validate update (arm64 fallback)
+    needs: validate-arm64
+    if: "!cancelled() && needs.validate-arm64.outputs.ran != 'true'"
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions: *validate-permissions
+    env:
+      ARCH: arm64
+    outputs: *validate-outputs
+    steps: *validate-steps
+
+  validate-x86_64:
+    name: Validate update (x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    permissions: *validate-permissions
+    env:
+      ARCH: x86_64
+    outputs: *validate-outputs
+    steps: *validate-steps
+
+  validate-x86_64-fallback:
+    name: Validate update (x86_64 fallback)
+    needs: validate-x86_64
+    if: "!cancelled() && needs.validate-x86_64.outputs.ran != 'true'"
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    permissions: *validate-permissions
+    env:
+      ARCH: x86_64
+    outputs: *validate-outputs
+    steps: *validate-steps
 
   # The same check as opencore-check.yml: build an EFI for every scenario of --validate with
   # the updated and the unmodified EFI builder here, then run each tree's
@@ -488,12 +515,21 @@ jobs:
           fi
           exit $fail
 
-  # What the callers go by (see the workflow's outputs). Every test has to have passed; the
-  # OpenCore check on either runner. --validate has no fallback for arm64, since the Intel
-  # run doesn't test the arm64 side: without an arm64 runner the update isn't tested.
+  # What the callers go by (see the workflow's outputs). Every test has to have passed: the
+  # OpenCore check on either runner, --validate on both architectures. Without any arm64 (or
+  # any Intel) runner the update isn't tested.
   result:
     name: Test result
-    needs: [validate, opencore-build, opencore, opencore-intel, checks, license]
+    needs:
+      - validate-arm64
+      - validate-arm64-fallback
+      - validate-x86_64
+      - validate-x86_64-fallback
+      - opencore-build
+      - opencore
+      - opencore-intel
+      - checks
+      - license
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -504,10 +540,10 @@ jobs:
       - name: Combine the results
         id: result
         env:
-          ARM64_PASSED: ${{ needs.validate.outputs.passed_arm64 }}
-          ARM64_RAN: ${{ needs.validate.outputs.ran_arm64 }}
-          X86_64_PASSED: ${{ needs.validate.outputs.passed_x86_64 }}
-          X86_64_RAN: ${{ needs.validate.outputs.ran_x86_64 }}
+          ARM64_PASSED: ${{ needs.validate-arm64.outputs.passed == 'true' || needs.validate-arm64-fallback.outputs.passed == 'true' }}
+          ARM64_RAN: ${{ needs.validate-arm64.outputs.ran == 'true' || needs.validate-arm64-fallback.outputs.ran == 'true' }}
+          X86_64_PASSED: ${{ needs.validate-x86_64.outputs.passed == 'true' || needs.validate-x86_64-fallback.outputs.passed == 'true' }}
+          X86_64_RAN: ${{ needs.validate-x86_64.outputs.ran == 'true' || needs.validate-x86_64-fallback.outputs.ran == 'true' }}
           OPENCORE_BUILD: ${{ needs.opencore-build.result }}
           OPENCORE_PASSED: ${{ needs.opencore.outputs.passed == 'true' || needs.opencore-intel.outputs.passed == 'true' }}
           OPENCORE_RAN: ${{ needs.opencore.outputs.ran == 'true' || needs.opencore-intel.outputs.ran == 'true' }}
