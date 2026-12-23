@@ -47,6 +47,10 @@ Flow (bridgepatcher/BridgePatcher#570, with the review's points addressed):
   That is two restarts in total (revert -> patch), down from three, and the
   OpenCore update rides along with the first one.
 
+  If this build has no root patches for the Mac anymore (ex. Modern Wireless on Sonoma,
+  which only needs OpenCore kexts now), step 2 only reverts: no state file, no boot
+  daemon and no restart deadline, since nothing is left to do after the restart.
+
 The state file lives in a root-only directory, never in the user-writable settings
 file, because it steers what a root process does at boot.
 
@@ -145,6 +149,7 @@ class RootPatchUpdate:
     DEFERRED   = "deferred"    # From another build, offline: tried again at the next login
     STOPPED    = "stopped"     # From another build, couldn't be prepared (user was told), they stay active
     STAGED     = "staged"      # Reverted: the next boot is Apple's snapshot, the boot daemon patches
+    REVERTED   = "reverted"    # Reverted: the next boot is Apple's snapshot, this build has nothing to patch
 
 # The previous build's root patches stay active at the next boot: the new OpenCore
 # must not be installed without asking (see the module docstring, step 3)
@@ -350,6 +355,15 @@ class AutomaticUpdates:
     # ------------------------------------------------------------------
     # OpenCore
     # ------------------------------------------------------------------
+
+    def opencore_ready(self) -> bool:
+        """
+        Whether the next boot uses an OpenCore of this build (or a newer one)
+        """
+        if not self.opencore_outdated():
+            return True
+        return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version
+
 
     def _wait_for_payloads(self) -> bool:
         thread = reroute_payloads.ensure_payloads_mounted(self.constants)
@@ -642,7 +656,8 @@ class AutomaticUpdates:
         Everything that would make the boot daemon fail, checked before anything changes
 
         Returns:
-            (detection, "") if the update can run, (None, reason) otherwise
+            (detection, "") if the update can run, (None, reason) otherwise.
+            Without 'detection.patches', the old root patches only have to be reverted.
         """
         if not auto_root_patch_updates_enabled():
             return None, "Automatic root patch updates are turned off in Settings."
@@ -663,14 +678,27 @@ class AutomaticUpdates:
             return None, "An automatic root patch update is already in progress."
 
         detection = HardwarePatchsetDetection(self.constants)
-        if not detection.patches:
-            return None, "This Mac needs no root patches."
+        if not detection.patches and detection.available_patchsets:
+            return None, "All root patches for this Mac are turned off in 'Configure Patches'."
+        if (
+            detect.ROOT_MODERN_WIRELESS_KEYS & set(detect.read_root_volume_manifest())
+            and not auto_opencore_updates_enabled()
+            and not self.opencore_ready()
+        ):
+            return None, (
+                "Wi-Fi now needs the new OpenCore instead of the old root patches, and automatic OpenCore "
+                "updates are turned off in Settings. Update OpenCore and the root patches together."
+            )
         if not detection.can_unpatch:
             return None, "The root patches can't be reverted on this Mac right now."
 
         blockers = self._blocking_validations(detection.device_properties)
         if blockers:
             return None, "Root patching is not possible right now: " + "; ".join(blockers)
+
+        if not detection.patches:
+            # Only reverted: nothing is merged into the system volume, no space needed
+            return detection, ""
 
         needs_kdk = detection.device_properties.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED, False) is True
         required  = MIN_FREE_SPACE_WITH_KDK if needs_kdk else MIN_FREE_SPACE_WITHOUT_KDK
@@ -917,6 +945,14 @@ class AutomaticUpdates:
             self._skip_notice(reason)
             return RootPatchUpdate.STOPPED
 
+        if not detection.patches:
+            logging.info("- This build has no root patches for this Mac, only removing the old ones")
+            if not self._revert():
+                self._notify_revert_failed()
+                return RootPatchUpdate.STOPPED
+            logging.info("- Old root patches removed, takes effect at the next restart")
+            return RootPatchUpdate.REVERTED
+
         # Prepared without asking: nothing below needs a restart right away, the
         # user is only asked when to restart (see _offer_restart())
         logging.info("- Preparing the automatic root patch update")
@@ -935,14 +971,18 @@ class AutomaticUpdates:
 
         if not self._revert():
             self.clear()
-            self._notify(
-                "Root Patches Not Updated",
-                "Removing the old root patches failed. Nothing was changed, your Mac keeps its current root patches.",
-            )
+            self._notify_revert_failed()
             return RootPatchUpdate.STOPPED
 
         logging.info("- Old root patches removed, the new ones are installed at the next restart")
         return RootPatchUpdate.STAGED
+
+
+    def _notify_revert_failed(self) -> None:
+        self._notify(
+            "Root Patches Not Updated",
+            "Removing the old root patches failed. Nothing was changed, your Mac keeps its current root patches.",
+        )
 
 
     def offer_restart(self) -> None:
@@ -950,6 +990,27 @@ class AutomaticUpdates:
         Ask for the restart of an update prepare_root_patch_update() staged
         """
         self._offer_restart(self.load_state())
+
+
+    def offer_revert_restart(self) -> None:
+        """
+        Ask for the restart after prepare_root_patch_update() only reverted
+
+        No deadline: nothing is left to finish, any later restart does it. Until then
+        every login asks again.
+        """
+        if self._ask(
+            f"BridgePatcher {self.constants.patcher_version} needs no root patches on this Mac anymore, "
+            "and has removed the old ones. This takes effect when your Mac restarts. "
+            "Until then, it keeps working with its current root patches.\n\n"
+            "Save your work before restarting.",
+            "Later",
+            "Restart Now",
+        ):
+            logging.info("- Restarting to finish removing the old root patches")
+            self._restart_with_prompt()
+        else:
+            logging.info("- User chose to restart later, the old root patches are gone after the next restart")
 
 
     @staticmethod

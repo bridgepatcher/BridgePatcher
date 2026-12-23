@@ -127,6 +127,16 @@ class StartAutomaticPatching:
             # After the OpenCore update: "Restart Now" restarts right away
             automatic.offer_restart()
             return
+        if root_patch_update == RootPatchUpdate.REVERTED:
+            if automatic.opencore_ready():
+                automatic.offer_revert_restart()
+                return
+            # Restarting with the old OpenCore could leave the Mac without Wi-Fi: goes on
+            # to the OpenCore prompt below instead, which says why
+            self._opencore_error = (
+                f"{self._opencore_error or 'Automatic OpenCore updates are turned off'}. The old root patches are already removed, "
+                "so install the new OpenCore before you restart. Otherwise some hardware (ex. Wi-Fi) may stop working"
+            )
         # TURNED_OFF / STOPPED: the old root patches stay active. The seal is broken, so
         # this goes on to the OpenCore prompt below (_determine_if_versions_match()),
         # which says why OpenCore wasn't updated automatically.

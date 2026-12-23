@@ -119,6 +119,15 @@ class HardwarePatchsetValidation(StrEnum):
 # volume under the legacy name, count the same (see 'utilities.root_patch_manifest_path()').
 ROOT_VOLUME_MANIFEST: str = constants.ROOT_PATCH_MANIFEST
 
+# Modern Wireless as builds before the rootless wireless kexts installed it: Wi-Fi
+# frameworks on the system volume. Without them, Wi-Fi needs the OpenCore of this build
+# (LegacyWiFiCompat.kext)
+ROOT_MODERN_WIRELESS_KEYS: set = {
+    "Modern Wireless Common",
+    "Modern Wireless Extended",
+    "Modern Wireless", # Written by older fork builds
+}
+
 # Patchsets installed during the network-only first stage of root patching
 # ('_handle_missing_network_connection()'). A manifest recording nothing beyond
 # these must not block the second stage.
@@ -131,9 +140,7 @@ WIRELESS_PATCHSET_KEYS: set = {
     "Legacy Wireless",
     "Legacy Wireless Extended",
     "Modern Wireless Coexistence",
-    "Modern Wireless Common",   # Written by builds before the rootless wireless kexts
-    "Modern Wireless Extended", # Written by builds before the rootless wireless kexts
-    "Modern Wireless", # Written by older fork builds
+    *ROOT_MODERN_WIRELESS_KEYS,
 }
 
 # Metadata keys written alongside the patchsets.
