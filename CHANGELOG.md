@@ -2,8 +2,6 @@
 ## 4.0.0.2018000 - 4.0.0 beta 18
 This release fixes unsupported T2 Macs that couldn't boot with Moderate or Advanced SMBIOS spoofing, brings Dortania's new root patches for AMD Legacy GCN and Intel Broadwell graphics, and stops the updater from opening an update that failed its integrity check.
 
-To get the fixes for T1 and T2 Macs, build and install OpenCore again. To get the new graphics patches, root patch again.
-
 This release:
 - fixes unsupported T2 Macs that panicked while macOS authenticated the root hash when SMBIOS spoofing was set to Moderate or Advanced. BridgePatcher replaced Apple's DataHub with OpenCore's empty one, so macOS no longer saw the T2 chip. On T2 Macs, BridgePatcher now keeps Apple's DataHub and adds the spoofed values to it. Macs without a T2 chip aren't affected. Tested on a Mac mini 2018 (Macmini8,1) with Moderate and Advanced. Root cause found by [cook0001](https://github.com/cook0001) ([#1215](https://github.com/bridgepatcher/BridgePatcher/issues/1215))
 - fixes T1 Macs on macOS Tahoe where parts of the system still thought the Mac was locked after you unlocked it with your password. Widgets, for example, stayed grey until you used Touch ID. The fix hasn't been confirmed on a real T1 Mac yet. Traced with the help of [SrDarkWarrior](https://github.com/SrDarkWarrior) and [herb2k](https://github.com/herb2k). thx [cook0001](https://github.com/cook0001) ([#1220](https://github.com/bridgepatcher/BridgePatcher/pull/1220))
