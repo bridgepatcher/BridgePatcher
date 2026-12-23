@@ -76,6 +76,8 @@ Security researchers can report vulnerabilities in the app via GitHub Security a
 
 > **Installing macOS Tahoe on T2 Macs:** Start the Tahoe installer from bootable install media (such as a USB installer built with **Create macOS Installer**) via OpenCore (`EFI Boot`), rather than launching `Install macOS Tahoe.app` directly from inside Sequoia or Sonoma. `T2TahoeFixup` intentionally loads only on macOS 26 Tahoe (`MinKernel 25.0.0`) so native Sequoia/Sonoma dual-boots keep authentic hardware identity untouched; running `Install macOS Tahoe.app` under Darwin 24 or earlier reports `"not compatible with this Mac"` by design.
 
+> **Dual-booting Windows on a shared EFI partition:** When Windows Boot Manager (`EFI/Microsoft/Boot/bootmgfw.efi`) shares the same FAT32 EFI System Partition as OpenCore, Apple's Option-key Startup Manager displays its built-in `Windows` label instead of `BridgePatcher` (even though the BridgePatcher icon is shown and `.disk_label` is present). Selecting that entry still boots OpenCore, where you can choose macOS or Windows. To see the `BridgePatcher` label in Startup Manager instead, install OpenCore onto a separate FAT32 partition without Windows.
+
 > **Progress:**
 - [X] In-place upgrades and clean installs (separate APFS volume recommended on T2)
 - [X] Installer boots & internal T2 storage mounts properly

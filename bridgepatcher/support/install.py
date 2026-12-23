@@ -92,6 +92,49 @@ def _foreign_os_from_esp(mount_path: Path):
     return found
 
 
+def _esp_has_windows_boot_manager(mount_path: Path) -> bool:
+    """
+    Return True if Windows Boot Manager (EFI/Microsoft/Boot/bootmgfw.efi) is
+    present on the mounted EFI partition.
+    """
+    current = mount_path
+    for segment in ("efi", "microsoft", "boot", "bootmgfw.efi"):
+        expect_dir = segment != "bootmgfw.efi"
+        matched = None
+        try:
+            for entry in current.iterdir():
+                if entry.name.lower() == segment:
+                    if entry.is_dir() if expect_dir else entry.is_file():
+                        matched = entry
+                        break
+        except PermissionError:
+            try:
+                result = subprocess_wrapper.run_as_root(
+                    ["/bin/ls", "-1p", str(current)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            except Exception:
+                return False
+            if result.returncode != 0:
+                return False
+            for line in result.stdout.decode(errors="ignore").splitlines():
+                name = line.strip()
+                if expect_dir:
+                    if name.endswith("/") and name[:-1].lower() == segment:
+                        matched = current / name[:-1]
+                        break
+                elif not name.endswith("/") and name.lower() == segment:
+                    matched = current / name
+                    break
+        except OSError:
+            return False
+        if matched is None:
+            return False
+        current = matched
+    return True
+
+
 def is_esp(content: str) -> bool:
     return (content or "").upper() in ("EFI", _ESP_TYPE_GUID)
 
@@ -104,10 +147,18 @@ SHARED_ESP_HELP = (
     "\"OPENCORE\". Then search for disks again and select that partition."
 )
 
+WINDOWS_SHARED_ESP_NOTE = (
+    "Note: Windows Boot Manager is on this same EFI partition, so Apple's Option-key "
+    "Startup Manager will label this entry \"Windows\" (with the BridgePatcher icon). "
+    "Selecting it still boots OpenCore, where you can choose macOS or Windows. "
+    "To see the \"BridgePatcher\" label instead, install OpenCore onto a separate FAT32 partition."
+)
+
 
 class tui_disk_installation:
     def __init__(self, versions):
         self.constants: constants.Constants = versions
+        self.last_install_shared_windows_esp: bool = False
 
     def list_disks(self):
         all_disks = {}
@@ -376,6 +427,7 @@ class tui_disk_installation:
 
 
     def _install_opencore(self, full_disk_identifier: str):
+        self.last_install_shared_windows_esp = False
         # TODO: Apple Script schlägt in Yosemite und älter fehl
         logging.info(f"Mounte Partition: {full_disk_identifier}")
         logging.info(f"Mounting partition: {full_disk_identifier}")
@@ -539,6 +591,14 @@ class tui_disk_installation:
                 self._write_disk_label(label, mount_path / Path("System/Library/CoreServices"))
             except Exception as label_error:
                 logging.warning(f"Adding the boot picker label failed (not critical): {label_error}")
+
+        self.last_install_shared_windows_esp = _esp_has_windows_boot_manager(mount_path)
+        if self.last_install_shared_windows_esp:
+            logging.info(
+                "Windows Boot Manager detected on this EFI partition: Apple's Option-key "
+                "Startup Manager will label this entry \"Windows\" instead of \"BridgePatcher\", "
+                "but selecting it still boots OpenCore."
+            )
 
         # Bereinigung & Unmount
         # FIX: Hier stand vorher ein Flag "OpenCore_EFI_Konfiguration_abgeschlossen", das nur beim
