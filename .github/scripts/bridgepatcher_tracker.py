@@ -113,6 +113,11 @@ def people(entry):
     return f" (by {', '.join(f'@{p}' for p in logins)})" if logins else ""
 
 
+# How long a table's description of why something is listed may get (upstream_typosquat_watch.py uses it
+# too): several findings have to fit, but the issue has to stay under GitHub's size limit
+REASONS_LIMIT = 1000
+
+
 def cell(text, limit=300):
     text = re.sub(r"\s+", " ", str(text or "")).replace("|", "\\|").replace("`", "'").strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -465,7 +470,8 @@ def render(state, other_issue=None, lookalike=False):
     if repos:
         out += ["| Repository | Status | What we found | Rename request | License notice | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(status_of(e) + ('' if lookalike else name_only(e)), 160)} | {cell(e.get('what'))} "
+        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(status_of(e) + ('' if lookalike else name_only(e)), 160)} "
+                f"| {cell(e.get('what'), REASONS_LIMIT)} "
                 f"| {cell(e.get('request') or '—', 120)} | {cell(e.get('license') or '—', 120)} "
                 f"| {e['first_seen']} | {e['last_seen']} |"
                 for k, e in sorted(repos.items())]
@@ -475,7 +481,8 @@ def render(state, other_issue=None, lookalike=False):
     if sites:
         out += ["| Site | Type | Status | What we found | Where to report | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(e.get('type') or '—')} | {cell(e.get('status'), 80)} | {cell(e.get('what'))} "
+        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(e.get('type') or '—')} | {cell(e.get('status'), 80)} "
+                f"| {cell(e.get('what'), REASONS_LIMIT)} "
                 f"| {cell(e.get('report') or '—', 160)} | {e['first_seen']} | {e['last_seen']} |"
                 for k, e in sorted(sites.items())]
         if any(str(e.get("status", "")).startswith("🟠") for e in sites.values()):
@@ -493,7 +500,7 @@ def render(state, other_issue=None, lookalike=False):
         out += ["", f"### Misleading articles ({len(arts)})"]
         if arts:
             out += ["| Site | What we found | First seen | Last seen |", "|---|---|---|---|"]
-            out += [f"| `{e.get('name') or k}` | {cell(e.get('what'), 500)} | {e['first_seen']} | {e['last_seen']} |"
+            out += [f"| `{e.get('name') or k}` | {cell(e.get('what'), REASONS_LIMIT)} | {e['first_seen']} | {e['last_seen']} |"
                     for k, e in sorted(arts.items())]
         else:
             out.append("None right now.")
