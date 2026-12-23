@@ -75,6 +75,7 @@ class T1SecurityChip(BaseHardware):
         tahoe_feature_flags = {
             PatchType.EXECUTE: {
                 "/usr/bin/defaults write /Library/Preferences/FeatureFlags/Domain/MessageProtection.plist KyberInTheSEPRegisteredKeys -dict Enabled -bool false": True,
+                "/usr/bin/defaults write /Library/Preferences/FeatureFlags/Domain/MessageProtection.plist KyberInTheSEPRatchetingKeys -dict Enabled -bool false": True,
             },
         }
 
