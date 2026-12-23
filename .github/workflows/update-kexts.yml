@@ -203,7 +203,7 @@ jobs:
     needs: [update, update-intel, test]
     if: >-
       always() && (needs.update.outputs.done || needs.update-intel.outputs.done) == 'true' &&
-      (needs.test.result == 'success' ||
+      (needs.test.outputs.result == 'passed' ||
        (needs.test.result == 'skipped' && (needs.update.outputs.changed || needs.update-intel.outputs.changed) != 'true'))
     runs-on: ubuntu-latest
     permissions:
@@ -366,7 +366,8 @@ jobs:
         env:
           # arm64 got through -> success; otherwise the Intel fallback's result
           UPDATE_RESULT: ${{ needs.update.outputs.done == 'true' && 'success' || needs.update-intel.result }}
-          TEST_RESULT: ${{ needs.test.result }}
+          # Not needs.test.result: that also counts a job without a runner whose fallback passed
+          TEST_RESULT: ${{ needs.test.result == 'skipped' && 'skipped' || needs.test.outputs.result || 'failed' }}
         with:
           script: |
             const fs = require('fs');
@@ -383,7 +384,8 @@ jobs:
             const summary = read('summary.md');
             const failed = process.env.UPDATE_RESULT !== 'success' || outcome !== 'success' || summary === null;
             // Skipped: there was nothing to test (no update, or the update job failed)
-            const testFailed = !['success', 'skipped'].includes(process.env.TEST_RESULT);
+            const testNotRun = process.env.TEST_RESULT === 'not-run';
+            const testFailed = !testNotRun && !['passed', 'skipped'].includes(process.env.TEST_RESULT);
             // The summary is written by the update script, which reads text from other repositories'
             // releases: keep only its warnings, without mentions
             const warnings = (summary || '').split('\n')
@@ -395,7 +397,7 @@ jobs:
             const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
             const existing = ours.find(i => i.state === 'open') || ours[0];
 
-            if (!failed && !testFailed && !warnings.length) {
+            if (!failed && !testFailed && !testNotRun && !warnings.length) {
               if (existing && existing.state === 'open') {
                 await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
                   `✅ The kext update check has nothing left that needs a maintainer ([run](${runUrl})). Closing.\n\n` +
@@ -419,6 +421,13 @@ jobs:
                   `See the [run log](${runUrl}).\n\n`
                 : `## ❌ The check didn't run\n\nThe update job ended (${process.env.UPDATE_RESULT}) before its first step, usually because GitHub had no macOS runner free, neither arm64 nor Intel. ` +
                   `Kexts weren't checked and no update PR was opened. The next daily run retries; to check now, re-run the [run](${runUrl}).\n\n`;
+            }
+            if (testNotRun) {
+              body += `## ⏳ The update couldn't be tested completely\n\n` +
+                `An update was found and no test failed, but at least one test didn't run, usually because GitHub had no macOS runner free. ` +
+                `Untested updates don't become a PR. The next daily run retries; to test it now, re-run the failed jobs of the [run](${runUrl}).\n\n` +
+                `Kein Test ist fehlgeschlagen, aber mindestens einer lief nicht, meist weil GitHub keinen macOS-Runner frei hatte. ` +
+                `Deshalb wurde kein PR geöffnet. Der nächste tägliche Lauf versucht es erneut.\n\n`;
             }
             if (testFailed) {
               body += `## ❌ The update didn't pass the tests\n\n` +

@@ -44,6 +44,12 @@ on:
         description: Extended regex every changed path has to match
         type: string
         required: true
+    outputs:
+      # Use this instead of the result of the calling job: that one also counts a job GitHub
+      # found no runner for, even if its Intel fallback passed.
+      result:
+        description: passed, failed (a test found something or broke) or not-run (nothing failed, but a test got no runner)
+        value: ${{ jobs.result.outputs.result }}
 
 permissions: {}
 
@@ -64,6 +70,12 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    # One output per architecture: the matrix jobs would overwrite a shared one
+    outputs:
+      ran_arm64: ${{ steps.ran.outputs.arm64 }}
+      ran_x86_64: ${{ steps.ran.outputs.x86_64 }}
+      passed_arm64: ${{ steps.passed.outputs.arm64 }}
+      passed_x86_64: ${{ steps.passed.outputs.x86_64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -95,6 +107,19 @@ jobs:
         uses: ./.github/actions/validate
         with:
           arch: ${{ matrix.arch }}
+
+      - name: Mark as passed
+        id: passed
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: echo "$ARCH=true" >> "$GITHUB_OUTPUT"
+
+      - name: Mark as run
+        id: ran
+        if: always()
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: echo "$ARCH=true" >> "$GITHUB_OUTPUT"
 
   # The same check as opencore-check.yml: build an EFI for every scenario of --validate with
   # the updated and the unmodified EFI builder here, then run each tree's
@@ -462,3 +487,65 @@ jobs:
             echo "::error::The update breaks a license check, so no PR is opened."
           fi
           exit $fail
+
+  # What the callers go by (see the workflow's outputs). Every test has to have passed; the
+  # OpenCore check on either runner. --validate has no fallback for arm64, since the Intel
+  # run doesn't test the arm64 side: without an arm64 runner the update isn't tested.
+  result:
+    name: Test result
+    needs: [validate, opencore-build, opencore, opencore-intel, checks, license]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    steps:
+      - name: Combine the results
+        id: result
+        env:
+          ARM64_PASSED: ${{ needs.validate.outputs.passed_arm64 }}
+          ARM64_RAN: ${{ needs.validate.outputs.ran_arm64 }}
+          X86_64_PASSED: ${{ needs.validate.outputs.passed_x86_64 }}
+          X86_64_RAN: ${{ needs.validate.outputs.ran_x86_64 }}
+          OPENCORE_BUILD: ${{ needs.opencore-build.result }}
+          OPENCORE_PASSED: ${{ needs.opencore.outputs.passed == 'true' || needs.opencore-intel.outputs.passed == 'true' }}
+          OPENCORE_RAN: ${{ needs.opencore.outputs.ran == 'true' || needs.opencore-intel.outputs.ran == 'true' }}
+          CHECKS: ${{ needs.checks.result }}
+          LICENSE: ${{ needs.license.result }}
+        run: |
+          failed=0
+          missing=0
+          # name, passed, ran
+          test_result() {
+            if [ "$2" = true ]; then
+              echo "$1: passed"
+            elif [ "$3" = true ]; then
+              echo "::error::$1: failed"; failed=1
+            else
+              echo "::warning::$1: didn't run (no runner free or cancelled)"; missing=1
+            fi
+          }
+          # name, job result
+          job_result() {
+            case "$2" in
+              success) test_result "$1" true true ;;
+              cancelled | skipped) test_result "$1" false false ;;
+              *) test_result "$1" false true ;;
+            esac
+          }
+          test_result "Validate (arm64)" "$ARM64_PASSED" "$ARM64_RAN"
+          test_result "Validate (x86_64)" "$X86_64_PASSED" "$X86_64_RAN"
+          job_result "EFIs for the OpenCore check" "$OPENCORE_BUILD"
+          if [ "$OPENCORE_BUILD" = success ]; then
+            test_result "OpenCore check" "$OPENCORE_PASSED" "$OPENCORE_RAN"
+          fi
+          job_result "Checks" "$CHECKS"
+          job_result "License check" "$LICENSE"
+
+          if [ "$failed" = 1 ]; then result=failed
+          elif [ "$missing" = 1 ]; then result=not-run
+          else result=passed
+          fi
+          echo "Result: $result"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
