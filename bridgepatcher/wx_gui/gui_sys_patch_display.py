@@ -219,11 +219,8 @@ class SysPatchDisplayFrame(wx.Frame):
         t2_ssv_protected:   bool = patches.get(HardwarePatchsetValidation.T2_SSV_PROTECTED, False) is True
         has_root_patches:   bool = self.root_volume_patched or root_volume_dirty
         self.revert_only = not needs_root_patches and not t2_ssv_protected and (bool(self.manifest_metadata) or root_volume_dirty)
-        can_unpatch:        bool = (
-            not patches[HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE]
-            and (needs_root_patches or t2_ssv_protected or self.revert_only)
-            and has_root_patches
-        )
+        revert_applicable:  bool = (needs_root_patches or t2_ssv_protected or self.revert_only) and has_root_patches
+        can_unpatch:        bool = revert_applicable and not patches[HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE]
         if needs_root_patches is False and t2_ssv_protected is False and self.revert_only is False:
             logging.info("This Mac needs no root patches, nothing to revert")
         elif has_root_patches is False:
@@ -264,6 +261,16 @@ class SysPatchDisplayFrame(wx.Frame):
             )
             patch_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
             patch_label.Centre(wx.HORIZONTAL)
+
+            if revert_applicable and can_unpatch is False:
+                # Only SIP keeps a revert from being possible (detect.py '_cant_unpatch')
+                for reason_text, weight in (
+                    ("Cannot revert due to the following reason:", wx.FONTWEIGHT_BOLD),
+                    (HardwarePatchsetValidation.SIP_ENABLED.split("Validation: ")[1], wx.FONTWEIGHT_NORMAL),
+                ):
+                    patch_label = wx.StaticText(frame, label=reason_text, pos=(-1, patch_label.GetPosition().y + patch_label.GetSize().height + 5))
+                    patch_label.SetFont(gui_support.font_factory(13, weight))
+                    patch_label.Centre(wx.HORIZONTAL)
 
         else:
             # Add Label for each patch

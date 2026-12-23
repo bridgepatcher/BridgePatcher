@@ -792,6 +792,15 @@ class HardwarePatchsetDetection:
         return requirements, device_properties
 
 
+    def _required_unpatch_sip_configs(self) -> list[str]:
+        """
+        SIP configurations required to revert root patches
+        """
+        if self._xnu_major >= os_data.big_sur.value:
+            return sip_data.system_integrity_protection.root_patch_sip_big_sur
+        return sip_data.system_integrity_protection.root_patch_sip_mojave
+
+
     def _handle_sip_breakdown(self, requirements: dict, required_sip_configs: list[str]) -> dict:
         """
         Handle SIP breakdown
@@ -865,6 +874,11 @@ class HardwarePatchsetDetection:
                 requires_kernel_debug_kit = True
             if item.required_amfi_level() > highest_amfi_level:
                 highest_amfi_level = item.required_amfi_level()
+
+        # Reverting mounts and blesses the system volume, which needs SIP lowered even
+        # with nothing to install. An empty list would always pass the SIP check.
+        if not required_sip_configs:
+            required_sip_configs = self._required_unpatch_sip_configs()
 
         if self._validation is False:
             if requires_metallib_support_pkg is True:
