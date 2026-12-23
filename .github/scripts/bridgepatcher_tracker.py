@@ -87,16 +87,19 @@ def status_of(entry):
 def name_rule(project, way_off):
     """Why the typosquatting issues list entries that aren't malicious (project: whose name is imitated,
     way_off: how a repository gets off the list)."""
-    return (f"**Why is something listed if it isn't malicious?** Using a name too close to the official name of {project} is "
-            "considered typosquatting, regardless of intent. People can mistake such a repository or website for the "
+    return ("**Why is something listed if it isn't malicious?** Even if nothing malicious is found, registering or using a "
+            f"name too close to the official name of {project} (as a domain, an account or a repository) is considered "
+            "typosquatting, or cybersquatting if it's the exact name, regardless of intent. People can mistake such a repository or website for the "
             "official one, even if its owner means no harm, and what it offers can change at any time. An entry is only "
             "called malicious if it's marked 🐛 or ⛔. Without one of these marks, a listing isn't an accusation, but it "
             f"isn't proof that the content is safe either. {way_off}")
 
 
 def name_only(entry):
-    """What a repository's Status column adds when only its name is the problem: it's online and isn't malicious."""
-    if not status_of(entry).startswith("🟢"):
+    """What the Status column of a repository or website adds when only its name is the problem: it's online and
+    isn't malicious."""
+    status = status_of(entry)
+    if not status.startswith("🟢") or "⛔" in status:
         return ""
     scan = entry.get("malware_scan")
     return " · " + ("no malware found, " if scan and not scan.get("reason") else "") + "listed for its name"

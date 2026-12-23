@@ -1342,9 +1342,11 @@ def render(state, seen, forks_issue=None):
         f"### Websites ({len(sites)})",
     ]
     if sites:
+        # Only its name is the problem: not for a site that's listed for what it belongs to (Impersonation)
+        named = lambda h, e: name_only(e) if ts.squat_type(split_key(h)[0]) else ""
         out += ["| Site | Type | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or e.get('type') or '—'} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += [f"| `{h}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or e.get('type') or '—'} | {e.get('status', '—')}{named(h, e)} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", "🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the host's "
@@ -1361,8 +1363,9 @@ def render(state, seen, forks_issue=None):
     if parked:
         out += ["", f"### Registered lookalike domains without a website yet ({len(parked)})",
                 "Newly registered names that imitate the project, and domains with its exact name, that don't show "
-                "a page about it (yet). They're listed so you recognise them if they go live; being registered "
-                "alone doesn't prove bad intent.", "",
+                "a page about it (yet). They're listed so you recognise them if they go live. Being registered "
+                "alone doesn't prove bad intent, but registering a name too close to the official one is still considered "
+                "typosquatting or cybersquatting (see *Type*). Names without a type are only similar.", "",
                 "| Domain | Type | Status | Belongs to | Noticed |", "|---|---|---|---|---|"]
         out += [f"| `{h}` | {ts.squat_type(h) or '—'} | {e['status']} | {e['owner']} | {e['since']} |" for h, e in sorted(parked.items())]
     if other:
