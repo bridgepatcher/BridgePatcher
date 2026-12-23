@@ -199,7 +199,10 @@ class SysPatchDisplayFrame(wx.Frame):
         # 'available_patchsets' lists every patchset detected for this hardware, including
         # the ones the user deselected in 'Configure Patches' - a deselected patchset still
         # means the Mac needs root patches, so it keeps the button available. When it is
-        # empty, this Mac needs no root patches and there is nothing for a revert to undo.
+        # empty, this Mac needs no root patches and there is nothing for a revert to undo -
+        # unless an older build installed some that this one no longer needs (ex. Modern
+        # Wireless on Sonoma). Only the manifest on the booted system volume proves that,
+        # the copies 'root_volume_patched' also looks for survive a revert.
         #
         # A root volume with a broken seal still counts as revertible even without a
         # manifest: going back to the last sealed snapshot is precisely how that state is
@@ -210,10 +213,10 @@ class SysPatchDisplayFrame(wx.Frame):
         has_root_patches:   bool = self.root_volume_patched or root_volume_dirty
         can_unpatch:        bool = (
             not patches[HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE]
-            and (needs_root_patches or t2_ssv_protected)
+            and (needs_root_patches or t2_ssv_protected or bool(self.manifest_metadata))
             and has_root_patches
         )
-        if needs_root_patches is False and t2_ssv_protected is False:
+        if needs_root_patches is False and t2_ssv_protected is False and not self.manifest_metadata:
             logging.info("This Mac needs no root patches, nothing to revert")
         elif has_root_patches is False:
             logging.info("No root patches installed, nothing to revert")
