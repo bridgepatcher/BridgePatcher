@@ -71,14 +71,17 @@ class BuildSMBIOS:
             self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"] += " -no_compat_check"
 
     def _patch_usb_map(self, map_path, spoofed_model, serial_settings):
-        config = plistlib.load(Path(map_path).open("rb"))
+        with Path(map_path).open("rb") as f:
+            config = plistlib.load(f)
         renames = {"EHC1": "EH01", "EHC2": "EH02", "XHC1": "SHC1"} if serial_settings in ["Moderate", "Advanced"] else {}
         for personality in config["IOKitPersonalities_x86_64"].values():
-            personality["model"] = spoofed_model
+            if personality.get("IOClass") == "AppleUSBHostMergeProperties":
+                personality["model"] = spoofed_model
             name = personality.get("IONameMatch")
             if name in renames:
                 personality["IONameMatch"] = renames[name]
-        plistlib.dump(config, Path(map_path).open("wb"), sort_keys=True)
+        with Path(map_path).open("wb") as f:
+            plistlib.dump(config, f, sort_keys=True)
 
     def set_smbios(self) -> None:
         """
