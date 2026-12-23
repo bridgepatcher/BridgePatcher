@@ -72,9 +72,13 @@ class T1SecurityChip(BaseHardware):
         if self.native_os() is True:
             return {}
 
+        # T1 SEP does not support Kyber key generation (kIOReturnUnsupportedMode /
+        # 0xe00002e6), so both MessageProtection SEP Kyber flags must be off on Tahoe
+        # to keep Tetra ratcheting and inbound IDS services (such as Focus sync) working (#1211).
         tahoe_feature_flags = {
             PatchType.EXECUTE: {
                 "/usr/bin/defaults write /Library/Preferences/FeatureFlags/Domain/MessageProtection.plist KyberInTheSEPRegisteredKeys -dict Enabled -bool false": True,
+                "/usr/bin/defaults write /Library/Preferences/FeatureFlags/Domain/MessageProtection.plist KyberInTheSEPRatchetingKeys -dict Enabled -bool false": True,
             },
         }
 
