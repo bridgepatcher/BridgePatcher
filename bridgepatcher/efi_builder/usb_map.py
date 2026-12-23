@@ -48,6 +48,21 @@ class BuildUSBMap:
             personality.pop("board-id", None)
             personality["model"] = self.model
 
+        if self.model == "MacPro6,1":
+            # Override stock AppleUSBXHCIFL1100 (IOProbeScore=1000) without
+            # IOPCIUseDeviceMapper so AppleVTD does not attach a device mapper
+            # to the soldered FL1100 (1b73:1100). Keep "model" unset because
+            # IOPCIDevice nubs do not publish it.
+            usb_map["IOKitPersonalities_x86_64"]["MacPro6,1-FL1100"] = {
+                "CFBundleIdentifier": "com.apple.driver.usb.AppleUSBXHCIPCI",
+                "IOClass": "AppleUSBXHCIFL1100",
+                "IOPCIPauseCompatible": True,
+                "IOPCIPrimaryMatch": "0x11001b73",
+                "IOPCITunnelCompatible": True,
+                "IOProbeScore": 2000,
+                "IOProviderClass": "IOPCIDevice",
+            }
+
         tahoe_map = copy.deepcopy(usb_map)
         for personality in tahoe_map["IOKitPersonalities_x86_64"].values():
             for port in personality.get("IOProviderMergeProperties", {}).get("ports", {}).values():
