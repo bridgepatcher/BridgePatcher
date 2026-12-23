@@ -7,6 +7,7 @@ import ctypes
 import enum
 import logging
 import math
+import plistlib
 import subprocess
 import os
 import tempfile
@@ -788,6 +789,10 @@ def applescript_icon_clause(icon_path) -> str:
 # without logging anything.
 HDIUTIL_ATTACH_TIMEOUT = 300
 
+# Progressive backoff (30s total) for root LaunchDaemon attaches (e.g. early-boot
+# RunAtLoad jobs where diskarbitrationd / diskimagesiod transiently return EBUSY).
+HDIUTIL_ROOT_RETRY_DELAYS = (2, 4, 6, 8, 10)
+
 
 def _has_quarantine(path: Path) -> bool:
     """Whether 'path' carries com.apple.quarantine (readable without privileges)."""
@@ -834,6 +839,54 @@ def _log_attached_images() -> None:
             logging.info(f"    {line}")
     except Exception as error:
         logging.info(f"- Could not run 'hdiutil info': {error}")
+
+
+def _path_variants(path: Optional[Path]) -> set:
+    """Return both raw and symlink-resolved string forms (e.g. /tmp vs /private/tmp)."""
+    if path is None:
+        return set()
+    variants = {str(path)}
+    try:
+        variants.add(str(path.resolve()))
+    except OSError:
+        pass
+    return variants
+
+
+def _cleanup_failed_attach(shadow_path: Optional[Path], mount_point: Path) -> None:
+    """Detach any partial image bound to this shadow/mountpoint and drop stale shadow state."""
+    shadow_matches = _path_variants(shadow_path)
+    mount_matches = _path_variants(mount_point)
+    try:
+        info = subprocess.run(
+            ["/usr/bin/hdiutil", "info", "-plist"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15
+        )
+        if info.returncode == 0 and info.stdout:
+            data = plistlib.loads(info.stdout)
+            for image in data.get("images", []):
+                entities = image.get("system-entities") or []
+                if not entities:
+                    continue
+                img_shadow = image.get("shadow-path", "")
+                matched = bool(shadow_matches and img_shadow in shadow_matches)
+                if not matched:
+                    matched = any(ent.get("mount-point", "") in mount_matches for ent in entities)
+                if matched:
+                    dev_entry = entities[0].get("dev-entry")
+                    if dev_entry:
+                        subprocess.run(
+                            ["/usr/bin/hdiutil", "detach", dev_entry, "-force"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30
+                        )
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, KeyError, TypeError):
+        pass
+
+    if shadow_path is not None:
+        try:
+            Path(shadow_path).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def mount_dmg(
@@ -903,24 +956,55 @@ def mount_dmg(
     env["LANG"] = "en_US.UTF-8"
     env["AppleLanguages"] = '("en")'
 
-    process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-    try:
-        stdout, _ = process.communicate(input=password.encode() if password else None, timeout=HDIUTIL_ATTACH_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        stdout, _ = process.communicate()
-        logging.error(f"- hdiutil attach did not finish within {HDIUTIL_ATTACH_TIMEOUT} seconds, stopped it")
-        _log_attached_images()
+    def _run_direct_attach():
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        try:
+            out, _ = proc.communicate(input=password.encode() if password else None, timeout=HDIUTIL_ATTACH_TIMEOUT)
+            return proc.returncode, out, False
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, _ = proc.communicate()
+            logging.error(f"- hdiutil attach did not finish within {HDIUTIL_ATTACH_TIMEOUT} seconds, stopped it")
+            _log_attached_images()
+            return 1, out or b"", True
+
+    returncode, stdout, timed_out = _run_direct_attach()
+    if timed_out:
         # A hang is not a privilege problem, so don't escalate it into an elevated retry.
         return subprocess.CompletedProcess(
-            args=cmd, returncode=1, stdout=stdout or b"",
+            args=cmd, returncode=1, stdout=stdout,
             stderr=f"hdiutil attach timed out after {HDIUTIL_ATTACH_TIMEOUT} seconds".encode(),
         )
 
+    # Pre-login root LaunchDaemons (e.g. auto-root-patch-update) can invoke hdiutil
+    # while early-boot diskarbitrationd / diskimagesiod are still settling, returning
+    # transient EBUSY (localized regardless of LC_ALL). Retry with backoff for images
+    # that do not use a user-typed passphrase before giving up.
+    if returncode != 0 and os.geteuid() == 0 and (retry_on_auth_error or password is None):
+        for attempt, delay in enumerate(HDIUTIL_ROOT_RETRY_DELAYS, start=1):
+            logging.info(
+                f"- Root hdiutil attach failed for {Path(dmg_path).name} "
+                f"(exit {returncode}: {stdout.decode(errors='replace').strip()}); "
+                f"retrying in {delay}s ({attempt}/{len(HDIUTIL_ROOT_RETRY_DELAYS)})"
+            )
+            _cleanup_failed_attach(shadow_path, mount_point)
+            time.sleep(delay)
+            returncode, stdout, timed_out = _run_direct_attach()
+            if timed_out:
+                return subprocess.CompletedProcess(
+                    args=cmd, returncode=1, stdout=stdout,
+                    stderr=f"hdiutil attach timed out after {HDIUTIL_ATTACH_TIMEOUT} seconds".encode(),
+                )
+            if returncode == 0:
+                break
+        if returncode != 0:
+            _cleanup_failed_attach(shadow_path, mount_point)
+            _log_attached_images()
+
     # Already root (e.g. pre-login LaunchDaemon): retrying via the helper or
     # Authorization Services cannot elevate further and would attempt a GUI prompt.
-    if process.returncode == 0 or admin_password_prompt is None or os.geteuid() == 0:
-        return subprocess.CompletedProcess(args=cmd, returncode=process.returncode, stdout=stdout)
+    if returncode == 0 or admin_password_prompt is None or os.geteuid() == 0:
+        return subprocess.CompletedProcess(args=cmd, returncode=returncode, stdout=stdout)
 
     # Privilege error patterns across macOS versions / POSIX:
     _privilege_error = (
@@ -933,12 +1017,12 @@ def mount_dmg(
     # DiskImages / CoreFoundation localization may cause non-English error messages
     # on non-English installations. If unprivileged attach failed and we have an admin prompt,
     # retry with elevation rather than aborting due to language differences or unknown error strings.
-    _should_retry = _privilege_error or _auth_error or retry_on_auth_error or (process.returncode != 0 and password is not None)
+    _should_retry = _privilege_error or _auth_error or retry_on_auth_error or (returncode != 0 and password is not None)
     if not _should_retry:
-        return subprocess.CompletedProcess(args=cmd, returncode=process.returncode, stdout=stdout)
+        return subprocess.CompletedProcess(args=cmd, returncode=returncode, stdout=stdout)
 
     logging.info("- Unprivileged hdiutil attach failed, retrying with administrator privileges")
-    logging.info(f"- Unprivileged attempt returned {process.returncode}: {stdout.decode(errors='replace').strip()}")
+    logging.info(f"- Unprivileged attempt returned {returncode}: {stdout.decode(errors='replace').strip()}")
 
     # One elevated shell, so the quarantine removal (re-added: it was lost when the
     # elevation was reworked, though this docstring kept promising it) runs with the

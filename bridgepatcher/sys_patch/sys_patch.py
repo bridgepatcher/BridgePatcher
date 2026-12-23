@@ -67,6 +67,7 @@ from ..support import (
     utilities,
     subprocess_wrapper,
     metallib_handler,
+    reroute_payloads,
     system_lock,
     t2_wifi_firmware,
 )
@@ -1180,6 +1181,9 @@ class PatchSysVolume:
             return
 
         logging.info("- Patcher is capable of patching")
+        if not reroute_payloads.payloads_ready(self.constants):
+            logging.error("- Internal payloads failed to mount, cannot continue with patching!!!")
+            return
         if not PatcherSupportPkgMount(self.constants).mount():
             logging.error("- Critical resources missing, cannot continue with patching!!!")
             return
