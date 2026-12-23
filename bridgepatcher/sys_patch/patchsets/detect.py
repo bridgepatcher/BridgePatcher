@@ -119,6 +119,15 @@ class HardwarePatchsetValidation(StrEnum):
 # volume under the legacy name, count the same (see 'utilities.root_patch_manifest_path()').
 ROOT_VOLUME_MANIFEST: str = constants.ROOT_PATCH_MANIFEST
 
+# Modern Wireless as builds before the rootless wireless kexts installed it: Wi-Fi
+# frameworks on the system volume. Without them, Wi-Fi needs the OpenCore of this build
+# (LegacyWiFiCompat.kext)
+ROOT_MODERN_WIRELESS_KEYS: set = {
+    "Modern Wireless Common",
+    "Modern Wireless Extended",
+    "Modern Wireless", # Written by older fork builds
+}
+
 # Patchsets installed during the network-only first stage of root patching
 # ('_handle_missing_network_connection()'). A manifest recording nothing beyond
 # these must not block the second stage.
@@ -130,9 +139,8 @@ ROOT_VOLUME_MANIFEST: str = constants.ROOT_PATCH_MANIFEST
 WIRELESS_PATCHSET_KEYS: set = {
     "Legacy Wireless",
     "Legacy Wireless Extended",
-    "Modern Wireless Common",
-    "Modern Wireless Extended",
-    "Modern Wireless", # Written by older fork builds
+    "Modern Wireless Coexistence",
+    *ROOT_MODERN_WIRELESS_KEYS,
 }
 
 # Metadata keys written alongside the patchsets.
@@ -765,7 +773,7 @@ class HardwarePatchsetDetection:
             logging.info("Network patches are already applied, requiring network connection")
             return requirements, device_properties
 
-        if not any([key.startswith("Networking:") for key in device_properties.keys()]):
+        if "Networking: Legacy Wireless" not in device_properties:
             logging.info("Network patches are not applicable, requiring network connection")
             return requirements, device_properties
 
@@ -827,6 +835,11 @@ class HardwarePatchsetDetection:
                     continue
                 if item.native_os() is True: # Skip if native OS
                     continue
+            # Nothing to install on Sonoma, wireless works through the OpenCore kexts alone.
+            # Upstream skips it in the second pass, but the Post-Install menu lists the
+            # patchsets before that.
+            if isinstance(item, modern_wireless.ModernWireless) and not item.patches():
+                continue
             present_hardware.append(item)
 
         if self._validation is False:
