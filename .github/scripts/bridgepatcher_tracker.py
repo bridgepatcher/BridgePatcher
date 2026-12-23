@@ -84,6 +84,27 @@ def status_of(entry):
     return f"🐛 malicious ({'; '.join(why)}){rest}"
 
 
+def name_rule(project, way_off):
+    """Why the typosquatting issues list entries that aren't malicious (project: whose name is imitated,
+    way_off: how a repository gets off the list)."""
+    return ("**Why is something listed if it isn't malicious?** Even if nothing malicious is found, registering or using a "
+            f"name too close to the official name of {project} (as a domain, an account or a repository) is considered "
+            "typosquatting, or cybersquatting if it's the exact name, regardless of intent. People can mistake such a repository or website for the "
+            "official one, even if its owner means no harm, and what it offers can change at any time. An entry is only "
+            "called malicious if it's marked 🐛 or ⛔. Without one of these marks, a listing isn't an accusation, but it "
+            f"isn't proof that the content is safe either. {way_off}")
+
+
+def name_only(entry):
+    """What the Status column of a repository or website adds when only its name is the problem: it's online and
+    isn't malicious."""
+    status = status_of(entry)
+    if not status.startswith("🟢") or "⛔" in status:
+        return ""
+    scan = entry.get("malware_scan")
+    return " · " + ("no malware found, " if scan and not scan.get("reason") else "") + "listed for its name"
+
+
 def people(entry):
     """" (by @owner, @author)" after a repository: the people behind it, as
     typosquat_watch.their_authors() found them, mentioned so they're notified. Anything that
@@ -423,6 +444,12 @@ def render(state, other_issue=None, lookalike=False):
             "",
             (f"Malicious forks, impersonations by description and their websites aren't typosquats: they're "
              f"listed in {other}."),
+            "",
+            name_rule("BridgePatcher", "The project's former names (OpenCore Legacy Patcher T2, OCLP-T2) count too. Forks "
+                      "that GitHub shows as forked from BridgePatcher don't: everyone can see where they come from. GitHub "
+                      "shows some older forks of it under another repository, though, so visitors can't see that, and "
+                      "those are listed. Renaming the repository takes it off the list; a copy of this project's code also "
+                      "has to meet its license."),
         ]
     out = intro + [
         "",
@@ -438,7 +465,7 @@ def render(state, other_issue=None, lookalike=False):
     if repos:
         out += ["| Repository | Status | What we found | Rename request | License notice | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(status_of(e), 160)} | {cell(e.get('what'))} "
+        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(status_of(e) + ('' if lookalike else name_only(e)), 160)} | {cell(e.get('what'))} "
                 f"| {cell(e.get('request') or '—', 120)} | {cell(e.get('license') or '—', 120)} "
                 f"| {e['first_seen']} | {e['last_seen']} |"
                 for k, e in sorted(repos.items())]

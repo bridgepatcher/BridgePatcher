@@ -276,8 +276,8 @@ def copied_commit(full, shas):
     return None
 
 
-def shared_history(full, limit=100):
-    """Where a candidate's history meets this project's.
+def shared_history(full, limit=100, original=ORIGINAL):
+    """Where a candidate's history meets this project's (or original's, another repository).
 
     Walks the candidate's newest commits and returns (sha, own) for the newest one
     this repo also has, where `own` is how many commits the candidate added on top
@@ -286,7 +286,7 @@ def shared_history(full, limit=100):
     """
     commits = get(f"/repos/{full}/commits?per_page={limit}") or []
     for own, c in enumerate(commits):
-        if get(f"/repos/{ORIGINAL}/commits/{c['sha']}"):
+        if get(f"/repos/{original}/commits/{c['sha']}"):
             return c["sha"], own
     return None, None
 

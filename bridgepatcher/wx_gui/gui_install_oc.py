@@ -47,6 +47,7 @@ class InstallOCFrame(wx.Frame):
         self.constants: constants.Constants = global_constants
         self.title: str = title
         self.result: bool = False
+        self.shared_windows_esp: bool = False
 
         self.available_disks: dict = None
         self.stock_output = logging.getLogger().handlers[0].stream
@@ -353,14 +354,23 @@ class InstallOCFrame(wx.Frame):
                     self.constants.update_stage = gui_support.AutoUpdateStages.FINISHED
                     gui_t2_wifi.prompt_if_t2_wifi_unstaged(self, self.constants)
                     gui_support.RestartHost(self).restart(
-                        message="OpenCore has finished installing to disk.\n\nWould you like to reboot to apply the new OpenCore build?"
+                        message=self._format_install_complete_message(
+                            "OpenCore has finished installing to disk.",
+                            self.shared_windows_esp,
+                            "Would you like to reboot to apply the new OpenCore build?",
+                        )
                     )
                     return
 
                 self.constants.update_stage = gui_support.AutoUpdateStages.ROOT_PATCHING
                 popup_message = wx.MessageDialog(
                     self,
-                    "OpenCore has finished installing to disk.\n\nWould you like to update your root patches next?", "Success",
+                    self._format_install_complete_message(
+                        "OpenCore has finished installing to disk.",
+                        self.shared_windows_esp,
+                        "Would you like to update your root patches next?",
+                    ),
+                    "Success",
                     wx.YES_NO | wx.YES_DEFAULT
                 )
                 # wx.MessageDialog reports the pressed button through ShowModal()'s
@@ -394,11 +404,21 @@ class InstallOCFrame(wx.Frame):
                     except (OSError, subprocess.TimeoutExpired) as error:
                         logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
                 gui_t2_wifi.prompt_if_t2_wifi_unstaged(self, self.constants)
-                gui_support.RestartHost(self).restart(message="OpenCore has finished installing to disk.\n\nYou will need to restart and hold the Option key and select OpenCore/Boot EFI's option.\n\nWould you like to restart?")
+                gui_support.RestartHost(self).restart(
+                    message=self._format_install_complete_message(
+                        "OpenCore has finished installing to disk.\n\nYou will need to restart and hold the Option key and select OpenCore/Boot EFI's option.",
+                        self.shared_windows_esp,
+                        "Would you like to restart?",
+                    )
+                )
             else:
                 popup_message = wx.MessageDialog(
                     self,
-                    f"OpenCore has finished installing to disk.\n\nYou can eject the drive, insert it into the {self.constants.custom_model}, restart, hold the Option key and select OpenCore/Boot EFI's option.", "Success",
+                    self._format_install_complete_message(
+                        f"OpenCore has finished installing to disk.\n\nYou can eject the drive, insert it into the {self.constants.custom_model}, restart, hold the Option key and select OpenCore/Boot EFI's option.",
+                        self.shared_windows_esp,
+                    ),
+                    "Success",
                     wx.OK
                 )
                 popup_message.ShowModal()
@@ -504,12 +524,15 @@ class InstallOCFrame(wx.Frame):
         logger.addHandler(my_handler)
 
         try:
+            self.shared_windows_esp = False
             # FIX: Capture the boolean return value from the backend.
             # Do not assume execution was successful just because no unhandled exception crashed Python.
-            install_success = install.tui_disk_installation(self.constants).install_opencore(partition)
+            installer = install.tui_disk_installation(self.constants)
+            install_success = installer.install_opencore(partition)
 
             if install_success:
                 self.result = True
+                self.shared_windows_esp = installer.last_install_shared_windows_esp
                 logging.info("OpenCore transfer complete")
             else:
                 self.result = False
@@ -523,6 +546,15 @@ class InstallOCFrame(wx.Frame):
         finally:
             if my_handler in logger.handlers:
                 logger.removeHandler(my_handler)
+
+    @staticmethod
+    def _format_install_complete_message(base_message: str, shared_windows_esp: bool, trailing_prompt: str = "") -> str:
+        parts = [base_message]
+        if shared_windows_esp:
+            parts.append(install.WINDOWS_SHARED_ESP_NOTE)
+        if trailing_prompt:
+            parts.append(trailing_prompt)
+        return "\n\n".join(parts)
 
     @staticmethod
     def _destroy_dialog(dialog: wx.Dialog) -> None:

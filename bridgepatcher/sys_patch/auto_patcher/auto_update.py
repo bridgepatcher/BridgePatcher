@@ -351,11 +351,15 @@ class AutomaticUpdates:
     # OpenCore
     # ------------------------------------------------------------------
 
-    def _wait_for_payloads(self) -> None:
+    def _wait_for_payloads(self) -> bool:
         thread = reroute_payloads.ensure_payloads_mounted(self.constants)
         if thread.is_alive():
             logging.info("- Waiting for payloads to be mounted")
             thread.join()
+        if not reroute_payloads.payloads_ready(self.constants):
+            logging.error("- Internal payloads failed to mount; aborting before touching payloads or app bundle")
+            return False
+        return True
 
 
     def _diskutil_info(self, identifier: str) -> dict:
@@ -539,7 +543,8 @@ class AutomaticUpdates:
         if not partition:
             return self._opencore_not_updated("Could not find the partition OpenCore booted from")
 
-        self._wait_for_payloads()
+        if not self._wait_for_payloads():
+            return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
 
         logging.info(f"- Updating OpenCore automatically ({self.constants.computer.booted_patcher_version} -> {self.constants.patcher_version}) on {partition}")
         try:
@@ -736,7 +741,8 @@ class AutomaticUpdates:
         ]
         if missing:
             # Downloads land in the payloads overlay (constants.kdk_download_path, ...)
-            self._wait_for_payloads()
+            if not self._wait_for_payloads():
+                return "Failed to mount BridgePatcher's internal payloads."
             self._progress(f"Downloading {' and '.join(missing)} for the root patch update. This can take a while.")
 
         if properties.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_MISSING) is True:
@@ -1180,7 +1186,9 @@ class AutomaticUpdates:
             self._finish(state, Stage.FAILED, "The system volume still has root patches, the revert did not take effect.")
             return
 
-        self._wait_for_payloads()
+        if not self._wait_for_payloads():
+            self._finish(state, Stage.FAILED, f"Failed to mount internal payloads, see {DAEMON_LOG}.")
+            return
 
         detection = HardwarePatchsetDetection(self.constants)
 
