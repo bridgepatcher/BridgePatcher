@@ -961,6 +961,8 @@ def scan_copycat_sites(found_repos):
             "owner": site_owner(host, r.get("ips") or None),
             "report": report_info(host, r.get("ips") or None),
             "login": ts.github_owner(host, repo),  # mentioned in the table (see to_mention())
+            # What it is when its address alone doesn't say so, as in the BridgePatcher tracker issue
+            "type": "" if (found_repos.get(repo) or {}).get("own_fork") else "Impersonation",
         }
     return found
 
@@ -1342,12 +1344,15 @@ def render(state, seen, forks_issue=None):
     if sites:
         out += ["| Site | Type | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or '—'} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += [f"| `{h}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or e.get('type') or '—'} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", "🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the host's "
                     "standard one. A site is deployed there, passes for offline, and can switch to real content "
                     "at any moment."]
+        if any(e.get("type") == "Impersonation" and not ts.squat_type(split_key(h)[0]) for h, e in sites.items()):
+            out += ["", "*Impersonation*: the domain itself doesn't imitate the name, but the website belongs to a repository "
+                    "listed here or is a known impersonation site."]
         if any(mentioned(state, e) for e in sites.values()):
             out += ["", SITE_MENTION_NOTE]
     else:
