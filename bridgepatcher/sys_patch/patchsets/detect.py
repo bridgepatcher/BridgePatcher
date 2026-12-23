@@ -234,6 +234,24 @@ def set_disabled_patchsets(patchsets: list[str]) -> bool:
     return global_settings.GlobalEnviromentSettings().write_property(DISABLED_PATCHSETS_KEY, cleaned)
 
 
+def get_patchsets_kept_by_pairing(disabled_patchsets: list[str], paired_patchsets: dict[str, list[str]]) -> list[str]:
+    """
+    Deselected iGPU patchsets that are installed anyway, as the patchset of a dGPU
+    they are paired with is still selected
+
+    Deselecting both halves is allowed, so graphics patches that break booting can
+    still be skipped altogether.
+
+    Parameters:
+        disabled_patchsets (list): Patchsets the user opted out of
+        paired_patchsets   (dict): 'HardwarePatchsetDetection.paired_patchsets'
+    """
+    return [
+        igpu for igpu, dgpus in paired_patchsets.items()
+        if igpu in disabled_patchsets and any(dgpu not in disabled_patchsets for dgpu in dgpus)
+    ]
+
+
 class HardwarePatchsetDetection:
 
     def __init__(self, constants: constants.Constants,
@@ -263,11 +281,14 @@ class HardwarePatchsetDetection:
         # - every patchset applicable to this host, including deselected ones
         # - the ones the user deselected
         # - the ones that cannot be deselected (BaseHardware.required())
+        # - iGPU patchsets that cannot be deselected on their own, with the dGPU
+        #   patchsets they are paired with (#1227)
         # - which of them the root volume manifest already records (#387), plus the
         #   manifest's metadata (version, date, commit URL)
         self.available_patchsets:   list[str] = []
         self.disabled_patchsets:    list[str] = []
         self.required_patchsets:    list[str] = []
+        self.paired_patchsets:      dict[str, list[str]] = {}
         self.installed_patchsets:   list[str] = []
         self.uninstalled_patchsets: list[str] = []
         self.manifest_metadata:     dict      = {}
@@ -304,6 +325,12 @@ class HardwarePatchsetDetection:
             t1_security.T1SecurityChip,
             usb11.USB11Controller,
         ]
+
+        # Non-Metal iGPUs found next to a non-Metal dGPU, see '_detect_paired_patchsets()'
+        self._non_metal_igpu_variants = (
+            intel_iron_lake.IntelIronLake,
+            intel_sandy_bridge.IntelSandyBridge,
+        )
 
         self.device_properties = None
         self.patches           = None
@@ -632,19 +659,51 @@ class HardwarePatchsetDetection:
         return present_hardware
 
 
+    def _detect_paired_patchsets(self, present_hardware: list[BaseHardware]) -> dict[str, list[str]]:
+        """
+        Pair non-Metal iGPU patchsets with the non-Metal dGPU patchsets of this host
+
+        With only the dGPU patched, the iGPU falls back to IONDRVFramebuffer and the
+        dGPU hangs on wake (#1227, iMac12,1 with Sandy Bridge and TeraScale 2).
+
+        An iGPU disabled in OpenCore has its class-code set to 0xFFFFFFFF and is never
+        present here, so it is not paired.
+        """
+        igpus = []
+        dgpus = []
+        for hardware in present_hardware:
+            hardware: BaseHardware
+            if hardware.hardware_variant_graphics_subclass() != HardwareVariantGraphicsSubclass.NON_METAL_GRAPHICS:
+                continue
+            if isinstance(hardware, self._non_metal_igpu_variants):
+                igpus.append(hardware.name())
+            else:
+                dgpus.append(hardware.name())
+
+        if not dgpus:
+            return {}
+
+        return {igpu: list(dgpus) for igpu in igpus}
+
+
     def _is_disabled(self, hardware: BaseHardware) -> bool:
         """
         Whether the user opted out of this patchset
 
         Patchsets marked as required (BaseHardware.required()) are never skipped, no
         matter what the settings file says (it is hand editable, and the auto patcher
-        comes through here as well).
+        comes through here as well). The same goes for iGPU patchsets whose paired
+        dGPU patchset is still selected.
         """
         if hardware.name() not in self._disabled_patchsets:
             return False
 
         if hardware.required() is True:
             logging.warning(f"Ignoring deselection of required patchset: {hardware.name()}")
+            return False
+
+        if hardware.name() in get_patchsets_kept_by_pairing(self._disabled_patchsets, self.paired_patchsets):
+            logging.warning(f"Ignoring deselection of {hardware.name()}, needed by: {', '.join(self.paired_patchsets[hardware.name()])}")
             return False
 
         return True
@@ -659,6 +718,7 @@ class HardwarePatchsetDetection:
         """
         self.available_patchsets = [hardware.name() for hardware in present_hardware]
         self.required_patchsets  = [hardware.name() for hardware in present_hardware if hardware.required() is True]
+        self.paired_patchsets    = self._detect_paired_patchsets(present_hardware)
 
         if not self._disabled_patchsets:
             return present_hardware
