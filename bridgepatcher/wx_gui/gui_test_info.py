@@ -191,7 +191,8 @@ ANALYSIS & OPERATION OF WI-FI AND AUDIO ON MACOS TAHOE
    • In OpenCore EFI (Kernel -> Block): The native driver
      'com.apple.iokit.IOSkywalkFamily' is blocked.
    • In OpenCore EFI (Kernel -> Add): The following are injected:
-     - 'IOSkywalkFamily.kext' (v1.2.0)
+     - 'LegacyWiFiCompat.kext' (v1.0.0)
+     - 'IOSkywalkFamily.kext' (v1.2.1)
      - 'IO80211FamilyLegacy.kext' (and plugin 'AirPortBrcmNIC.kext')
      - 'AirportBrcmFixup.kext' (with 'brcmfx-country=IT')
      - 'AMFIPass.kext'
@@ -200,6 +201,6 @@ ANALYSIS & OPERATION OF WI-FI AND AUDIO ON MACOS TAHOE
        network daemons 'wifip2pd' and the Tahoe kernel.
      - 'amfi=0x80': Allows execution of modified network services.
    • Root Patcher Side: After the first boot, 'Install drivers and patches'
-     applies the 'ModernWireless' patchset which merges 'IO80211.framework' and
-     'WiFiPeerToPeer.framework' into the root volume.
+     applies the 'ModernWireless' patchset which installs the 'legacycoexd'
+     daemon for Wi-Fi/Bluetooth coexistence. Wi-Fi itself needs no root patches.
 """
