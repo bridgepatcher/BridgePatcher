@@ -37,7 +37,7 @@ import lookalike_malware  # noqa: E402
 import lookalike_triage as triage  # noqa: E402
 import malicious_forks  # noqa: E402
 import typosquat_sites as ts  # noqa: E402
-from bridgepatcher_tracker import status_of  # noqa: E402
+from bridgepatcher_tracker import name_only, name_rule, status_of  # noqa: E402
 from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, looks_like,  # noqa: E402
                              non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
                              says_unofficial, shared_history, shipped_version, summary, variants, version_jump, version_key)
@@ -1328,6 +1328,9 @@ def render(state, seen, forks_issue=None):
         (f"Forks of {PROJECT} aren't typosquats: they have the name every fork gets. The few that are malicious "
          f"or misleading are listed in {issue_link(forks_issue, FORK_LABEL)}."),
         "",
+        name_rule(PROJECT, "Renaming a repository, or adding a clear notice to its README that it isn't affiliated with "
+                  f"{PROJECT}, takes it off the list unless it's malicious."),
+        "",
         "**Official sources**",
         OFFICIAL_SOURCES or f"- https://github.com/{UPSTREAM}",
         "",
@@ -1381,7 +1384,7 @@ def render(state, seen, forks_issue=None):
     if repos:
         out += ["| Repository | Status | Belongs to | Why it's listed | First seen | Last seen |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| `{r}`{mentioned(state, e)} | {entry_status(e) or '—'} | {e.get('owner', '—')} | {e['reasons']} "
+        out += [f"| `{r}`{mentioned(state, e)} | {entry_status(e) or '—'}{name_only(e)} | {e.get('owner', '—')} | {e['reasons']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for r, e in sorted(repos.items())]
         if any(is_malicious(e) for e in repos.values()):
             out += ["", ("🐛 *Malicious*: malware was found in its code or latest release, or its releases hide "
@@ -1410,11 +1413,13 @@ def render(state, seen, forks_issue=None):
                 f"| {e['last_seen']} |" for r, e in sorted(spam.items())]
     ours = own_forks(state, seen)
     if ours:
-        out += ["", f"<details><summary>Not typosquats: forks of BridgePatcher under its former name ({len(ours)})</summary>", "",
+        out += ["", f"<details><summary>Harmless forks of BridgePatcher under its former name ({len(ours)})</summary>", "",
                 "These are ordinary forks of BridgePatcher. They have its former name because the project had that name "
                 "when they were forked. GitHub no longer shows them as forks of BridgePatcher but of another repository, "
                 "which is why they used to be listed above. Their commits show where they come from: they contain "
                 "BridgePatcher's own history. They publish no installers, and nothing malicious was found in them. "
+                "Their name still counts as typosquatting, regardless of intent, because it's too close to the official "
+                f"one, so they're also listed in BridgePatcher's own issue (label `{BP_LABEL}`). "
                 "They aren't updated by this project, though, so get BridgePatcher from the official source above. "
                 "They're checked on every run and listed above if that changes.", "",
                 "| Repository | Status | Belongs to | What it contains |", "|---|---|---|---|"]
