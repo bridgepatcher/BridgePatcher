@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from ... import constants
 from ...datasets import patcher_support_pkg_data
-from ...support import subprocess_wrapper, network_handler
+from ...support import subprocess_wrapper, network_handler, reroute_payloads
 
 
 # Fixed passphrase Universal-Binaries.dmg is built with. Not a secret: it ships with
@@ -313,6 +313,9 @@ class PatcherSupportPkgMount:
         return False
 
     def mount(self) -> bool:
+        if reroute_payloads.payloads_in_app_bundle(self.constants):
+            logging.error("- Internal payloads are not mounted; refusing to mount Universal-Binaries inside the signed app bundle")
+            return False
         if self._resources_already_available():
             return True
         return self._mount_universal_binaries_dmg() and self._mount_dortania_internal_resources_dmg()

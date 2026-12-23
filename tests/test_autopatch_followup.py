@@ -1,6 +1,7 @@
 import importlib
 import importlib.util
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,7 @@ def _install_platform_stubs():
         "py_sip_xnu",
         "requests",
         "requests.adapters",
+        "urllib3",
     ):
         if mod_name not in sys.modules and not _module_available(mod_name):
             stubs[mod_name] = _StubModule(mod_name)
@@ -228,18 +230,23 @@ class TestMountDmgRootGuard(unittest.TestCase):
 
         with tempfile.NamedTemporaryFile(suffix=".dmg") as dmg, \
              tempfile.TemporaryDirectory() as mount_root:
+            shadow = Path(mount_root) / "payloads_overlay"
             fake_proc = mock.MagicMock()
             fake_proc.returncode = 1
             fake_proc.communicate.return_value = (b"hdiutil: attach failed - Resource busy\n", None)
 
             with mock.patch.object(sw.os, "geteuid", return_value=0), \
                  mock.patch.object(sw, "_clear_quarantine_unprivileged"), \
-                 mock.patch.object(sw.subprocess, "Popen", return_value=fake_proc), \
+                 mock.patch.object(sw.subprocess, "Popen", return_value=fake_proc) as mock_popen, \
+                 mock.patch.object(sw, "_cleanup_failed_attach") as mock_cleanup, \
+                 mock.patch.object(sw, "_log_attached_images") as mock_log_imgs, \
+                 mock.patch.object(sw.time, "sleep") as mock_sleep, \
                  mock.patch.object(sw, "_mount_dmg_via_privileged_helper") as mock_helper, \
                  mock.patch.object(sw, "_run_via_authorization_services") as mock_auth:
                 res = sw.mount_dmg(
                     Path(dmg.name),
                     Path(mount_root) / "mnt",
+                    shadow_path=shadow,
                     password="password",
                     admin_password_prompt="Needs admin",
                     retry_on_auth_error=True,
@@ -247,8 +254,136 @@ class TestMountDmgRootGuard(unittest.TestCase):
 
             self.assertEqual(res.returncode, 1)
             self.assertIn(b"Resource busy", res.stdout)
+            self.assertEqual(mock_popen.call_count, 1 + len(sw.HDIUTIL_ROOT_RETRY_DELAYS))
+            self.assertEqual(
+                [c.args[0] for c in mock_sleep.call_args_list],
+                list(sw.HDIUTIL_ROOT_RETRY_DELAYS),
+            )
+            self.assertEqual(mock_cleanup.call_count, 1 + len(sw.HDIUTIL_ROOT_RETRY_DELAYS))
+            mock_log_imgs.assert_called_once()
             mock_helper.assert_not_called()
             mock_auth.assert_not_called()
+
+    def test_root_process_retries_localized_ebusy_and_succeeds(self):
+        sw = importlib.import_module("bridgepatcher.support.subprocess_wrapper")
+
+        with tempfile.NamedTemporaryFile(suffix=".dmg") as dmg, \
+             tempfile.TemporaryDirectory() as mount_root:
+            shadow = Path(mount_root) / "payloads_overlay"
+            shadow.write_bytes(b"partial")
+
+            fail_proc = mock.MagicMock()
+            fail_proc.returncode = 1
+            fail_proc.communicate.return_value = ("hdiutil: attach failed - Ressource occupée\n".encode("utf-8"), None)
+            ok_proc = mock.MagicMock()
+            ok_proc.returncode = 0
+            ok_proc.communicate.return_value = (b"/dev/disk5\t/tmp/mnt\n", None)
+
+            with mock.patch.object(sw.os, "geteuid", return_value=0), \
+                 mock.patch.object(sw, "_clear_quarantine_unprivileged"), \
+                 mock.patch.object(sw.subprocess, "Popen", side_effect=[fail_proc, fail_proc, ok_proc]) as mock_popen, \
+                 mock.patch.object(sw.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=b"")), \
+                 mock.patch.object(sw, "_log_attached_images") as mock_log_imgs, \
+                 mock.patch.object(sw.time, "sleep") as mock_sleep, \
+                 mock.patch.object(sw, "_mount_dmg_via_privileged_helper") as mock_helper, \
+                 mock.patch.object(sw, "_run_via_authorization_services") as mock_auth:
+                res = sw.mount_dmg(
+                    Path(dmg.name),
+                    Path(mount_root) / "mnt",
+                    shadow_path=shadow,
+                    password="password",
+                    admin_password_prompt="Needs admin",
+                    retry_on_auth_error=True,
+                )
+
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(mock_popen.call_count, 3)
+            self.assertEqual(
+                [c.args[0] for c in mock_sleep.call_args_list],
+                list(sw.HDIUTIL_ROOT_RETRY_DELAYS[:2]),
+            )
+            self.assertFalse(shadow.exists())
+            mock_log_imgs.assert_not_called()
+            mock_helper.assert_not_called()
+            mock_auth.assert_not_called()
+
+    def test_root_process_does_not_retry_user_supplied_password_or_timeout(self):
+        sw = importlib.import_module("bridgepatcher.support.subprocess_wrapper")
+
+        with tempfile.NamedTemporaryFile(suffix=".dmg") as dmg, \
+             tempfile.TemporaryDirectory() as mount_root:
+            auth_fail = mock.MagicMock()
+            auth_fail.returncode = 1
+            auth_fail.communicate.return_value = (b"hdiutil: attach failed - Authentication error\n", None)
+
+            with mock.patch.object(sw.os, "geteuid", return_value=0), \
+                 mock.patch.object(sw, "_clear_quarantine_unprivileged"), \
+                 mock.patch.object(sw.subprocess, "Popen", return_value=auth_fail) as mock_popen, \
+                 mock.patch.object(sw.time, "sleep") as mock_sleep:
+                res = sw.mount_dmg(
+                    Path(dmg.name),
+                    Path(mount_root) / "mnt",
+                    password="user-entered-key",
+                    retry_on_auth_error=False,
+                )
+
+            self.assertEqual(res.returncode, 1)
+            mock_popen.assert_called_once()
+            mock_sleep.assert_not_called()
+
+            hung_proc = mock.MagicMock()
+            hung_proc.communicate.side_effect = [
+                subprocess.TimeoutExpired(cmd="hdiutil", timeout=sw.HDIUTIL_ATTACH_TIMEOUT),
+                (b"", None),
+            ]
+            with mock.patch.object(sw.os, "geteuid", return_value=0), \
+                 mock.patch.object(sw, "_clear_quarantine_unprivileged"), \
+                 mock.patch.object(sw, "_log_attached_images"), \
+                 mock.patch.object(sw.subprocess, "Popen", return_value=hung_proc) as mock_popen_to, \
+                 mock.patch.object(sw.time, "sleep") as mock_sleep_to:
+                res_to = sw.mount_dmg(
+                    Path(dmg.name),
+                    Path(mount_root) / "mnt",
+                    password="password",
+                    retry_on_auth_error=True,
+                )
+
+            self.assertEqual(res_to.returncode, 1)
+            self.assertIn(b"timed out", res_to.stderr)
+            mock_popen_to.assert_called_once()
+            mock_sleep_to.assert_not_called()
+
+    def test_cleanup_failed_attach_detaches_matching_shadow_and_unlinks(self):
+        sw = importlib.import_module("bridgepatcher.support.subprocess_wrapper")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shadow = Path(tmp) / "payloads_overlay"
+            mount_pt = Path(tmp) / "payloads"
+            shadow.write_bytes(b"stale")
+            info_plist = plistlib.dumps({
+                "images": [
+                    {
+                        "image-path": "/app/payloads.dmg",
+                        "shadow-path": str(shadow.resolve()),
+                        "system-entities": [{"dev-entry": "/dev/disk9"}],
+                    },
+                    {
+                        "image-path": "/other/unrelated.dmg",
+                        "shadow-path": "/tmp/other_overlay",
+                        "system-entities": [{"dev-entry": "/dev/disk4"}],
+                    },
+                ]
+            })
+            run_results = [
+                subprocess.CompletedProcess(args=["hdiutil"], returncode=0, stdout=info_plist),
+                subprocess.CompletedProcess(args=["hdiutil"], returncode=0, stdout=b""),
+            ]
+            with mock.patch.object(sw.subprocess, "run", side_effect=run_results) as mock_run:
+                sw._cleanup_failed_attach(shadow, mount_pt)
+
+            self.assertFalse(shadow.exists())
+            self.assertEqual(mock_run.call_count, 2)
+            self.assertEqual(mock_run.call_args_list[1].args[0], ["/usr/bin/hdiutil", "detach", "/dev/disk9", "-force"])
 
     def test_unprivileged_process_still_escalates_on_permission_denied(self):
         sw = importlib.import_module("bridgepatcher.support.subprocess_wrapper")
@@ -357,6 +492,160 @@ class TestOpenRootPatcherEntryPoint(unittest.TestCase):
         mock_end.assert_called_once_with(modal)
         self.assertIsNone(frame.frame_modal)
         event.Skip.assert_called_once()
+
+
+class TestPayloadMountGuards(unittest.TestCase):
+    def _make_constants(self, tmp: Path, *, compiled: bool = True, mounted: bool = False):
+        bundle_frameworks = tmp / "BridgePatcher.app" / "Contents" / "Frameworks"
+        bundle_frameworks.mkdir(parents=True, exist_ok=True)
+        c = types.SimpleNamespace(
+            wxpython_variant=True,
+            launcher_script=None if compiled else str(tmp / "BridgePatcher-GUI.command"),
+            original_path=bundle_frameworks,
+            current_path=bundle_frameworks,
+            payload_path=bundle_frameworks / "payloads",
+            payload_path_dmg=bundle_frameworks / "payloads.dmg",
+            payload_local_binaries_root_path_dmg=bundle_frameworks / "Universal-Binaries.dmg",
+            app_icon_path=tmp / "icon.icns",
+            patcher_support_pkg_version="2.0.10",
+            unpack_thread=None,
+            computer=types.SimpleNamespace(real_model="MacBookPro8,1", booted_patcher_version="4.0.0.2016000"),
+            booted_oc_disk="disk0s1",
+            patcher_version="4.0.0.2018000",
+            custom_model=None,
+            host_is_hackintosh=False,
+            detected_os=25,
+            root_patcher_succeeded=False,
+        )
+        if mounted:
+            tmp_mount = tmp / "mounted"
+            (tmp_mount / "payloads" / "Kexts").mkdir(parents=True, exist_ok=True)
+            c.current_path = tmp_mount
+            c.payload_path = tmp_mount / "payloads"
+        c.payload_kexts_path = c.payload_path / "Kexts"
+        c.payload_local_binaries_root_path = c.payload_path / "Universal-Binaries"
+        return c
+
+    def test_payloads_ready_distinguishes_source_mounted_and_failed_bundle(self):
+        rp = importlib.import_module("bridgepatcher.support.reroute_payloads")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_c = self._make_constants(root / "src", compiled=False, mounted=False)
+            self.assertFalse(rp.payloads_in_app_bundle(src_c))
+            self.assertTrue(rp.payloads_ready(src_c))
+
+            failed_c = self._make_constants(root / "failed", compiled=True, mounted=False)
+            self.assertTrue(rp.payloads_in_app_bundle(failed_c))
+            self.assertFalse(rp.payloads_ready(failed_c))
+
+            ok_c = self._make_constants(root / "ok", compiled=True, mounted=True)
+            self.assertFalse(rp.payloads_in_app_bundle(ok_c))
+            self.assertTrue(rp.payloads_ready(ok_c))
+
+    def test_route_payload_disk_image_cleans_up_temp_dir_on_mount_failure(self):
+        rp = importlib.import_module("bridgepatcher.support.reroute_payloads")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_constants(Path(tmp), compiled=True, mounted=False)
+            fail_res = subprocess.CompletedProcess(args=["hdiutil"], returncode=1, stdout=b"Resource busy\n")
+            with mock.patch.object(rp.subprocess_wrapper, "mount_dmg", return_value=fail_res), \
+                 mock.patch.object(rp.subprocess_wrapper, "log"), \
+                 mock.patch.object(rp.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=b"")), \
+                 mock.patch.object(rp.atexit, "register") as mock_atexit:
+                router = rp.RoutePayloadDiskImage(c)
+
+            mock_atexit.assert_not_called()
+            self.assertFalse(Path(router.temp_dir.name).exists())
+            self.assertTrue(rp.payloads_in_app_bundle(c))
+            self.assertFalse(rp.payloads_ready(c))
+
+    def test_dmg_mount_refuses_to_mount_inside_signed_app_bundle(self):
+        dmg_mod = importlib.import_module("bridgepatcher.sys_patch.utilities.dmg_mount")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_constants(Path(tmp), compiled=True, mounted=False)
+            mounter = dmg_mod.PatcherSupportPkgMount(c)
+            with mock.patch.object(mounter, "_mount_universal_binaries_dmg") as mock_mount_ub:
+                self.assertFalse(mounter.mount())
+
+            mock_mount_ub.assert_not_called()
+            self.assertFalse(c.payload_path.exists())
+
+    def test_boot_daemon_aborts_cleanly_when_payloads_failed_to_mount(self):
+        au = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.auto_update")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_constants(Path(tmp), compiled=True, mounted=False)
+            updater = au.AutomaticUpdates.__new__(au.AutomaticUpdates)
+            updater.constants = c
+            updater._finish = mock.MagicMock()
+            updater._check_state_still_valid = mock.MagicMock(return_value="")
+
+            done_thread = mock.MagicMock()
+            done_thread.is_alive.return_value = False
+            state = {"Attempts": 1, "Patchsets": ["Non-Metal Common"]}
+
+            with mock.patch.object(au, "auto_root_patch_updates_enabled", return_value=True), \
+                 mock.patch.object(au.utilities, "check_seal", return_value=True), \
+                 mock.patch.object(au.reroute_payloads, "ensure_payloads_mounted", return_value=done_thread), \
+                 mock.patch.object(au, "HardwarePatchsetDetection") as mock_detect:
+                updater._patch_from_boot_daemon(state)
+
+            mock_detect.assert_not_called()
+            updater._finish.assert_called_once()
+            self.assertEqual(updater._finish.call_args.args[1], au.Stage.FAILED)
+            self.assertIn("internal payloads", updater._finish.call_args.args[2])
+
+    def test_update_opencore_and_dependency_download_abort_without_payloads(self):
+        au = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.auto_update")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_constants(Path(tmp), compiled=True, mounted=False)
+            updater = au.AutomaticUpdates.__new__(au.AutomaticUpdates)
+            updater.constants = c
+            updater._opencore_not_updated = mock.MagicMock(return_value=False)
+            updater._progress = mock.MagicMock()
+            updater._install_kdk = mock.MagicMock()
+
+            done_thread = mock.MagicMock()
+            done_thread.is_alive.return_value = False
+
+            with mock.patch.object(au, "auto_opencore_updates_enabled", return_value=True), \
+                 mock.patch.object(au.global_settings, "GlobalEnviromentSettings") as mock_settings, \
+                 mock.patch("bridgepatcher.wx_gui.gui_support.CheckProperties") as mock_props, \
+                 mock.patch.object(au.reroute_payloads, "ensure_payloads_mounted", return_value=done_thread), \
+                 mock.patch("bridgepatcher.efi_builder.build.BuildOpenCore") as mock_build:
+                mock_settings.return_value.read_property.return_value = None
+                mock_props.return_value.host_can_build.return_value = True
+                self.assertFalse(updater.update_opencore())
+
+            mock_build.assert_not_called()
+            updater._opencore_not_updated.assert_called_once()
+            self.assertIn("internal payloads", updater._opencore_not_updated.call_args.args[0])
+
+            detection = types.SimpleNamespace(
+                device_properties={au.HardwarePatchsetSettings.KERNEL_DEBUG_KIT_MISSING: True}
+            )
+            with mock.patch.object(au.reroute_payloads, "ensure_payloads_mounted", return_value=done_thread):
+                err = updater.prepare_offline_resources(detection)
+
+            self.assertIn("internal payloads", err)
+            updater._install_kdk.assert_not_called()
+
+    def test_sys_patch_aborts_before_dmg_mount_when_payloads_not_ready(self):
+        sp = importlib.import_module("bridgepatcher.sys_patch.sys_patch")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_constants(Path(tmp), compiled=True, mounted=False)
+            patcher = sp.PatchSysVolume.__new__(sp.PatchSysVolume)
+            patcher.constants = c
+            patcher.model = "MacBookPro8,1"
+
+            fake_detect = mock.MagicMock()
+            fake_detect.device_properties = {}
+            fake_detect.patches = {"Non-Metal Common": {}}
+            fake_detect.can_patch = True
+
+            with mock.patch.object(sp, "HardwarePatchsetDetection", return_value=fake_detect), \
+                 mock.patch.object(sp, "PatcherSupportPkgMount") as mock_mount:
+                patcher._start_patch()
+
+            mock_mount.assert_not_called()
 
 
 class TestLauncherNonInteractiveCrashExit(unittest.TestCase):

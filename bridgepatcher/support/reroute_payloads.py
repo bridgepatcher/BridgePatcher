@@ -21,6 +21,33 @@ from .. import constants
 _unpack_lock = threading.Lock()
 
 
+def payloads_in_app_bundle(global_constants: constants.Constants) -> bool:
+    """
+    Whether a compiled app build still has payload_path pointing inside its own
+    signed app bundle (i.e. payloads.dmg has not been mounted to a temp overlay).
+    """
+    if global_constants.wxpython_variant is not True or global_constants.launcher_script:
+        return False
+    bundle_payloads = Path(global_constants.original_path) / "payloads"
+    current_payloads = Path(global_constants.payload_path)
+    try:
+        return current_payloads.resolve() == bundle_payloads.resolve()
+    except OSError:
+        return current_payloads == bundle_payloads
+
+
+def payloads_ready(global_constants: constants.Constants) -> bool:
+    """
+    Whether internal payloads are available (source tree directly, or a mounted
+    payloads.dmg outside the signed app bundle for compiled builds).
+    """
+    if global_constants.wxpython_variant is not True or global_constants.launcher_script:
+        return True
+    if payloads_in_app_bundle(global_constants):
+        return False
+    return Path(global_constants.payload_kexts_path).exists()
+
+
 def ensure_payloads_mounted(global_constants: constants.Constants) -> threading.Thread:
     """
     Start the background payload DMG mount once if it has not been started yet.
@@ -76,6 +103,7 @@ class RoutePayloadDiskImage:
             else:
                 logging.info("Failed to mount payloads.dmg")
                 subprocess_wrapper.log(output)
+                self._unmount_and_cleanup_tmp_dir()
 
 
     def _unmount_and_cleanup_tmp_dir(self) -> None:
@@ -122,25 +150,43 @@ class RoutePayloadDiskImage:
             unmount_all_active (bool): If True, unmount all active DMGs, otherwise only unmount our own DMG
         """
 
-        dmg_info = subprocess.run(["/usr/bin/hdiutil", "info", "-plist"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        dmg_info = plistlib.loads(dmg_info.stdout)
+        try:
+            dmg_info_proc = subprocess.run(
+                ["/usr/bin/hdiutil", "info", "-plist"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15
+            )
+            if dmg_info_proc.returncode != 0 or not dmg_info_proc.stdout:
+                return
+            dmg_info = plistlib.loads(dmg_info_proc.stdout)
+        except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException) as e:
+            logging.warning(f"Failed to query attached disk images: {e}")
+            return
 
+        temp_dir_variants = {self.temp_dir.name}
+        try:
+            temp_dir_variants.add(str(Path(self.temp_dir.name).resolve()))
+        except OSError:
+            pass
 
         for variant in ["DortaniaInternalResources.dmg", "Universal-Binaries.dmg", "payloads.dmg"]:
-            for image in dmg_info["images"]:
-                if image["image-path"].endswith(variant):
-                    if unmount_all_active is False:
-                        # Check that only our personal payloads.dmg is unmounted
-                        if "shadow-path" in image:
-                            if self.temp_dir.name in image["shadow-path"]:
-                                logging.info(f"Unmounting personal {variant}")
-                                subprocess.run(
-                                    ["/usr/bin/hdiutil", "detach", image["system-entities"][0]["dev-entry"], "-force"],
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-                                )
-                    else:
-                        logging.info(f"Unmounting {variant} at: {image['system-entities'][0]['dev-entry']}")
+            for image in dmg_info.get("images", []):
+                if not image.get("image-path", "").endswith(variant):
+                    continue
+                entities = image.get("system-entities") or []
+                if not entities or "dev-entry" not in entities[0]:
+                    continue
+                if unmount_all_active is False:
+                    # Check that only our personal payloads.dmg is unmounted
+                    shadow = image.get("shadow-path", "")
+                    if shadow and any(td in shadow for td in temp_dir_variants):
+                        logging.info(f"Unmounting personal {variant}")
                         subprocess.run(
-                            ["/usr/bin/hdiutil", "detach", image["system-entities"][0]["dev-entry"], "-force"],
+                            ["/usr/bin/hdiutil", "detach", entities[0]["dev-entry"], "-force"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT
                         )
+                else:
+                    logging.info(f"Unmounting {variant} at: {entities[0]['dev-entry']}")
+                    subprocess.run(
+                        ["/usr/bin/hdiutil", "detach", entities[0]["dev-entry"], "-force"],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                    )
