@@ -34,15 +34,20 @@ from ..support import utilities, network_handler, reroute_payloads
 def update_dock_icon(global_constants: constants.Constants) -> None:
     """
     On macOS 26 Tahoe+ in Dark Mode, show the dark app icon in the Dock while the app runs.
-    Otherwise restore the bundle's default icon. The Finder/Dock icon of the app when it is
-    NOT running still comes from the bundle, which a static .icns cannot make appearance-aware.
+    Otherwise restore the bundle's default icon.
+
+    Only needed for builds without a dark icon in the bundle (no CFBundleIconName, see
+    ci_tooling/build_modules/app_icon.py). An icon set here is gone as soon as the app quits,
+    so with a dark icon in the bundle macOS picks the icon itself, running or not.
     """
     try:
-        from AppKit import NSApp, NSImage
+        from AppKit import NSApp, NSBundle, NSImage
         app = NSApp()
         if app is None:
             return
         if global_constants.detected_os < os_data.os_data.tahoe:
+            return
+        if NSBundle.mainBundle().objectForInfoDictionaryKey_("CFBundleIconName"):
             return
         icon_path = global_constants.app_icon_path
         if icon_path.name == "OC-Patcher-Dark.icns":

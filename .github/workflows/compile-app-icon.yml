@@ -1,0 +1,54 @@
+name: Compile app icon
+
+# The light and dark app icon of macOS 26 is compiled from
+# ci_tooling/app_icon/BridgePatcher.icon into payloads/Resources/AppIcons/Assets.car.
+# That needs Xcode 26 on macOS 26, but the app is built on macOS 15, so the compiled
+# catalog is committed (see ci_tooling/build_modules/app_icon.py).
+#
+# This compiles it whenever the icon changes and uploads it as the artifact "app-icon".
+# It never commits anything: download the artifact, check it and commit Assets.car.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ci_tooling/app_icon/**"
+      - "ci_tooling/build_modules/app_icon.py"
+      - ".github/workflows/compile-app-icon.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: compile-app-icon
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile Assets.car
+    if: github.repository_owner == 'bridgepatcher'
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile the icon
+        run: python3 -m ci_tooling.build_modules.app_icon
+      - name: List what the catalog contains
+        run: xcrun assetutil --info payloads/Resources/AppIcons/Assets.car | tee "$RUNNER_TEMP/Assets.json"
+      - name: Collect the files
+        run: |
+          mkdir "$RUNNER_TEMP/app-icon"
+          cp payloads/Resources/AppIcons/Assets.car "$RUNNER_TEMP/Assets.json" "$RUNNER_TEMP/app-icon/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-icon
+          path: ${{ runner.temp }}/app-icon
+          if-no-files-found: error
+          retention-days: 14
