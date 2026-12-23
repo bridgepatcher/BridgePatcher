@@ -645,6 +645,30 @@ def for_sale(final, page, servers=()):
     return any(host_in(h, DOMAIN_MARKETS) for h in hosts) or bool(FOR_SALE.search(page_text(page)))
 
 
+# Below this much visible text, a page may be a placeholder rather than somebody's website
+SITE_MIN_TEXT = 500
+PLACEHOLDER = re.compile(r"\bcoming soon\b|\bunder construction\b|\bparked (?:domain|free)\b|\bdefault (?:web ?)?page\b|\bwelcome to nginx\b"
+                         r"|\bindex of /|\b(?:account|domain|site|website) (?:has been |is )?suspended\b", re.I)
+# A script that checks for search engine bots, to show visitors another page than the one fetched here
+SPIDER_CHECK = re.compile(r"\bis_?spider\b", re.I)
+
+
+def unrelated_site(host):
+    """Does a domain show a website of its own that has nothing to do with the project? Not a parked, empty or
+    placeholder page, one that names the project, attacks its visitors or treats bots differently, nor one
+    that couldn't be checked: those say nothing about what the domain is for."""
+    status, final, page = fetch(f"https://{host}/")
+    if not page:
+        status, final, page = fetch(f"http://{host}/")
+    if not status or status >= 400 or host in NO_ANSWER:
+        return False
+    low, text = fold(page), page_text(page)
+    if (len(text) < SITE_MIN_TEXT or PLACEHOLDER.search(text) or any(m in low for m in MARKERS) or OCLP_NAMES.search(low)
+            or for_sale(final, page, nameservers(registrable(host)) or ())):
+        return False
+    return not (any(SPIDER_CHECK.search(s) for s in site_scripts(page, final)) or site_threats(page, final))
+
+
 def cybersquats(hosts, results, since):
     """results (inspect()'s, for hosts), plus the domains among hosts that somebody registered under the
     project's exact name without a page about it: parked or for sale, or without any website. Domains with

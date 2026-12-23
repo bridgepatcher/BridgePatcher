@@ -653,6 +653,7 @@ def site_owner(host, ips=None):
 
 
 FOR_SALE = "🟡 parked or for sale"
+NO_IMITATION = "🟡 registered, but no imitating page right now (parked, empty or blocked)"
 FAKE_404 = "🟠 deployed behind a fake 404 (its own \"not found\" page)"
 
 
@@ -694,7 +695,7 @@ def site_status(key):
         _st, final, page = ts.fetch(f"https://{host}{path}", error_body=True)
         if ts.for_sale(final, page, servers):
             return FOR_SALE
-        return "🟡 registered, but no imitating page right now (parked, empty or blocked)"
+        return NO_IMITATION
     reg = domain_registered(host)
     if reg is True:
         return "🟡 registered, not online (no DNS)"
@@ -1057,14 +1058,25 @@ def search_candidates():
 
 
 def describe_parked(watch):
-    """Newly registered lookalike domains that have no website yet."""
+    """Newly registered lookalike domains that have no website yet. A name that's only a letter or so away from a
+    short keyword ("oclp") means nothing by itself, so it's left out while it shows a website of its own
+    that's unrelated to the project. It stays in watch: if that changes, it's listed again."""
+    def unrelated(host, status):
+        if status != NO_IMITATION or ts.squat_type(host) or not ts.unrelated_site(host):
+            return False
+        print(f"  {host} shows a website unrelated to the project; not listed")
+        return True
+
     hosts = sorted(watch)
     with cf.ThreadPoolExecutor(max_workers=4) as ex:
+        status = dict(zip(hosts, ex.map(site_status, hosts)))
+        skip = dict(zip(hosts, ex.map(lambda h: unrelated(h, status[h]), hosts)))
+    hosts = [h for h in hosts if not skip[h]]
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:
         owners = list(ex.map(site_owner, hosts))
-        status = list(ex.map(site_status, hosts))
         reports = list(ex.map(report_info, hosts))
-    return {h: {"since": watch[h], "owner": o, "status": s, "report": r}
-            for h, o, s, r in zip(hosts, owners, status, reports)}
+    return {h: {"since": watch[h], "owner": o, "status": status[h], "report": r}
+            for h, o, r in zip(hosts, owners, reports)}
 
 
 def refresh_gone(state, seen):
@@ -1159,8 +1171,8 @@ def apply_dismissals(state, issues):
     old = state.get("dismissed") or {}
 
     def find(key):
-        for kind in ("sites", "repos", "spam", "other", "handled"):
-            for k, e in state[kind].items():
+        for kind in ("sites", "repos", "spam", "other", "parked", "handled"):
+            for k, e in (state.get(kind) or {}).items():
                 if k.lower() == key:
                     return (e.get("kind", "repos") if kind == "handled" else kind), k, e
         return None
@@ -1189,7 +1201,7 @@ def apply_dismissals(state, issues):
             if hit:
                 by_label.setdefault(issue["number"], []).append(new[key]["name"])
     state["dismissed"] = new
-    for kind in ("sites", "repos", "spam", "other", "handled"):
+    for kind in ("sites", "repos", "spam", "other", "parked", "handled"):
         for k in [k for k in state.get(kind) or {} if k.lower() in new]:
             del state[kind][k]
     return by_label
@@ -1610,7 +1622,7 @@ def main():
     now_warned = sorted(r for r, e in found_repos.items() if is_warned(e) and not is_malicious(e)
                         and r in state["repos"] and not is_warned(state["repos"][r]))
     new_repos = merge(state["repos"], found_repos)
-    state["parked"] = describe_parked(state["watch"])
+    state["parked"] = describe_parked(undismissed(state, state["watch"]))
     refresh_gone(state, seen)
     removed = prune_taken_down(state, seen)
     if tracker and not DRY_RUN:
