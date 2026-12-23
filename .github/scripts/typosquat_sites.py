@@ -763,7 +763,9 @@ def is_fake_404(host, status, page, need_marker=False):
     low = fold(page)
     of_project = any(m in low for m in MARKERS) or bool(OCLP_NAMES.search(low) or DOWNLOAD_EXT.search(page))
     if status >= 400:
-        if not page.strip() or stock_error_page(page):
+        # Nor is a CDN's bot challenge the owner's page, and it names the address asked for: ".../OLP.app?__cf_chl_tk="
+        # looks like a download of the project's
+        if not page.strip() or stock_error_page(page) or blocked(status, {}, page):
             return False
         return host.endswith(".github.io") or of_project
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
