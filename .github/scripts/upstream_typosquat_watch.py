@@ -40,7 +40,7 @@ import typosquat_sites as ts  # noqa: E402
 from bridgepatcher_tracker import status_of  # noqa: E402
 from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, looks_like,  # noqa: E402
                              non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
-                             says_unofficial, shipped_version, summary, variants, version_jump, version_key)
+                             says_unofficial, shared_history, shipped_version, summary, variants, version_jump, version_key)
 
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 # Triage run (lookalike_triage.py): apply maintainers' dismissals and regenerate the issues, no scan
@@ -322,6 +322,18 @@ def malware(full, prior):
     return {"malware": reason, "malware_scan": record}
 
 
+def our_fork_history(full):
+    """What a fork that GitHub shows under another repository has of BridgePatcher: when a project leaves its
+    fork network, GitHub hangs the forks made of it under another fork that stays behind (here TEA-ching's),
+    so their "forked from" no longer names BridgePatcher, but their commits still do. Returns a
+    description, or "" when its newest commits aren't BridgePatcher's or are upstream's as well."""
+    sha, own = shared_history(full, original=ISSUE_REPO)
+    if not sha or get(f"/repos/{UPSTREAM}/commits/{sha}"):
+        return ""
+    return (f"BridgePatcher's code up to commit '{sha[:12]}', "
+            + (f"plus {own} commit{'s' if own != 1 else ''} of its own" if own else "unchanged on its default branch"))
+
+
 def evaluate_repo(full, owner_sq, root, up_owner, extended=False, prior=None):
     """extended: the name only contains upstream's name (with extra words) instead of being
     upstream's name or a typo of it, so it takes stronger evidence to be listed.
@@ -370,8 +382,11 @@ def evaluate_repo(full, owner_sq, root, up_owner, extended=False, prior=None):
     # renaming it does), unless it's malicious: it then moves to "No longer imitating or reachable"
     if not why and disclaims(full, FORMER_NAME_NAMES if former else UPSTREAM_NAMES):
         return None
-    return {**bad,
-            "reasons": cell("; ".join(why + reasons + signals), 400 if why else 160),
+    # A fork of BridgePatcher that GitHub shows under another repository isn't a typosquat either, unless something
+    # else speaks against it. It's kept apart (see own_forks()), so it's still checked on every run
+    ours = our_fork_history(full) if former and source and not (why or assets or ext or suspicious) else ""
+    return {**bad, "own_fork": bool(ours),
+            "reasons": cell(ours or "; ".join(why + reasons + signals), 400 if why else 160),
             "owner": gh_account(repo["owner"]["login"]),
             # Mentioned in the repository table (see to_mention()); organizations aren't,
             # since an organization's name doesn't notify anyone
@@ -1252,7 +1267,7 @@ def mentioned(state, e):
 def listings(state, seen, forks):
     """(sites, repos, gone sites, gone repos) of one issue: forks and their websites (forks=True), or
     everything else. Taken down (🔴) less than TAKEDOWN_DAYS ago: still listed, with its status."""
-    mine = lambda e: bool(e.get("fork")) == forks
+    mine = lambda e: bool(e.get("fork")) == forks and not e.get("own_fork")
     listed = lambda kind, k, e: k in seen[kind] or taken_down(e)
     sites = {h: e for h, e in state["sites"].items() if mine(e) and listed("sites", h, e)}
     repos = {r: e for r, e in state["repos"].items() if mine(e) and listed("repos", r, e)}
@@ -1260,6 +1275,12 @@ def listings(state, seen, forks):
     gone_repos = {r: e for r, e in state["repos"].items() if mine(e) and r not in repos}
     gone_repos.update({k: e for k, e in (state.get("handled") or {}).items() if mine(e)})
     return sites, repos, gone_sites, gone_repos
+
+
+def own_forks(state, seen):
+    """Forks of BridgePatcher under its former name that GitHub shows under another repository (see
+    our_fork_history()): explained in the typosquatting issue, not listed as imitations."""
+    return {r: e for r, e in state["repos"].items() if e.get("own_fork") and r in seen["repos"]}
 
 
 def listed_spam(state, seen):
@@ -1387,6 +1408,18 @@ def render(state, seen, forks_issue=None):
                 "|---|---|---|---|---|---|"]
         out += [f"| `{r}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['reasons']} | {e['first_seen']} "
                 f"| {e['last_seen']} |" for r, e in sorted(spam.items())]
+    ours = own_forks(state, seen)
+    if ours:
+        out += ["", f"<details><summary>Not typosquats: forks of BridgePatcher under its former name ({len(ours)})</summary>", "",
+                "These are ordinary forks of BridgePatcher. They have its former name because the project had that name "
+                "when they were forked. GitHub no longer shows them as forks of BridgePatcher but of another repository, "
+                "which is why they used to be listed above. Their commits show where they come from: they contain "
+                "BridgePatcher's own history. They publish no installers, and nothing malicious was found in them. "
+                "They aren't updated by this project, though, so get BridgePatcher from the official source above. "
+                "They're checked on every run and listed above if that changes.", "",
+                "| Repository | Status | Belongs to | What it contains |", "|---|---|---|---|"]
+        out += [f"| `{r}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['reasons']} |" for r, e in sorted(ours.items())]
+        out += ["", "</details>"]
     out += gone_section(gone_sites, gone_repos)
     out += dismissed_section(state, forks=False)
     out += [
@@ -1400,8 +1433,8 @@ def render(state, seen, forks_issue=None):
         "**Status** is checked on every run; entries that stay taken down (🔴, e.g. deleted or made private) "
         f"for {TAKEDOWN_DAYS} day{'s' if TAKEDOWN_DAYS != 1 else ''} move to *No longer imitating or "
         "reachable* automatically, and are listed again if they come back. "
-        "Repositories still using BridgePatcher's former name are always listed, forks included (BridgePatcher's "
-        "own forks are listed in its tracker issue when malicious). Other repositories are only listed if they "
+        "Repositories still using BridgePatcher's former name are always listed, forks included, except "
+        "BridgePatcher's own forks (listed in its tracker issue when malicious). Other repositories are only listed if they "
         "aren't forks and offer their own downloads or show other impersonation signals; forks of "
         f"{PROJECT} are in {issue_link(forks_issue, FORK_LABEL)}. Releases are compared "
         "with the official releases and tags and with their own code: one that claims a version that wasn't "
@@ -1627,7 +1660,8 @@ def main():
     removed = prune_taken_down(state, seen)
     if tracker and not DRY_RUN:
         # before render(): mentions go in the tables
-        to_mention(state, new_repos, sorted(seen["repos"]), new_sites, sorted(seen["sites"]))
+        ours = own_forks(state, seen)  # nobody is mentioned for one of these
+        to_mention(state, [r for r in new_repos if r not in ours], sorted(seen["repos"] - set(ours)), new_sites, sorted(seen["sites"]))
     state["seen"] = {kind: sorted(keys) for kind, keys in seen.items()}  # for triage_only()
     body = render(state, seen, (forks_issue or {}).get("number"))
     forks_body = render_forks(state, seen, (tracker or {}).get("number"))
@@ -1691,7 +1725,7 @@ def main():
         lines += [f"- `{k}` is back online after being taken down" for k in mine(back)]
         if not forks:
             lines += [f"- misleading article on `{h}`" for h in new_other]
-        lines += [f"- repository `{r}`" for r in mine(new_repos)]
+        lines += [f"- repository `{r}`" for r in mine(new_repos) if not state["repos"][r].get("own_fork")]
         if lines:
             post(f"/repos/{ISSUE_REPO}/issues/{issue['number']}/comments",
                  {"body": "\n".join(["**New entries found today:**", "", *lines, "", "The list above has been updated."])})
