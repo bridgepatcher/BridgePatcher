@@ -217,7 +217,8 @@ class SysPatchHelpers:
         # manifest doesn't look like a detection failure.
         # Note: keep the key listed in 'MANIFEST_METADATA_KEYS' (sys_patch/patchsets/detect.py),
         # otherwise it is mistaken for an installed patchset when deciding on reverts.
-        disabled_patchsets = get_disabled_patchsets()
+        # Deselected patchsets that were installed anyway (required or paired) are left out.
+        disabled_patchsets = [name for name in get_disabled_patchsets() if name.split(": ")[-1] not in patchset]
         if disabled_patchsets:
             data["Disabled Patchsets"] = ", ".join(disabled_patchsets)
 

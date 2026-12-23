@@ -15,6 +15,7 @@ from ..sys_patch.patchsets import (
     HardwarePatchsetDetection,
     HardwarePatchsetValidation,
     get_disabled_patchsets,
+    get_patchsets_kept_by_pairing,
     set_disabled_patchsets,
 )
 
@@ -64,6 +65,7 @@ class SysPatchDisplayFrame(wx.Frame):
         self.available_patchsets: list = []
         self.disabled_patchsets:  list = []
         self.required_patchsets:  list = []
+        self.paired_patchsets:    dict = {}
 
         # Patchsets already recorded in the root volume manifest, and that manifest's
         # own metadata (patcher version, date, commit URL).
@@ -134,6 +136,7 @@ class SysPatchDisplayFrame(wx.Frame):
             self.available_patchsets = detection.available_patchsets
             self.disabled_patchsets  = detection.disabled_patchsets
             self.required_patchsets  = detection.required_patchsets
+            self.paired_patchsets    = detection.paired_patchsets
             # What the root volume manifest says is already installed, so the menu can
             # tell a patched Mac apart from an unpatched one (#387).
             self.installed_patchsets = detection.installed_patchsets
@@ -590,6 +593,12 @@ by creating a new APFS snapshot.
                 "mouse, leaving no way to return to this menu and undo the change."
             )
 
+        for igpu, dgpus in self.paired_patchsets.items():
+            description += (
+                f"\n\n{igpu} stays installed as long as {', '.join(dgpus)} is.\n"
+                "Without it, your Mac may not wake from sleep."
+            )
+
         dialog = wx.MultiChoiceDialog(
             self.frame,
             description,
@@ -606,6 +615,25 @@ by creating a new APFS snapshot.
         dialog.Destroy()
 
         newly_disabled = set(available) - selected
+
+        # Detection would install these anyway, so say so instead of storing a selection
+        # that is not going to be followed (#1227).
+        kept_patchsets = get_patchsets_kept_by_pairing(newly_disabled, self.paired_patchsets)
+        if kept_patchsets:
+            logging.info(f"Keeping paired patchsets selected: {', '.join(kept_patchsets)}")
+            newly_disabled -= set(kept_patchsets)
+            pop_up = wx.MessageDialog(
+                self.frame,
+                "These patches stay selected:\n\n"
+                + "\n".join(f"  \u2022 {name} (needed by {', '.join(self.paired_patchsets[name])})" for name in kept_patchsets)
+                + "\n\nYour Mac uses both graphics chips. If only one of them is patched, it may "
+                  "not wake from sleep.\n\nTo skip the graphics patches, uncheck all of them.",
+                "Patches belong together",
+                style=wx.OK | wx.ICON_INFORMATION
+            )
+            pop_up.ShowModal()
+            pop_up.Destroy()
+
         if newly_disabled == currently_disabled:
             logging.info("Patch selection unchanged")
             return
