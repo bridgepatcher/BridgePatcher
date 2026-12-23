@@ -26,6 +26,7 @@ import re
 import sys
 import time
 import urllib.parse
+import zlib
 
 UPSTREAM = os.environ["UPSTREAM_REPO"]
 ISSUE_REPO = os.environ["ISSUE_REPO"]
@@ -37,7 +38,7 @@ import lookalike_malware  # noqa: E402
 import lookalike_triage as triage  # noqa: E402
 import malicious_forks  # noqa: E402
 import typosquat_sites as ts  # noqa: E402
-from bridgepatcher_tracker import name_only, name_rule, status_of  # noqa: E402
+from bridgepatcher_tracker import REASONS_LIMIT, name_only, name_rule, status_of  # noqa: E402
 from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, looks_like,  # noqa: E402
                              non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
                              says_unofficial, shared_history, shipped_version, summary, variants, version_jump, version_key)
@@ -386,7 +387,7 @@ def evaluate_repo(full, owner_sq, root, up_owner, extended=False, prior=None):
     # else speaks against it. It's kept apart (see own_forks()), so it's still checked on every run
     ours = our_fork_history(full) if former and source and not (why or assets or ext or suspicious) else ""
     return {**bad, "own_fork": bool(ours),
-            "reasons": cell(ours or "; ".join(why + reasons + signals), 400 if why else 160),
+            "reasons": cell(ours or "; ".join(why + reasons + signals), REASONS_LIMIT),
             "owner": gh_account(repo["owner"]["login"]),
             # Mentioned in the repository table (see to_mention()); organizations aren't,
             # since an organization's name doesn't notify anyone
@@ -405,7 +406,7 @@ def fork_entry(full, why):
     # Every field is set, so a reason from an earlier run (e.g. a release check forks no longer get)
     # doesn't stay in the issue's state when merge() updates the entry
     return {**dict.fromkeys(MALICIOUS_FIELDS + WARNING_FIELDS, ""), **why, "fork": True, "parent": parent,
-            "reasons": cell("; ".join(reasons + [f"fork of {parent}"]), 400),
+            "reasons": cell("; ".join(reasons + [f"fork of {parent}"]), REASONS_LIMIT),
             "owner": gh_account(repo["owner"]["login"]),
             "login": repo["owner"]["login"] if repo["owner"].get("type") == "User" else "",
             "status": repo_status(repo)}
@@ -454,7 +455,8 @@ def scan_forks(known, found):
                 kept.update(fork_release_checks(r, e))  # a warning is re-checked, so a false one goes
             if e.get("fork") and r not in out and r not in found and (is_malicious(kept) or is_warned(kept)):
                 kept["reasons"] = cell("; ".join([kept[k] for k in MALICIOUS_FIELDS + WARNING_FIELDS if kept.get(k)]
-                                                 + [f"fork of {kept.get('parent') or UPSTREAM}"]), 400)
+                                                 + [f"fork of {kept.get('parent') or UPSTREAM}"]),
+                                       REASONS_LIMIT)
                 out[r] = kept
     return out
 
@@ -1169,11 +1171,18 @@ def prune_taken_down(state, seen):
 
 # ------------------------------------------------------------ tracker issue --
 
+def pack_state(state):
+    """The state as it's kept in the issue: compressed, since it would take up most of the size GitHub allows."""
+    return base64.b64encode(zlib.compress(json.dumps(state, separators=(",", ":")).encode(), 9)).decode()
+
+
 def load_state(body):
     m = STATE_RE.search(body or "")
     if not m:
         return {"sites": {}, "repos": {}, "spam": {}, "watch": {}, "parked": {}, "handled": {}, "dismissed": {}}
-    state = json.loads(base64.b64decode(m.group(1)))
+    data = base64.b64decode(m.group(1))
+    # Issues written before the state was compressed hold plain JSON
+    state = json.loads(data if data.startswith(b"{") else zlib.decompress(data))
     for k in ("sites", "repos", "spam", "watch", "parked", "handled", "dismissed"):
         state.setdefault(k, {})
     return state
@@ -1458,7 +1467,7 @@ def render(state, seen, forks_issue=None):
         "purpose, so they aren't clickable.</sub>",
         "",
         MARKER,
-        f"<!-- state:{base64.b64encode(json.dumps(state, separators=(',', ':')).encode()).decode()} -->",
+        f"<!-- state:{pack_state(state)} -->",
     ]
     return "\n".join(out)
 
@@ -1651,7 +1660,7 @@ def main():
         for field, why in sorted(whys.items()):
             if entry and not entry.get(field):
                 entry[field] = why
-                entry["reasons"] = cell(f"{why}; {entry['reasons']}", 400)
+                entry["reasons"] = cell(f"{why}; {entry['reasons']}", REASONS_LIMIT)
                 found_repos[full] = entry
     seen["repos"] = set(found_repos)
     back = restore_handled(state, seen)  # before merge(), so they don't count as new
