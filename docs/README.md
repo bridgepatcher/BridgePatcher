@@ -22,7 +22,7 @@ features:
   - title: Unlock newer features
     details: "Unlock some newer features such as Sidecar, AirPlay to Mac, Night Shift, and Universal Control, even on natively supported models!"
   - title: Help when you need it
-    details: "Whether it's getting started or learning the specifics, ask in BridgePatcher's GitHub Discussions, where users and maintainers of this project help each other."
+    details: "Whether it's getting started or learning the specifics, ask in BridgePatcher's GitHub Discussions or on r/BridgePatcher (Reddit), where users and maintainers of this project help each other."
     link: https://github.com/bridgepatcher/BridgePatcher/discussions
     linkText: Open the discussions
 footer: "This product includes software developed by Dortania and OpenCore Legacy Patcher contributors. Copyright © Dortania 2020-2025 · BridgePatcher © 2026 Albert Steinhof and BridgePatcher contributors"

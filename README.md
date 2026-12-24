@@ -120,7 +120,7 @@ To start using the project, please see our in-depth guide:
 
 ## Support
 
-This project is offered on an AS-IS basis, and we do not guarantee support for any issues that may arise. Community support for this independent project is provided through [GitHub Discussions](https://github.com/bridgepatcher/BridgePatcher/discussions).
+This project is offered on an AS-IS basis, and we do not guarantee support for any issues that may arise. Community support for this independent project is provided through [GitHub Discussions](https://github.com/bridgepatcher/BridgePatcher/discussions) and [r/BridgePatcher on Reddit](https://www.reddit.com/r/BridgePatcher/).
 
 ## Running from source
 
