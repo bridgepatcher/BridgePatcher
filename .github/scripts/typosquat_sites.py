@@ -1088,6 +1088,36 @@ OBFUSCATED_LOADER = re.compile(r"eval\(\s*(?:atob|unescape|decodeURIComponent|St
 CRYPTOMINER = re.compile(r"coinhive\.min\.js|new\s+CoinHive\.|cryptonight\.wasm|webminepool\.com|minero\.cc"
                          r"|coinimp\.com|crypto-loot\.com", re.I)
 SCRIPT_SRC = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*(["']?)([^"'\s>]+)\1""", re.I)
+IFRAME_SRC = re.compile(r"""<iframe\b[^>]*\bsrc\s*=\s*(["']?)([^"'\s>]+)\1""", re.I)
+DYNAMIC_SCRIPT_SRC = re.compile(
+    r"""createElement\(\s*['"]script['"]\s*\)[\s\S]{0,250}?\.src\s*=\s*['"]((?:https?:)?//[^'"\s<>]+)['"]"""
+    r"""|\.src\s*=\s*['"]((?:https?:)?//[^'"\s<>]+)['"][\s\S]{0,250}?createElement\(\s*['"]script['"]\s*\)""",
+    re.I,
+)
+# Analytics and library CDNs skipped when budgeting MAX_SCRIPTS so third-party ad/malvertising
+# loaders aren't crowded out by benign boilerplate scripts
+BENIGN_SCRIPT_HOSTS = (
+    "googletagmanager.com", "google-analytics.com", "googlesyndication.com", "doubleclick.net",
+    "ajax.googleapis.com", "fonts.googleapis.com", "cdnjs.cloudflare.com", "cdn.jsdelivr.net",
+    "unpkg.com", "code.jquery.com", "static.cloudflareinsights.com",
+)
+# Anti-adblock rotating zone loaders (Monetag / PropellerAds): pair a numeric zone ID with a
+# cross-origin tag.min.js / vignette.min.js / ntfc.php / 400|401/<id> script on rotating domains
+MONETAG_ZONE_LOADER = re.compile(
+    r"""(?:\bdataset\.zone\s*=\s*['"]?\d{5,}['"]?|\bdata-zone\s*=\s*['"]?\d{5,}['"]?)"""
+    r"""[\s\S]{0,200}?(?:(?:https?:)?//[^'"\s<>]+/(?:(?:tag|vignette)\.min\.js|ntfc\.php|40[01]/\d{5,}))"""
+    r"""|(?:(?:https?:)?//[^'"\s<>]+/(?:(?:tag|vignette)\.min\.js|ntfc\.php|40[01]/\d{5,}))"""
+    r"""[\s\S]{0,200}?(?:\bdataset\.zone\s*=\s*['"]?\d{5,}['"]?|\bdata-zone\s*=\s*['"]?\d{5,}['"]?)""",
+    re.I,
+)
+# Anti-sandbox malvertising loaders (e.g. AdMaven CloudFront tags) probe passive Google/YouTube/Facebook
+# login sessions via favicon redirects so ClickFix/popunders only fire for real users, not scanners
+SESSION_PROBE = re.compile(
+    r"accounts\.google\.com/ServiceLogin\?[^\s'\"]*passive=true[^\s'\"]*favicon\.ico"
+    r"|facebook\.com/login\.php\?[^\s'\"]*favicon\.ico",
+    re.I,
+)
+POPUNDER_EVASION = re.compile(r"\bpopunder\b|FingerprintJS|unlock_content_click", re.I)
 MAX_SCRIPTS = 8
 
 
@@ -1102,6 +1132,7 @@ ATTACKS = {
     "malware": ("Malware distribution", "T1204.002"),
     "evasion": ("Scanner evasion (encrypted download)", "T1027"),
     "fake_update": ("Fake browser update (drive-by)", "T1189"),
+    "malvertising": ("Malvertising (popunder / click-hijack ads)", "T1189"),
     "obfuscation": ("Obfuscated script loader", "T1027"),
     "cryptojacking": ("Cryptojacking", "T1496"),
     # Showing scanners and bots something else than visitors; ATT&CK has no technique of its own for it
@@ -1246,19 +1277,75 @@ def _clipboard_payload(text):
     return None
 
 
-def site_scripts(page, base):
-    """The texts of the scripts a page runs: its inline scripts, and up to MAX_SCRIPTS of the files it loads."""
-    texts = re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, re.I | re.S)
+def _extract_script_urls(page, base):
+    """Static <script src=...> and dynamic createElement('script') URLs on a page, in order."""
     srcs = []
-    for _q, src in SCRIPT_SRC.findall(page):
-        url = link_target(src, base)
+
+    def _add(raw):
+        url = link_target(raw, base)
         if url and url.lower().startswith(("http://", "https://")) and url not in srcs:
             srcs.append(url)
-    for url in srcs[:MAX_SCRIPTS]:
+
+    for _q, src in SCRIPT_SRC.findall(page):
+        _add(src)
+    for inline in re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, re.I | re.S):
+        for a, b in DYNAMIC_SCRIPT_SRC.findall(inline):
+            _add(a or b)
+    return srcs
+
+
+def site_scripts(page, base):
+    """The texts of the scripts a page runs: its inline scripts, and up to MAX_SCRIPTS of the files it loads.
+    Cross-origin scripts (excluding benign analytics/library CDNs) are fetched ahead of same-origin
+    theme/framework scripts so third-party malvertising or ClickFix loaders aren't crowded out."""
+    texts = re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, re.I | re.S)
+    base_domain = registrable((urllib.parse.urlsplit(base).hostname or "").lower())
+    cross_origin, same_origin = [], []
+    for url in _extract_script_urls(page, base):
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        if not host or host_in(host, BENIGN_SCRIPT_HOSTS):
+            continue
+        if base_domain and registrable(host) != base_domain:
+            cross_origin.append(url)
+        else:
+            same_origin.append(url)
+    for url in (cross_origin + same_origin)[:MAX_SCRIPTS]:
         _status, _final, text = fetch(url, limit=1_500_000, any_type=True)
         if text:
             texts.append(text)
     return texts
+
+
+def _malvertising_finding(page, base, scripts):
+    """Detect malvertising / popunder / click-hijack loaders without matching article prose."""
+    embed_urls = list(_extract_script_urls(page, base))
+    for _q, src in IFRAME_SRC.findall(page):
+        url = link_target(src, base)
+        if url and url.lower().startswith(("http://", "https://")) and url not in embed_urls:
+            embed_urls.append(url)
+
+    known = set()
+    for url in embed_urls:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if not host or host_in(host, BENIGN_SCRIPT_HOSTS):
+            continue
+        target = f"{host}{parts.path}".lower()
+        for network in MALVERTISING:
+            if network in target:
+                known.add(network.rstrip("."))
+
+    has_session_popunder = any(SESSION_PROBE.search(t) and POPUNDER_EVASION.search(t) for t in scripts)
+    has_zone_loader = bool(MONETAG_ZONE_LOADER.search(page) or any(MONETAG_ZONE_LOADER.search(t) for t in scripts))
+
+    reasons = []
+    if known:
+        reasons.append(f"risky ad network ({', '.join(sorted(known)[:3])})")
+    if has_session_popunder:
+        reasons.append("fingerprinted popunder/click-hijack script probing browser login sessions")
+    if has_zone_loader:
+        reasons.append("rotating anti-adblock zone ad loader")
+    return attack("malvertising", "; ".join(reasons)) if reasons else None
 
 
 def site_threats(page, base):
@@ -1295,6 +1382,9 @@ def site_threats(page, base):
         found.append(attack("evasion", "a password-protected download (keeps virus scanners out)"))
     if FAKE_UPDATE.search(text):
         found.append(attack("fake_update", "a fake browser update"))
+    malvertising = _malvertising_finding(page, base, scripts)
+    if malvertising:
+        found.append(malvertising)
     if any(OBFUSCATED_LOADER.search(t) for t in scripts):
         found.append(attack("obfuscation", "a script that hides what it runs (eval of encoded code)"))
     if any(CRYPTOMINER.search(t) for t in scripts + [page]):
