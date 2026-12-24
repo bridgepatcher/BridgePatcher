@@ -50,6 +50,7 @@ class HelpFrame(wx.Frame):
             - Button: T2 project repository
             - Button: GitHub Issues
             - Button: GitHub Discussions
+            - Button: r/BridgePatcher on Reddit
             - Button ChatGPT
             - Button: Return to Main Menu
         """
@@ -63,6 +64,7 @@ class HelpFrame(wx.Frame):
             ("BridgePatcher GitHub repository",               self.constants.repo_link),
             ("View GitHub Issues",                                          self.constants.github_issues_link),
             ("Join GitHub Discussions",                                     self.constants.github_discussions_link),
+            ("Join r/BridgePatcher on Reddit",                              self.constants.reddit_link),
         ]
 
         # Size buttons to the longest label (plus padding for the bezel) so no
@@ -110,7 +112,7 @@ class HelpFrame(wx.Frame):
     # Safety net against typos, URL shorteners or links that later come from
     # less trusted sources (config files, update manifests). Not a defence
     # against someone who can edit the source itself.
-    ALLOWED_HOSTS = {"github.com", "bridgepatcher.github.io", "chatgpt.com"}
+    ALLOWED_HOSTS = {"github.com", "bridgepatcher.github.io", "www.reddit.com", "chatgpt.com"}
 
     def _open_link(self, url: str) -> None:
         parsed = urlparse(url)
