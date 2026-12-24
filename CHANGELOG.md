@@ -1,8 +1,11 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
 ## 4.0.0.2020000 - 4.0.0 beta 20
-This release makes BridgePatcher ignore Kernel Debug Kits for macOS 27.
+This release fixes creating macOS installers failing with "Operation not permitted" and makes BridgePatcher ignore Kernel Debug Kits for macOS 27.
 
 This release:
+- fixes creating a macOS installer on a USB drive or external disk failing with "Operation not permitted" since beta 17. macOS blocked access to the drive without asking you. It should now ask whether BridgePatcher may access removable volumes, so click Allow. Creating installer images uses the same fix. This hasn't been tested on a real Mac yet. Reported by [joncrawford1](https://github.com/joncrawford1), thx [cook0001](https://github.com/cook0001) ([#1207](https://github.com/bridgepatcher/BridgePatcher/issues/1207), [#1238](https://github.com/bridgepatcher/BridgePatcher/pull/1238))
+- creating an installer on a drive now asks for your password once, before anything is erased. If you cancel, your disk isn't modified ([#1238](https://github.com/bridgepatcher/BridgePatcher/pull/1238))
+- fixes the progress bar getting stuck and the error message growing taller than the screen when creating an installer fails. The message is now short and tells you which privacy setting to check if macOS blocked access. The full output is in the log ([#1238](https://github.com/bridgepatcher/BridgePatcher/pull/1238))
 - ignores Kernel Debug Kits for macOS 27 and newer, which require Apple Silicon. BridgePatcher now stops with a clear message instead of downloading one, for example when preparing a macOS 27 update or installer. This hasn't been tested on a real Mac yet. ([845d6d5](https://github.com/bridgepatcher/BridgePatcher/commit/845d6d5))
 
 ## 4.0.0.2019000 - 4.0.0 beta 19
