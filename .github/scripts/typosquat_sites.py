@@ -597,6 +597,13 @@ SQUAT_MIN_LENGTH = 6
 # Domain marketplaces and parking services: the page's host after redirects, or the domain's nameservers
 DOMAIN_MARKETS = ("sedo.com", "sedoparking.com", "dan.com", "undeveloped.com", "afternic.com", "bodis.com",
                   "parkingcrew.net", "above.com", "atom.com", "squadhelp.com", "hugedomains.com", "parklogic.com")
+# Dedicated parking-page asset hosts loaded by domains served directly from a parking IP (without
+# redirecting or changing nameservers), e.g. Sedo (img.sedoparking.com) and Spaceship (parking.spaceship-cdn.com)
+PARKING_ASSETS = ("sedoparking.com", "parking.spaceship-cdn.com", "parkingcrew.net", "parklogic.com", "bodis.com")
+ASSET_URL = re.compile(
+    r"""<(?:script|link|img|iframe)\b[^>]*?(?<![\w-])(?:src|href)\s*=\s*(?:(["'])(.*?)\1|([^\s"'<>]+))""",
+    re.IGNORECASE,
+)
 FOR_SALE = re.compile(r"\bdomain(?: name)?\b.{0,60}\b(?:is|may be|could be) (?:available )?for sale\b"
                       r"|\bbuy this domain\b|\bthis domain(?: name)? is (?:parked|available for purchase)\b"
                       r"|\bdomain\b.{0,60}\bsteht zum verkauf\b", re.I)
@@ -639,10 +646,22 @@ def nameservers(domain):
     return sorted({a["data"].rstrip(".").lower() for a in data.get("Answer", []) if a.get("type") == 2})
 
 
+def _asset_hosts(page):
+    """Hostnames of scripts, stylesheets, images and frames embedded in page."""
+    hosts = set()
+    for _q, quoted, bare in ASSET_URL.findall(page or ""):
+        host = (urllib.parse.urlsplit(quoted or bare).hostname or "").lower()
+        if host:
+            hosts.add(host)
+    return hosts
+
+
 def for_sale(final, page, servers=()):
     """Is a domain parked or offered for sale? final, page: where its address leads; servers: its nameservers."""
     hosts = [(urllib.parse.urlsplit(final).hostname or "").lower(), *servers]
-    return any(host_in(h, DOMAIN_MARKETS) for h in hosts) or bool(FOR_SALE.search(page_text(page)))
+    return (any(host_in(h, DOMAIN_MARKETS) for h in hosts)
+            or any(host_in(h, PARKING_ASSETS) for h in _asset_hosts(page))
+            or bool(FOR_SALE.search(page_text(page))))
 
 
 # Below this much visible text, a page may be a placeholder rather than somebody's website
