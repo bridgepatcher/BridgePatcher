@@ -44,7 +44,9 @@ def is_self(path):
 
 
 # Reviewed deletions: paths (glob patterns) listed here don't raise the "file with an upstream
-# copyright notice was deleted" warning. Only that warning - violations are never suppressed.
+# copyright notice was deleted" warning. Reviewed images: "sha256:<digest>" of an image checked by hand
+# doesn't raise the "Might contain <artwork>" warning; any change to the image brings it back.
+# Only those warnings - violations are never suppressed.
 # Read from the checked-out base branch, so a PR can't allowlist its own changes.
 ALLOW_FILE = ".github/license-guard-allow.txt"
 
@@ -770,7 +772,7 @@ def _save_cache(cache):
         pass
 
 
-def scan_artwork(head, add):
+def scan_artwork(head, add, allow=()):
     try:
         from PIL import Image
         Image.MAX_IMAGE_PIXELS = 50_000_000
@@ -854,9 +856,14 @@ def scan_artwork(head, add):
                     [f"  {art['holder']}'s artwork was found inside this image {score}, e.g. scaled, rotated,",
                      "  placed in a box or partly covered.", "  Replace it with your own artwork."])
             elif full >= EMB_FULL[0] or part >= EMB_PART[0]:
+                digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+                if digest in allow:
+                    continue
                 add("warning", path, f"Might contain {art['name']}{where}",
                     [f"  Parts of this image look like {art['holder']}'s artwork {score}.",
-                     "  Check by hand; if it shows the artwork, replace it."])
+                     "  Check by hand; if it shows the artwork, replace it.",
+                     f"  If it is your own artwork, a maintainer can add this line to {ALLOW_FILE}:",
+                     f"  {digest}"])
 
     def check_image(path, sha, data, where=""):
         """Known artwork, embedded artwork and drive icons in one image. False if it can't be decoded."""
@@ -1153,7 +1160,7 @@ def main():
 
 
     # 4) Known copyrighted artwork anywhere in the audited tree
-    scan_artwork(re.split(r"\.\.\.?", DIFF_RANGE)[-1], add)
+    scan_artwork(re.split(r"\.\.\.?", DIFF_RANGE)[-1], add, allow)
 
     # 5) Former project name / Dortania's app name anywhere in the audited tree
     scan_names(re.split(r"\.\.\.?", DIFF_RANGE)[-1], add)
