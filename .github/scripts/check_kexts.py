@@ -54,6 +54,23 @@ warning = likely bug or risky code, listed but doesn't fail):
   user-client   warning  publishes an IOUserClient (IOUserClientClass): a kernel
                          interface any process can call - review its input checks
 
+  patched-check error    pull requests only: a closed-source kext's binary was patched
+                         in a function that handles keys, authentication, signatures,
+                         user-client calls or untrusted input, in a way vulnerable
+                         patches do (check removed, stored state cleared, call
+                         dropped, ...). Needs a review, see REVIEWED_PATCHES
+  patched-code  warning  the same in any other function, changed data, or another build
+  entitlement   error    pull requests only: Info.plist no longer asks for an
+                         entitlement (IOUserClientEntitlements), or adds a user client
+  new-binary    warning  pull requests only: a closed-source kext with no version on
+                         the base branch to compare it with
+
+The last four compare the PR's kexts with the base branch's, see kext_patch_diff.py. Open
+source and the project's own kexts are left out: their source shows what changed. A
+patched-check or entitlement error becomes a warning once a maintainer has listed the
+SHA-256 of the binary (or Info.plist) in .github/kext-patches-reviewed.txt on the base branch; the PR's own copy
+of that file is never read.
+
 no-stack-protector, unsafe-string and user-client can only be fixed by changing the
 source and rebuilding. They're only reported for kexts that licenses/kexts.json lists
 under open_source (licence and source URL known) and for the project's own kexts (the
@@ -68,11 +85,12 @@ Exit codes: 0 no new errors, 1 new errors, 2 the check could not run.
 
 Usage:
   check_kexts.py --root DIR [--baseline DIR] [--json FILE] [--summary FILE]
-                 [--issue FILE] [--comment FILE]
+                 [--issue FILE] [--reviewed FILE]
 """
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import plistlib
 import re
@@ -80,6 +98,10 @@ import struct
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kext_patch_diff
 
 KEXTS_DIR = "payloads/Kexts"
 MAX_ENTRY_BYTES = 256 << 20      # one unpacked file
@@ -94,6 +116,7 @@ VM_PROT_WRITE, VM_PROT_EXECUTE = 0x2, 0x4
 N_TYPE, N_UNDF, N_SECT, N_EXT, N_STAB = 0x0E, 0x0, 0x0E, 0x01, 0xE0
 S_ATTR_CODE = 0x80000400                      # S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
 SECTION_TYPE, SYMBOL_POINTERS = 0xFF, (0x6, 0x7)   # S_NON_LAZY_ / S_LAZY_SYMBOL_POINTERS
+ZEROFILL = (0x1, 0xC, 0x12)                   # S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL
 CPU_SUBTYPE_X86_64_H = 8                      # Haswell and newer only
 CPU_SUBTYPE_MASK = 0x00FFFFFF
 
@@ -101,6 +124,7 @@ UNSAFE_STRING = ("_strcpy", "_strcat", "_sprintf", "_vsprintf")
 STACK_CHK = "___stack_chk_fail"
 CONFIG_PLIST = "payloads/Config/config.plist"
 LICENSE_MANIFEST = "licenses/kexts.json"
+REVIEWED_PATCHES = ".github/kext-patches-reviewed.txt"
 # Only fixable by changing the source and rebuilding the kext
 REBUILD_ONLY = {"no-stack-protector", "unsafe-string", "user-client"}
 OLDEST_64BIT_DARWIN = 11
@@ -161,6 +185,18 @@ RULES = {
     "user-client": ("warning", "vulnerability",
                     "An IOUserClient is a kernel interface user processes can call. Every method has to check its input sizes and the caller - a missing check is a local privilege escalation.",
                     "Ein IOUserClient ist eine Kernel-Schnittstelle, die Prozesse aufrufen können. Jede Methode muss Eingabegrößen und Aufrufer prüfen - sonst lokale Rechteausweitung."),
+    "patched-check": ("error", "vulnerability",
+                      "A binary patch changes security-relevant code of a closed-source kext. A check that no longer runs can open a hole the original didn't have.",
+                      "Ein Binary-Patch ändert sicherheitsrelevanten Code einer Closed-Source-Kext. Eine Prüfung, die nicht mehr läuft, kann eine neue Lücke öffnen."),
+    "entitlement": ("error", "vulnerability",
+                    "The kext's Info.plist lets more processes talk to the driver than before.",
+                    "Die Info.plist der Kext lässt mehr Prozesse mit dem Treiber sprechen als vorher."),
+    "patched-code": ("warning", "vulnerability",
+                     "A binary patch changes a closed-source kext. The diff on GitHub doesn't show what it does.",
+                     "Ein Binary-Patch ändert eine Closed-Source-Kext. Der Diff auf GitHub zeigt nicht, was er tut."),
+    "new-binary": ("warning", "vulnerability",
+                   "A closed-source kext BridgePatcher didn't ship before, so there is nothing to compare it with.",
+                   "Eine bisher nicht ausgelieferte Closed-Source-Kext - es gibt nichts zum Vergleichen."),
 }
 
 
@@ -264,6 +300,30 @@ RULE_TEXT = {
         "fix": "Review the user client: restrict who may open it (root or an entitlement in newUserClient/initWithTask), bounds-check the method selector against the dispatch table, check every input size.",
         "de": "Zu prüfen: Über einen IOUserClient können Apps Methoden im Kernel aufrufen - fehlt eine Prüfung (Index, Eingabegröße, Aufrufer), wird daraus Rechteausweitung. Kein bestätigter Fehler, sondern Prüfauftrag.",
     },
+    "patched-check": {
+        "title": "Patch changes a security check",
+        "what": "This PR patches the machine code of a closed-source kext in a function that handles keys, authentication, signatures, calls from apps or untrusted input, and the patch does something vulnerable patches do: it removes or changes a check, clears stored state, drops a call or returns a fixed value. For example, accepting a Wi-Fi handshake message without its replay check lets an attacker nearby reinstall a key that is already in use (KRACK) and decrypt traffic; a skipped size or permission check in a user client gives an app kernel rights. The finding shows where to look - it isn't proof of a vulnerability.",
+        "fix": "Fix the cause without weakening the check, or drop that part of the patch. If the change is safe, a second person disassembles the listed functions, writes in the PR why an attacker can't use them, and a maintainer adds the SHA-256 shown below to .github/kext-patches-reviewed.txt on main. Then re-run this check.",
+        "de": "Schwachstelle möglich: Der PR ändert per Binary-Patch eine sicherheitsrelevante Funktion (Schlüssel, Anmeldung, Signaturen, App-Schnittstelle, fremde Eingaben) - Prüfung entfernt/geändert, Zustand gelöscht, Aufruf entfernt. Kein Beweis, sondern Prüfauftrag. Lösung: Ursache beheben, ohne die Prüfung zu schwächen; oder eine zweite Person prüft die Funktionen und ein Maintainer trägt die SHA-256 auf main in .github/kext-patches-reviewed.txt ein, danach den Check neu starten.",
+    },
+    "entitlement": {
+        "title": "Driver opened to more processes",
+        "what": "IOUserClientEntitlements makes macOS refuse processes without that entitlement. If it is removed or changed, or a new IOUserClientClass is added, processes that were kept out before can open the driver and call its kernel methods.",
+        "fix": "Keep the original entitlement and user client. If the change is needed, explain in the PR who can open the driver now and why that's safe, and have it reviewed like a patched check.",
+        "de": "Schwachstelle möglich: Der Treiber ist für mehr Prozesse offen als vorher (IOUserClientEntitlements entfernt/geändert oder neue IOUserClientClass). Lösung: Original beibehalten oder begründen und prüfen lassen.",
+    },
+    "patched-code": {
+        "title": "Patched closed-source code",
+        "what": "This PR changes the machine code or data of a closed-source kext outside the functions known to be security-relevant, or replaces it with another build. Function names are only a hint, so a hole can hide here too.",
+        "fix": "List every patched region in the PR with its original and new bytes and what it does, so that somebody else can check it.",
+        "de": "Der PR ändert Code oder Daten einer Closed-Source-Kext. Lösung: jede geänderte Stelle im PR mit alten und neuen Bytes und Zweck dokumentieren, damit andere sie prüfen können.",
+    },
+    "new-binary": {
+        "title": "New closed-source kext",
+        "what": "BridgePatcher didn't ship this kext before, so this check can't tell whether its code was modified. It runs in the kernel with full rights.",
+        "fix": "Say in the PR which macOS version the original comes from, and list every byte that differs from it.",
+        "de": "Neue Closed-Source-Kext ohne Vergleichsversion. Lösung: im PR angeben, aus welcher macOS-Version das Original stammt und welche Bytes abweichen.",
+    },
 }
 
 
@@ -280,6 +340,7 @@ class Kext:
         self.info = info if isinstance(info, dict) else {}
         self.executable = executable    # bytes or None
         self.exe_name = exe_name
+        self.info_sha256 = ""           # of Info.plist, for .github/kext-patches-reviewed.txt
         self.problems = problems        # bundle problems found while reading
         self.slices, self.macho_error = {}, None
         if executable is not None:
@@ -322,7 +383,7 @@ def _bundles(names) -> list:
 
 def _read_bundle(archive: str, prefix: str, read, names: set) -> Kext:
     problems = []
-    info = None
+    info, data = None, b""
     try:
         data = read(f"{prefix}/Contents/Info.plist", MAX_PLIST_BYTES)
         info = plistlib.loads(data)
@@ -346,7 +407,9 @@ def _read_bundle(archive: str, prefix: str, read, names: set) -> Kext:
                 problems.append(f"Contents/MacOS/{exe} can't be read: {error}")
     inner = prefix.split("/")
     path = "/".join(inner[next(i for i, p in enumerate(inner) if p.endswith(".kext")):])
-    return Kext(archive, path, info, executable, exe_name, problems)
+    kext = Kext(archive, path, info, executable, exe_name, problems)
+    kext.info_sha256 = hashlib.sha256(data).hexdigest()
+    return kext
 
 
 def read_kexts(root: Path, fatal: list) -> list:
@@ -395,6 +458,16 @@ def read_kexts(root: Path, fatal: list) -> list:
 # Mach-O
 # ----------------------------------------------------------------------------
 
+class Section(NamedTuple):
+    segment: str
+    name: str
+    addr: int
+    size: int
+    offset: int
+    code: bool
+    zerofill: bool
+
+
 class Slice:
     def __init__(self, data: bytes) -> None:
         if len(data) < 28:
@@ -408,6 +481,10 @@ class Slice:
         if offset + sizeofcmds > len(data):
             raise ValueError("load commands run past the end of the file")
         self.segments, self.undefined, self.exported = [], set(), set()
+        # For kext_patch_diff.py: every section, symbols by address (functions: the ones in
+        # code sections) and the external symbol each relocated address refers to
+        self.data, self.sections, self.symbols, self.relocations = data, [], {}, {}
+        self.haswell = None      # the x86_64h Slice next to this x86_64 one
         # Undefined symbols the code refers to directly (relocations in instruction sections).
         # Ones referenced only from vtables are patched by vtable slot when the kernel links
         # the kext, so a different name there isn't a link error. None: no classic relocations.
@@ -445,12 +522,18 @@ class Slice:
                     reloff, nreloc, flags = struct.unpack_from("<III", data, at + (56 if cmd == LC_SEGMENT_64 else 48))
                     # Code, and the GOT/symbol pointers code calls through - not vtables or other data
                     sect_name = data[at:at + 16].split(b"\0")[0]
+                    sect_off = struct.unpack_from("<I", data, at + (48 if cmd == LC_SEGMENT_64 else 40))[0]
+                    zerofill = flags & SECTION_TYPE in ZEROFILL
+                    if not zerofill and sect_off + sect_len > len(data):
+                        raise ValueError(f"section {sect_name.decode('latin1')} runs past the end of the file")
+                    self.sections.append(Section(data[at + 16:at + 32].split(b"\0")[0].decode("latin1"), sect_name.decode("latin1"),
+                                                 addr, sect_len, sect_off, bool(flags & S_ATTR_CODE), zerofill))
                     sections.append((addr, sect_len, bool(flags & S_ATTR_CODE) or flags & SECTION_TYPE in SYMBOL_POINTERS
                                      or sect_name in (b"__got", b"__auth_got")))
                     if flags & S_ATTR_CODE and nreloc:
                         if reloff + nreloc * 8 > len(data):
                             raise ValueError(f"relocations of {name} run past the end of the file")
-                        code_relocs.append((reloff, nreloc))
+                        code_relocs.append((reloff, nreloc, addr))
             elif cmd == LC_DYSYMTAB:
                 extrel = struct.unpack_from("<II", data, offset + 64)   # extreloff, nextrel
             elif cmd == LC_SYMTAB:
@@ -460,6 +543,9 @@ class Slice:
                     raise ValueError("symbol table runs past the end of the file")
                 for i in range(nsyms):
                     strx, n_type = struct.unpack_from("<IB", data, symoff + i * entry)
+                    if n_type & N_TYPE == N_SECT and not n_type & N_STAB and strx < strsize:
+                        value = struct.unpack_from("<Q" if wide else "<I", data, symoff + i * entry + 8)[0]
+                        self.symbols[value] = data[stroff + strx:data.find(b"\0", stroff + strx)].decode("latin1")
                     if not n_type & N_EXT or n_type & N_STAB or strx >= strsize:
                         continue
                     raw = data[stroff + strx:data.find(b"\0", stroff + strx)].decode("latin1")
@@ -480,14 +566,18 @@ class Slice:
 
         if code_relocs or extrel and extrel[1]:
             self.code_refs = set()
-            for reloff, nreloc in code_relocs:
-                self.code_refs.update(name for _, name in relocs(reloff, nreloc))
+            for reloff, nreloc, addr in code_relocs:
+                self.relocations.update(relocs(reloff, nreloc, addr))
+            self.code_refs.update(self.relocations.values())
             if extrel and extrel[1]:
                 # Final-linked kexts: r_address is relative to the first segment
                 base = first_segment or 0
                 for address, name in relocs(extrel[0], extrel[1], base):
+                    self.relocations[address] = name
                     if any(a <= address < a + n and code for a, n, code in sections):
                         self.code_refs.add(name)
+        code = [s for s in self.sections if s.code]
+        self.functions = {a: n for a, n in self.symbols.items() if any(s.addr <= a < s.addr + s.size for s in code)}
 
 
 def macho_slices(data: bytes) -> dict:
@@ -516,6 +606,9 @@ def macho_slices(data: bytes) -> dict:
             kept = slices.get(cputype)
             if kept is None or kept.cpusubtype & CPU_SUBTYPE_MASK == CPU_SUBTYPE_X86_64_H:
                 slices[cputype] = piece
+                piece.haswell = kept
+            elif piece.cpusubtype & CPU_SUBTYPE_MASK == CPU_SUBTYPE_X86_64_H:
+                kept.haswell = piece
         return slices
     single = Slice(data)
     return {single.cputype: single}
@@ -789,7 +882,78 @@ def _effective_rebuildable(root: Path, baseline_root: Path | None = None):
     return list(dict.fromkeys(base_patterns + pr_patterns))
 
 
-def run_tree(root: Path, baseline_root: Path | None = None) -> dict:
+def reviewed_patches(path: Path) -> dict:
+    """{SHA-256: reason} of the kext binaries a maintainer has reviewed."""
+    out = {}
+    if path.is_file() and not path.is_symlink():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            entry, _, reason = line.partition("#")
+            if re.fullmatch(r"[0-9a-fA-F]{64}", entry.strip()):
+                out[entry.strip().lower()] = reason.strip()
+    return out
+
+
+def _user_clients(info: dict) -> dict:
+    """{user client class: entitlements that open it} from the personalities, plus the driver-wide key."""
+    out = {}
+    personalities = info.get("IOKitPersonalities")
+    for source in [info] + [p for p in (personalities.values() if isinstance(personalities, dict) else []) if isinstance(p, dict)]:
+        if "IOUserClientClass" in source or "IOUserClientEntitlements" in source:
+            name = str(source.get("IOUserClientClass") or source.get("IOClass") or "(driver)")
+            value = source.get("IOUserClientEntitlements")
+            out.setdefault(name, set()).add(json.dumps(value, sort_keys=True, default=str) if value else "")
+    return out
+
+
+def check_patches(kexts: list, base_kexts: list, reviewed: dict, base_open, all_open) -> list:
+    """Closed-source kexts of a PR against the base branch's: which code changed, and does the
+    change weaken a check?"""
+    def is_open(kext: Kext, patterns) -> bool:
+        return any(fnmatch.fnmatchcase(kext.archive, pattern) for pattern in patterns or [])
+
+    def stem(kext: Kext) -> str:
+        return re.sub(r"-v\d[^/]*$", "", kext.archive)
+
+    out = []
+    shipped = {hashlib.sha256(k.executable).hexdigest() for k in base_kexts if k.executable is not None}
+    for kext in kexts:
+        # The same archive's kext first, then the one with the same identifier
+        old = next((k for k in base_kexts if (stem(k), k.path) == (stem(kext), kext.path)), None) \
+            or next((k for k in base_kexts if k.bundle_id and k.bundle_id == kext.bundle_id), None)
+        # The base branch decides what's open source: a PR can't move a kext it patches there
+        if is_open(old, base_open) if old else is_open(kext, all_open):
+            continue
+        digest = hashlib.sha256(kext.executable).hexdigest() if kext.executable is not None else ""
+        found = []
+        if old:
+            before, after = _user_clients(old.info), _user_clients(kext.info)
+            for name in sorted(after):
+                if after[name] - before.get(name, set()):
+                    what = "changes the entitlements that protect" if name in before else "adds"
+                    found.append(("entitlement", name, "error", f"Info.plist {what} user client {name}"))
+            for name in sorted(set(before) - set(after)):
+                if before[name] != {""}:
+                    found.append(("entitlement", name, "error", f"Info.plist drops the entitlements of {name}"))
+        if kext.x86 is not None and (digest not in shipped):
+            if old is None or old.x86 is None:
+                found.append(("new-binary", "", "warning", f"Contents/MacOS/{kext.exe_name} (SHA-256 {digest}) has no version on the base branch"))
+            else:
+                for change in kext_patch_diff.compare(old.x86, kext.x86, kext.bundle_id):
+                    rule = "patched-check" if change["severity"] == "error" else "patched-code"
+                    found.append((rule, change["function"], change["severity"], change["detail"]))
+        for rule, key, severity, detail in found:
+            if severity == "error":
+                # The file that changed: reviewing the binary doesn't cover a later Info.plist change
+                sha = kext.info_sha256 if rule == "entitlement" else digest
+                if sha in reviewed:
+                    severity, detail = "warning", f"reviewed ({reviewed[sha] or 'no reason given'}) - {detail}"
+                else:
+                    detail += f" [SHA-256 {sha}]"
+            out.append(_finding(kext, rule, f"{kext.path}|{key}", detail, severity=severity))
+    return out
+
+
+def run_tree(root: Path, baseline_root: Path | None = None, reviewed: dict | None = None) -> dict:
     fatal = []
     kexts = read_kexts(root, fatal)
     providers = {}
@@ -803,6 +967,9 @@ def run_tree(root: Path, baseline_root: Path | None = None) -> dict:
     findings += check_linking(kexts, providers)
     findings += check_kernel_range(root, kexts)
     rebuildable = _effective_rebuildable(root, baseline_root)
+    if baseline_root:
+        findings += check_patches(kexts, read_kexts(baseline_root, []), reviewed or {},
+                                  rebuildable_archives(baseline_root), rebuildable)
     if rebuildable is not None:
         findings = [f for f in findings if f["rule"] not in REBUILD_ONLY
                     or any(fnmatch.fnmatchcase(f["archive"], pattern) for pattern in rebuildable)]
@@ -824,7 +991,7 @@ def run_tree(root: Path, baseline_root: Path | None = None) -> dict:
 
 def _code(value) -> str:
     """Inline code for untrusted text (from a PR's plists): no backticks, no mentions, one line."""
-    text = re.sub(r"\s+", " ", str(value)).replace("`", "'").replace("@", "@\u200b")[:300].replace("|", "\\|")
+    text = re.sub(r"\s+", " ", str(value)).replace("`", "'").replace("@", "@\u200b")[:600].replace("|", "\\|")
     return f"`{text}`"
 
 
@@ -848,7 +1015,7 @@ def _grouped(findings: list) -> str:
         kind = RULES[rule][1]
         icon = "❌" if severity == "error" else "⚠️"
         label = "Vulnerability" if kind == "vulnerability" else "Bug"
-        out.append(f"#### {icon} {label}: {text['title']} - {len(group)} kext(s)\n")
+        out.append(f"#### {icon} {label}: {text['title']} - {len({(f['kext'], f['bundle_id']) for f in group})} kext(s)\n")
         out.append(f"**{'What the vulnerability is' if kind == 'vulnerability' else 'What goes wrong'}:** {text['what']}\n")
         out.append(f"**How to fix it:** {text['fix']}\n")
         out.append(f"<details><summary>Deutsch</summary>\n\n{text['de']}\n</details>\n")
@@ -898,12 +1065,14 @@ def main() -> int:
     parser.add_argument("--json")
     parser.add_argument("--summary", help="markdown for the job summary / PR comment")
     parser.add_argument("--issue", help="markdown for the tracking issue (main)")
+    parser.add_argument("--reviewed", help=f"reviewed kext patches (default: the baseline's {REVIEWED_PATCHES})")
     args = parser.parse_args()
 
     base = {}
     try:
         baseline = Path(args.baseline) if args.baseline else None
-        result = run_tree(Path(args.root), baseline_root=baseline)
+        result = run_tree(Path(args.root), baseline_root=baseline,
+                          reviewed=reviewed_patches(Path(args.reviewed) if args.reviewed else baseline / REVIEWED_PATCHES) if baseline else None)
         if baseline:
             base = run_tree(baseline)
             base_keys = {f["key"] for f in base["findings"]}

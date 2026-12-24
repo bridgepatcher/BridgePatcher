@@ -18,6 +18,15 @@ name: Kext bugs and vulnerabilities
 #   source, so they're only reported for kexts licenses/kexts.json lists as open
 #   source or as BridgePatcher's own ("own": true), not for Apple's or other
 #   closed-source kexts.
+#   Binary patches (pull requests): Apple's and other closed-source kexts are
+#   disassembled (.github/scripts/kext_patch_diff.py) and compared with the base
+#   branch's. A patch that removes or changes a check, clears stored state, drops
+#   a call or returns a fixed value in code that handles keys, authentication,
+#   signatures, calls from apps or untrusted input fails the PR, and so does a
+#   user client opened to more processes. Other changed code is a warning.
+#   After a review, a maintainer adds the SHA-256 from the finding to
+#   .github/kext-patches-reviewed.txt on the base branch and re-runs the check.
+#   A PR's own copy of that file is ignored.
 # See the script for every rule and what it means on a Mac.
 #
 # Static check: GitHub's runners can't load kexts. Dependencies on Apple's own
@@ -52,6 +61,7 @@ on:
       - "payloads/Config/config.plist"
       - "licenses/kexts.json"
       - ".github/scripts/check_kexts.py"
+      - ".github/scripts/kext_patch_diff.py"
       - ".github/workflows/kext-check.yml"
   release:
     types: [published]
@@ -85,10 +95,19 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth 1 origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
           mkdir pr "$RUNNER_TEMP/kext-check"
+          # The base branch as it is now: a re-run keeps the old base.sha, which doesn't have
+          # a review added since
+          git fetch --no-tags --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/base-now"
+          reviewed=".github/kext-patches-reviewed.txt"
+          : > "$RUNNER_TEMP/kext-patches-reviewed.txt"
+          if git cat-file -e "origin/base-now:$reviewed" 2>/dev/null; then
+            git show "origin/base-now:$reviewed" > "$RUNNER_TEMP/kext-patches-reviewed.txt"
+          fi
           # git archive writes plain files and directories; nothing from the PR is executed
           paths=""
           for p in payloads/Kexts payloads/Config/config.plist licenses/kexts.json; do
@@ -125,7 +144,7 @@ jobs:
             exit 0
           fi
           if [ "$EVENT" = "pull_request_target" ]; then
-            python3 -I "$script" --root pr --baseline . \
+            python3 -I "$script" --root pr --baseline . --reviewed "$RUNNER_TEMP/kext-patches-reviewed.txt" \
               --json "$out/result.json" --summary "$out/summary.md"
           else
             python3 -I "$script" --root . \
