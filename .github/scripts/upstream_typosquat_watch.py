@@ -710,6 +710,10 @@ def site_status(key):
     servers = ts.nameservers(ts.registrable(host)) or ()
     if ts.resolve(host):
         _st, final, page = ts.fetch(f"https://{host}{path}", error_body=True)
+        if not page:
+            plain = ts.fetch(f"http://{host}{path}", error_body=True)
+            if plain[2]:
+                _st, final, page = plain
         if ts.for_sale(final, page, servers):
             return FOR_SALE
         return NO_IMITATION
@@ -1102,11 +1106,18 @@ def refresh_gone(state, seen):
     """Status of entries that were listed before but weren't found by this run (down, deleted, ...).
     `seen` holds what this run found: comparing last_seen with today's date isn't enough, because
     an earlier run on the same day has already stamped today's date on entries that are gone now."""
+    parked = {h.lower(): e for h, e in (state.get("parked") or {}).items()}
     gone_sites = [h for h in state["sites"] if h not in seen["sites"]]
+    to_check = []
+    for h in gone_sites:
+        if h.lower() in parked:
+            state["sites"][h]["status"] = parked[h.lower()]["status"]
+        else:
+            to_check.append(h)
     gone_repos = [r for r in state["repos"] if r not in seen["repos"]]
     gone_repos += [("spam", r) for r in state["spam"] if r not in seen["spam"]]
     with cf.ThreadPoolExecutor(max_workers=4) as ex:
-        for h, s in zip(gone_sites, ex.map(site_status, gone_sites)):
+        for h, s in zip(to_check, ex.map(site_status, to_check)):
             state["sites"][h]["status"] = s
     for r in gone_repos:
         kind, r = r if isinstance(r, tuple) else ("repos", r)
@@ -1282,9 +1293,11 @@ def listings(state, seen, forks):
     listed = lambda kind, k, e: k in seen[kind] or taken_down(e)
     sites = {h: e for h, e in state["sites"].items() if mine(e) and listed("sites", h, e)}
     repos = {r: e for r, e in state["repos"].items() if mine(e) and listed("repos", r, e)}
-    gone_sites = {h: e for h, e in state["sites"].items() if mine(e) and h not in sites}
+    parked = set() if forks else {h.lower() for h in (state.get("parked") or {})}
+    gone_sites = {h: e for h, e in state["sites"].items() if mine(e) and h not in sites and h.lower() not in parked}
     gone_repos = {r: e for r, e in state["repos"].items() if mine(e) and r not in repos}
-    gone_repos.update({k: e for k, e in (state.get("handled") or {}).items() if mine(e)})
+    gone_repos.update({k: e for k, e in (state.get("handled") or {}).items()
+                       if mine(e) and k.lower() not in parked})
     return sites, repos, gone_sites, gone_repos
 
 
@@ -1368,7 +1381,8 @@ def render(state, seen, forks_issue=None):
             out += ["", SITE_MENTION_NOTE]
     else:
         out.append("None found right now.")
-    parked = state.get("parked") or {}
+    active_sites = {h.lower() for h in sites}
+    parked = {h: e for h, e in (state.get("parked") or {}).items() if h.lower() not in active_sites}
     if parked:
         out += ["", f"### Registered lookalike domains without a website yet ({len(parked)})",
                 "Newly registered names that imitate the project, and domains with its exact name, that don't show "
@@ -1677,6 +1691,9 @@ def main():
     now_warned = sorted(r for r, e in found_repos.items() if is_warned(e) and not is_malicious(e)
                         and r in state["repos"] and not is_warned(state["repos"][r]))
     new_repos = merge(state["repos"], found_repos)
+    active_hosts = {k.lower() for k in found_sites}
+    for h in [h for h in state["watch"] if h.lower() in active_hosts]:
+        del state["watch"][h]
     state["parked"] = describe_parked(undismissed(state, state["watch"]))
     refresh_gone(state, seen)
     removed = prune_taken_down(state, seen)
