@@ -120,7 +120,7 @@ To start using the project, please see our in-depth guide:
 
 ## Support
 
-This project is offered on an AS-IS basis, and we do not guarantee support for any issues that may arise. Community support for this independent project is provided through [GitHub Discussions](https://github.com/bridgepatcher/BridgePatcher/discussions).
+This project is offered on an AS-IS basis, and we do not guarantee support for any issues that may arise. Community support for this independent project is provided through [GitHub Discussions](https://github.com/bridgepatcher/BridgePatcher/discussions) and [r/BridgePatcher on Reddit](https://www.reddit.com/r/BridgePatcher/).
 
 ## Running from source
 
@@ -204,6 +204,7 @@ reword them freely.
     * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16); fix createinstallmedia TCC denial and installer flash error UI
     * work on the build pipeline and packaging
     * work on the Privileged Helper Tool
+    * work on documentation
 * [borderxngel](https://github.com/borderxngel)
     * work on the OpenCore EFI builder and config
     * work on the GUI: fix prevent infinite loading when AppleDB catalog parsing fails
