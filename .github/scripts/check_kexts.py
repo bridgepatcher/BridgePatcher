@@ -77,6 +77,10 @@ under open_source (licence and source URL known) and for the project's own kexts
 not_checked group marked "own": true), even where their source isn't public. For
 Apple's and other closed-source kexts nothing could be done about them, so they're left
 out of every report. If the manifest can't be read, they're reported for every kext.
+Once a maintainer has reviewed one of these warnings on a specific build, listing its
+rule and SHA-256 digest(s) in .github/kext-warnings-reviewed.txt on the base branch
+accepts that exact build; any rebuild or update changes the digest and triggers a new
+review.
 
 Pull requests: run on the PR's files with --baseline <base checkout>; only findings the
 PR adds fail it, ones already on the base branch are listed separately.
@@ -85,7 +89,7 @@ Exit codes: 0 no new errors, 1 new errors, 2 the check could not run.
 
 Usage:
   check_kexts.py --root DIR [--baseline DIR] [--json FILE] [--summary FILE]
-                 [--issue FILE] [--reviewed FILE]
+                 [--issue FILE] [--reviewed FILE] [--reviewed-warnings FILE]
 """
 
 import argparse
@@ -125,6 +129,7 @@ STACK_CHK = "___stack_chk_fail"
 CONFIG_PLIST = "payloads/Config/config.plist"
 LICENSE_MANIFEST = "licenses/kexts.json"
 REVIEWED_PATCHES = ".github/kext-patches-reviewed.txt"
+REVIEWED_WARNINGS = ".github/kext-warnings-reviewed.txt"
 # Only fixable by changing the source and rebuilding the kext
 REBUILD_ONLY = {"no-stack-protector", "unsafe-string", "user-client"}
 OLDEST_64BIT_DARWIN = 11
@@ -285,8 +290,8 @@ RULE_TEXT = {
     "no-stack-protector": {
         "title": "No stack protector",
         "what": "The stack protector puts a random value (canary) between a function's local buffers and its return address and panics if it was overwritten. These kexts have no such check, so if any of their functions copies too much data - from a device, NVRAM, a boot-arg or a user-space request - into a local buffer, the return address is silently overwritten. Whoever controls that data can redirect the kernel to their own code: full control of the Mac, past SIP. It is a missing safety net, not proof of a bug - and clang only adds canaries to functions with local arrays, so a kext without any has nothing to protect.",
-        "fix": "Rebuild with -fstack-protector-strong (in Xcode under Other C Flags), or ask upstream for such a build.",
-        "de": "Schwachstelle: kein Stack-Schutz - ein zu langer Wert in einem lokalen Puffer überschreibt unbemerkt die Rücksprungadresse; wer die Daten kontrolliert, kann eigenen Code im Kernel ausführen. Lösung: mit -fstack-protector-strong neu bauen.",
+        "fix": "Rebuild with -fstack-protector-strong (in Xcode under Other C Flags), or ask upstream for such a build. If the source has no local stack buffers to protect, a maintainer can record `no-stack-protector <exe-sha256>` in .github/kext-warnings-reviewed.txt on main.",
+        "de": "Schwachstelle: kein Stack-Schutz - ein zu langer Wert in einem lokalen Puffer überschreibt unbemerkt die Rücksprungadresse; wer die Daten kontrolliert, kann eigenen Code im Kernel ausführen. Lösung: mit -fstack-protector-strong neu bauen oder nach Quellcode-Prüfung in .github/kext-warnings-reviewed.txt auf main eintragen.",
     },
     "unsafe-string": {
         "title": "Unbounded string copies (strcpy, strcat, sprintf)",
@@ -297,8 +302,8 @@ RULE_TEXT = {
     "user-client": {
         "title": "Kernel interface reachable from apps (IOUserClient)",
         "what": "An IOUserClient lets processes open a connection to the driver and call its methods with their own numbers and buffers. Every method runs in the kernel, so one missing check - a method index not bounds-checked, an input size trusted, no check of who is calling - lets an ordinary app or malware get kernel rights (local privilege escalation). The finding means the interface exists and needs that review - it isn't a confirmed bug.",
-        "fix": "Review the user client: restrict who may open it (root or an entitlement in newUserClient/initWithTask), bounds-check the method selector against the dispatch table, check every input size.",
-        "de": "Zu prüfen: Über einen IOUserClient können Apps Methoden im Kernel aufrufen - fehlt eine Prüfung (Index, Eingabegröße, Aufrufer), wird daraus Rechteausweitung. Kein bestätigter Fehler, sondern Prüfauftrag.",
+        "fix": "Review the user client: restrict who may open it (root or an entitlement in newUserClient/initWithTask), bounds-check the method selector against the dispatch table, check every input size. Once reviewed, a maintainer can record `user-client <exe-sha256> <info-plist-sha256>` in .github/kext-warnings-reviewed.txt on main.",
+        "de": "Zu prüfen: Über einen IOUserClient können Apps Methoden im Kernel aufrufen - fehlt eine Prüfung (Index, Eingabegröße, Aufrufer), wird daraus Rechteausweitung. Kein bestätigter Fehler, sondern Prüfauftrag; nach Prüfung in .github/kext-warnings-reviewed.txt auf main eintragen.",
     },
     "patched-check": {
         "title": "Patch changes a security check",
@@ -340,7 +345,8 @@ class Kext:
         self.info = info if isinstance(info, dict) else {}
         self.executable = executable    # bytes or None
         self.exe_name = exe_name
-        self.info_sha256 = ""           # of Info.plist, for .github/kext-patches-reviewed.txt
+        self.exe_sha256 = hashlib.sha256(executable).hexdigest() if executable is not None else ""
+        self.info_sha256 = ""           # of Info.plist, for reviewed-patch / reviewed-warning lists
         self.problems = problems        # bundle problems found while reading
         self.slices, self.macho_error = {}, None
         if executable is not None:
@@ -893,6 +899,35 @@ def reviewed_patches(path: Path) -> dict:
     return out
 
 
+def reviewed_warnings(path: Path) -> dict:
+    """{(rule, sha256, ...): reason} of open-source kext warnings a maintainer has reviewed.
+
+    Only warning-only rebuildable rules (REBUILD_ONLY) are accepted here so an entry can
+    never suppress an error. 'user-client' requires both the Mach-O executable and
+    Info.plist SHA-256 digests so modifying either invalidates the review.
+    """
+    out = {}
+    if path.is_file() and not path.is_symlink():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            entry, _, reason = line.partition("#")
+            parts = entry.split()
+            if not parts or parts[0] not in REBUILD_ONLY:
+                continue
+            rule = parts[0]
+            expected_hashes = 2 if rule == "user-client" else 1
+            if len(parts) == 1 + expected_hashes and all(re.fullmatch(r"[0-9a-fA-F]{64}", h) for h in parts[1:]):
+                out[(rule, *(h.lower() for h in parts[1:]))] = reason.strip()
+    return out
+
+
+def _warning_review_key(kext: Kext, rule: str):
+    if rule not in REBUILD_ONLY or not kext.exe_sha256:
+        return None
+    if rule == "user-client":
+        return (rule, kext.exe_sha256, kext.info_sha256) if kext.info_sha256 else None
+    return (rule, kext.exe_sha256)
+
+
 def _user_clients(info: dict) -> dict:
     """{user client class: entitlements that open it} from the personalities, plus the driver-wide key."""
     out = {}
@@ -953,36 +988,48 @@ def check_patches(kexts: list, base_kexts: list, reviewed: dict, base_open, all_
     return out
 
 
-def run_tree(root: Path, baseline_root: Path | None = None, reviewed: dict | None = None) -> dict:
+def run_tree(root: Path, baseline_root: Path | None = None, reviewed: dict | None = None,
+             reviewed_warn: dict | None = None) -> dict:
     fatal = []
     kexts = read_kexts(root, fatal)
     providers = {}
     for kext in kexts:
         if kext.bundle_id:
             providers.setdefault(kext.bundle_id, []).append(kext)
+    rebuildable = _effective_rebuildable(root, baseline_root)
+    reviewed_warn = reviewed_warn or {}
     findings = []
+    reviewed_findings = []
     for kext in kexts:
-        findings += check_kext(kext, providers)
+        is_rebuildable = rebuildable is None or any(fnmatch.fnmatchcase(kext.archive, pattern) for pattern in rebuildable)
+        for f in check_kext(kext, providers):
+            if f["rule"] in REBUILD_ONLY:
+                if not is_rebuildable:
+                    continue
+                review_key = _warning_review_key(kext, f["rule"])
+                if review_key in reviewed_warn:
+                    reviewed_findings.append(dict(f, reviewed_reason=reviewed_warn[review_key]))
+                    continue
+            findings.append(f)
     findings += check_pairs(kexts)
     findings += check_linking(kexts, providers)
     findings += check_kernel_range(root, kexts)
-    rebuildable = _effective_rebuildable(root, baseline_root)
     if baseline_root:
         findings += check_patches(kexts, read_kexts(baseline_root, []), reviewed or {},
                                   rebuildable_archives(baseline_root), rebuildable)
-    if rebuildable is not None:
-        findings = [f for f in findings if f["rule"] not in REBUILD_ONLY
-                    or any(fnmatch.fnmatchcase(f["archive"], pattern) for pattern in rebuildable)]
     # One finding per key (DEBUG and RELEASE zips often share it); keep every archive
-    merged = {}
-    for f in findings:
-        if f["key"] in merged:
-            if f["archive"] not in merged[f["key"]]["archives"]:
-                merged[f["key"]]["archives"].append(f["archive"])
-        else:
-            merged[f["key"]] = dict(f, archives=[f["archive"]])
+    def _merge(items: list) -> list:
+        merged = {}
+        for f in items:
+            if f["key"] in merged:
+                if f["archive"] not in merged[f["key"]]["archives"]:
+                    merged[f["key"]]["archives"].append(f["archive"])
+            else:
+                merged[f["key"]] = dict(f, archives=[f["archive"]])
+        return sorted(merged.values(), key=lambda f: (f["severity"] != "error", f["kind"], f["rule"], f["key"]))
+
     return {"fatal": "; ".join(fatal) or None, "kexts": len(kexts),
-            "findings": sorted(merged.values(), key=lambda f: (f["severity"] != "error", f["kind"], f["rule"], f["key"]))}
+            "findings": _merge(findings), "reviewed": _merge(reviewed_findings)}
 
 
 # ----------------------------------------------------------------------------
@@ -1052,9 +1099,12 @@ def render(result: dict, mode: str) -> str:
                        "_Nicht durch diesen PR verursacht, aber weiterhin in den ausgelieferten Kexts._\n")
             out.append(_grouped(known))
         return "\n".join(out)
-    out.append(f"Checked {result['kexts']} kexts in `{KEXTS_DIR}`: {len(errors)} error(s), {len(warnings)} warning(s). "
+    reviewed_count = len(result.get("reviewed", []))
+    reviewed_note = f" ({reviewed_count} reviewed)" if reviewed_count else ""
+    out.append(f"Checked {result['kexts']} kexts in `{KEXTS_DIR}`: {len(errors)} error(s), {len(warnings)} warning(s){reviewed_note}. "
                "❌ errors can stop a kext from loading on a real Mac or are a security hole; ⚠️ warnings are likely bugs or risky code.\n")
-    out.append(_grouped(findings))
+    if findings:
+        out.append(_grouped(findings))
     return "\n".join(out)
 
 
@@ -1066,15 +1116,19 @@ def main() -> int:
     parser.add_argument("--summary", help="markdown for the job summary / PR comment")
     parser.add_argument("--issue", help="markdown for the tracking issue (main)")
     parser.add_argument("--reviewed", help=f"reviewed kext patches (default: the baseline's {REVIEWED_PATCHES})")
+    parser.add_argument("--reviewed-warnings", help=f"reviewed open-source kext warnings (default: {REVIEWED_WARNINGS} on the baseline or root)")
     args = parser.parse_args()
 
     base = {}
     try:
         baseline = Path(args.baseline) if args.baseline else None
+        reviewed_patch_map = reviewed_patches(Path(args.reviewed) if args.reviewed else baseline / REVIEWED_PATCHES) if baseline else None
+        reviewed_warn_path = Path(args.reviewed_warnings) if args.reviewed_warnings else (baseline or Path(args.root)) / REVIEWED_WARNINGS
+        reviewed_warn_map = reviewed_warnings(reviewed_warn_path)
         result = run_tree(Path(args.root), baseline_root=baseline,
-                          reviewed=reviewed_patches(Path(args.reviewed) if args.reviewed else baseline / REVIEWED_PATCHES) if baseline else None)
+                          reviewed=reviewed_patch_map, reviewed_warn=reviewed_warn_map)
         if baseline:
-            base = run_tree(baseline)
+            base = run_tree(baseline, reviewed_warn=reviewed_warn_map)
             base_keys = {f["key"] for f in base["findings"]}
             pr_keys = {f["key"] for f in result["findings"]}
             for f in result["findings"]:

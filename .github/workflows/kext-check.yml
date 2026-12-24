@@ -17,7 +17,10 @@ name: Kext bugs and vulnerabilities
 #   No stack protector, strcpy & co. and IOUserClients can only be fixed in the
 #   source, so they're only reported for kexts licenses/kexts.json lists as open
 #   source or as BridgePatcher's own ("own": true), not for Apple's or other
-#   closed-source kexts.
+#   closed-source kexts. Once a maintainer reviews one of these warnings on a
+#   specific build, its rule and SHA-256 digest(s) can be listed in
+#   .github/kext-warnings-reviewed.txt on the base branch; any rebuild or update
+#   changes the digest and triggers a new review. A PR's own copy is ignored.
 #   Binary patches (pull requests): Apple's and other closed-source kexts are
 #   disassembled (.github/scripts/kext_patch_diff.py) and compared with the base
 #   branch's. A patch that removes or changes a check, clears stored state, drops
@@ -60,6 +63,8 @@ on:
       - "payloads/Kexts/**"
       - "payloads/Config/config.plist"
       - "licenses/kexts.json"
+      - ".github/kext-patches-reviewed.txt"
+      - ".github/kext-warnings-reviewed.txt"
       - ".github/scripts/check_kexts.py"
       - ".github/scripts/kext_patch_diff.py"
       - ".github/workflows/kext-check.yml"
@@ -108,6 +113,11 @@ jobs:
           if git cat-file -e "origin/base-now:$reviewed" 2>/dev/null; then
             git show "origin/base-now:$reviewed" > "$RUNNER_TEMP/kext-patches-reviewed.txt"
           fi
+          reviewed_warnings=".github/kext-warnings-reviewed.txt"
+          : > "$RUNNER_TEMP/kext-warnings-reviewed.txt"
+          if git cat-file -e "origin/base-now:$reviewed_warnings" 2>/dev/null; then
+            git show "origin/base-now:$reviewed_warnings" > "$RUNNER_TEMP/kext-warnings-reviewed.txt"
+          fi
           # git archive writes plain files and directories; nothing from the PR is executed
           paths=""
           for p in payloads/Kexts payloads/Config/config.plist licenses/kexts.json; do
@@ -145,6 +155,7 @@ jobs:
           fi
           if [ "$EVENT" = "pull_request_target" ]; then
             python3 -I "$script" --root pr --baseline . --reviewed "$RUNNER_TEMP/kext-patches-reviewed.txt" \
+              --reviewed-warnings "$RUNNER_TEMP/kext-warnings-reviewed.txt" \
               --json "$out/result.json" --summary "$out/summary.md"
           else
             python3 -I "$script" --root . \
@@ -304,7 +315,7 @@ jobs:
 
             if (existing) {
               await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
-              if (existing.state === 'closed' || isRelease) {
+              if (existing.state === 'closed' || (isRelease && (errors > 0 || fatal))) {
                 await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
                   `⚠️ ${isRelease ? `Release \`${tag}\` is affected` : 'Back on main'} (${short}, [run](${runUrl})) - see the updated description.` });
               }
