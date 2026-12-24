@@ -10,7 +10,7 @@ Update the committed catalog after changing the icon (needs macOS 26 and Xcode 2
 
     python3 -m ci_tooling.build_modules.app_icon
 
-Without such a Mac, take it from the "Compile app icon" workflow (compile-app-icon.yml).
+On main, the "Compile app icon" workflow (compile-app-icon.yml) does that by itself.
 """
 
 import os
