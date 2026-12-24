@@ -76,6 +76,10 @@ class SysPatchDisplayFrame(wx.Frame):
         # is something for 'Revert Root Patches' to undo.
         self.root_volume_patched: bool = False
 
+        # This Mac needs no root patches, but the system volume still has old ones (or
+        # was modified otherwise): only a revert is left to do.
+        self.revert_only: bool = False
+
         self.frame_modal = wx.Dialog(self.frame, title=title, size=(360, 200))
         if not parent:
             self.Bind(wx.EVT_CLOSE, self._on_close)
@@ -85,7 +89,7 @@ class SysPatchDisplayFrame(wx.Frame):
         self._generate_elements_display_patches(self.frame_modal)
 
         if self.constants.update_stage != gui_support.AutoUpdateStages.INACTIVE:
-            if self.available_patches is False:
+            if self.available_patches is False and self.revert_only is False:
                 if self.t2_wifi_spec is not None and not t2_wifi_firmware.is_firmware_staged(self.t2_wifi_spec[0]):
                     if gui_t2_wifi.prompt_if_t2_wifi_unstaged(self.frame_modal or self.frame, self.constants):
                         self._update_t2_wifi_status_label()
@@ -202,7 +206,10 @@ class SysPatchDisplayFrame(wx.Frame):
         # 'available_patchsets' lists every patchset detected for this hardware, including
         # the ones the user deselected in 'Configure Patches' - a deselected patchset still
         # means the Mac needs root patches, so it keeps the button available. When it is
-        # empty, this Mac needs no root patches and there is nothing for a revert to undo.
+        # empty, this Mac needs no root patches and there is nothing for a revert to undo -
+        # unless an older build installed some that this one no longer needs (ex. Modern
+        # Wireless on Sonoma). Only the manifest on the booted system volume proves that,
+        # the copies 'root_volume_patched' also looks for survive a revert.
         #
         # A root volume with a broken seal still counts as revertible even without a
         # manifest: going back to the last sealed snapshot is precisely how that state is
@@ -211,15 +218,16 @@ class SysPatchDisplayFrame(wx.Frame):
         root_volume_dirty:  bool = patches.get(HardwarePatchsetValidation.ROOT_VOLUME_DIRTY, False) is True
         t2_ssv_protected:   bool = patches.get(HardwarePatchsetValidation.T2_SSV_PROTECTED, False) is True
         has_root_patches:   bool = self.root_volume_patched or root_volume_dirty
-        can_unpatch:        bool = (
-            not patches[HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE]
-            and (needs_root_patches or t2_ssv_protected)
-            and has_root_patches
-        )
-        if needs_root_patches is False and t2_ssv_protected is False:
+        self.revert_only = not needs_root_patches and not t2_ssv_protected and (bool(self.manifest_metadata) or root_volume_dirty)
+        revert_applicable:  bool = (needs_root_patches or t2_ssv_protected or self.revert_only) and has_root_patches
+        can_unpatch:        bool = revert_applicable and not patches[HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE]
+        if needs_root_patches is False and t2_ssv_protected is False and self.revert_only is False:
             logging.info("This Mac needs no root patches, nothing to revert")
         elif has_root_patches is False:
             logging.info("No root patches installed, nothing to revert")
+
+        # Reverting needs the detection's settings too, even with nothing to install
+        revert_details: dict = patches
 
         if not selected_patchsets:
             logging.info("No applicable patches available")
@@ -228,7 +236,7 @@ class SysPatchDisplayFrame(wx.Frame):
         # Everything applicable is already on the volume
         no_new_patches = bool(patches) and not pending_patchsets
 
-        available_label.SetLabel("Root patch status:" if (no_new_patches or t2_ssv_protected) else "Patches that will be installed:")
+        available_label.SetLabel("Root patch status:" if (no_new_patches or t2_ssv_protected or self.revert_only) else "Patches that will be installed:")
         available_label.Centre(wx.HORIZONTAL)
 
         if not patches:
@@ -239,6 +247,10 @@ class SysPatchDisplayFrame(wx.Frame):
             # turned off. The list below names them.
             if t2_ssv_protected:
                 no_patches_text = "Root patching disabled on T2 Macs\nSigned System Volume stays sealed"
+            elif self.revert_only:
+                no_patches_text = "No patches required\n" + (
+                    "Old root patches are still installed" if self.manifest_metadata else "The system volume was modified"
+                )
             else:
                 no_patches_text = "No patches will be installed" if skipped_patchsets else "No patches required"
             patch_label = wx.StaticText(
@@ -249,6 +261,16 @@ class SysPatchDisplayFrame(wx.Frame):
             )
             patch_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
             patch_label.Centre(wx.HORIZONTAL)
+
+            if revert_applicable and can_unpatch is False:
+                # Only SIP keeps a revert from being possible (detect.py '_cant_unpatch')
+                for reason_text, weight in (
+                    ("Cannot revert due to the following reason:", wx.FONTWEIGHT_BOLD),
+                    (HardwarePatchsetValidation.SIP_ENABLED.split("Validation: ")[1], wx.FONTWEIGHT_NORMAL),
+                ):
+                    patch_label = wx.StaticText(frame, label=reason_text, pos=(-1, patch_label.GetPosition().y + patch_label.GetSize().height + 5))
+                    patch_label.SetFont(gui_support.font_factory(13, weight))
+                    patch_label.Centre(wx.HORIZONTAL)
 
         else:
             # Add Label for each patch
@@ -415,7 +437,7 @@ class SysPatchDisplayFrame(wx.Frame):
 
         # Button: Revert Root Patches
         revert_button = wx.Button(frame, label="Revert Root Patches", pos=(10, configure_button.GetPosition().y + configure_button.GetSize().height - 5), size=(170, 30))
-        revert_button.Bind(wx.EVT_BUTTON, lambda event: self.on_revert_root_patching(patches))
+        revert_button.Bind(wx.EVT_BUTTON, lambda event: self.on_revert_root_patching(revert_details))
         revert_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         revert_button.Centre(wx.HORIZONTAL)
 

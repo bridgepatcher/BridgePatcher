@@ -57,6 +57,9 @@ class StartAutomaticPatching:
         self.constants: constants.Constants = global_constants
         # Why the automatic OpenCore update didn't happen, shown in the outdated OpenCore prompt
         self._opencore_error: str = ""
+        # The old root patches are already reverted and the next boot needs the new OpenCore:
+        # the outdated OpenCore prompt must be shown
+        self._opencore_required: bool = False
 
 
     def start_auto_patch(self):
@@ -93,7 +96,9 @@ class StartAutomaticPatching:
         if automatic.handle_previous_run(open_root_patcher=self._open_root_patcher) is True:
             return
 
-        if self._check_for_updates() is True:
+        # Not while a prepared root patch update waits for the new OpenCore: the boot
+        # daemon only finishes it with the build that prepared it
+        if not automatic.update_staged() and self._check_for_updates() is True:
             return
 
         # Root patches first: OpenCore is only installed on its own once the next boot
@@ -125,8 +130,21 @@ class StartAutomaticPatching:
 
         if root_patch_update == RootPatchUpdate.STAGED:
             # After the OpenCore update: "Restart Now" restarts right away
-            automatic.offer_restart()
+            if not automatic.restart_needs_new_opencore():
+                automatic.offer_restart()
+                return
+            automatic.remove_restart_deadline()
+        if root_patch_update == RootPatchUpdate.REVERTED and automatic.opencore_ready():
+            automatic.offer_revert_restart()
             return
+        if root_patch_update in (RootPatchUpdate.STAGED, RootPatchUpdate.REVERTED):
+            # Restarting with the old OpenCore could leave the Mac without Wi-Fi: goes on
+            # to the OpenCore prompt below instead, which says why
+            self._opencore_required = True
+            self._opencore_error = (
+                f"{self._opencore_error or 'Automatic OpenCore updates are turned off'}. The old root patches are already removed, "
+                "so install the new OpenCore before you restart. Otherwise some hardware (ex. Wi-Fi) may stop working"
+            )
         # TURNED_OFF / STOPPED: the old root patches stay active. The seal is broken, so
         # this goes on to the OpenCore prompt below (_determine_if_versions_match()),
         # which says why OpenCore wasn't updated automatically.
@@ -456,7 +474,7 @@ class StartAutomaticPatching:
             logging.info("- OpenCore of this build was installed automatically, waiting for a restart")
             return True
 
-        if self.constants.special_build is True:
+        if self.constants.special_build is True and self._opencore_required is False:
             # Version doesn't match and we're on a special build
             # Special builds don't have good ways to compare versions
             logging.info("- Special build detected, assuming installed is older")

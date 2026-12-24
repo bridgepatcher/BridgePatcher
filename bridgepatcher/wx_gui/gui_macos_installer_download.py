@@ -237,6 +237,8 @@ class macOSInstallerDownloadFrame(wx.Frame):
         self.list.InsertColumn(4, "Release Date", width=100)
 
         installers = self.available_installers_latest if show_full is False else self.available_installers
+        # Catalog is sorted oldest to newest, show the newest macOS version at the top
+        installers = list(reversed(installers or []))
         if show_full is False:
             self.frame_modal.SetSize((480, 370))
 
@@ -259,8 +261,8 @@ class macOSInstallerDownloadFrame(wx.Frame):
             logging.error("No installers found from AppleDB")
             wx.MessageDialog(self.frame_modal, "Failed to fetch installers from AppleDB", "Error", wx.OK | wx.ICON_ERROR).ShowModal()
 
-        if show_full is False:
-            self.list.Select(-1)
+        if show_full is False and installers:
+            self.list.Select(0)
 
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.on_select_list)
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_select_list)

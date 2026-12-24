@@ -98,6 +98,13 @@ CORE_SERVICES_PATH = "/System/Library/CoreServices"
 APP_SUPPORT_PATH = "/Library/Application Support"
 SKYLIGHT_PLUGINS_PATH = f"{APP_SUPPORT_PATH}/SkyLightPlugins"
 
+# Wi-Fi/Bluetooth coexistence daemon, see patchsets/hardware/networking/modern_wireless.py
+COEXISTENCE_DAEMON_LABEL = "org.oclp.legacycoexd"
+COEXISTENCE_DAEMON_PATHS = [
+    f"/Library/LaunchDaemons/{COEXISTENCE_DAEMON_LABEL}.plist",
+    "/Library/PrivilegedHelperTools/legacycoexd",
+]
+
 # Preference paths
 CORE_DISPLAY_PREF_PATH = "/Library/Preferences/com.apple.CoreDisplay"
 
@@ -350,6 +357,7 @@ class PatchSysVolume:
             return
 
         self._clean_skylight_plugins()
+        self._clean_coexistence_daemon()
         self._delete_nonmetal_enforcement()
         self._delete_nonmetal_defaults()
 
@@ -505,6 +513,27 @@ class PatchSysVolume:
             # longer recreated (port of dortania/OpenCore-Legacy-Patcher@bfe8f7c)
         except Exception as e:
             logging.error(f"- Failed to manage SkylightPlugins folder: {e}")
+            logging.exception("Stack Trace:")
+
+
+    def _clean_coexistence_daemon(self) -> None:
+        """
+        Unload and remove Modern Wireless' coexistence daemon.
+
+        It's on the Data volume, so reverting the snapshot leaves it running as root.
+        """
+        if not any(Path(path).exists() or Path(path).is_symlink() for path in COEXISTENCE_DAEMON_PATHS):
+            return
+
+        logging.info("- Found Wi-Fi/Bluetooth coexistence daemon, removing")
+        try:
+            services = InstallAutomaticPatchingServices(self.constants)
+            services.unload_launch_daemon(COEXISTENCE_DAEMON_LABEL)
+            for path in COEXISTENCE_DAEMON_PATHS:
+                if services.remove_root_owned_file(path) is False:
+                    logging.error(f"- Failed to remove {path}")
+        except Exception as e:
+            logging.error(f"- Failed to remove the coexistence daemon: {e}")
             logging.exception("Stack Trace:")
 
 

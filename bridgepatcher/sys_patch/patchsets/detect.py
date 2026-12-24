@@ -119,6 +119,15 @@ class HardwarePatchsetValidation(StrEnum):
 # volume under the legacy name, count the same (see 'utilities.root_patch_manifest_path()').
 ROOT_VOLUME_MANIFEST: str = constants.ROOT_PATCH_MANIFEST
 
+# Modern Wireless as builds before the rootless wireless kexts installed it: Wi-Fi
+# frameworks on the system volume. Without them, Wi-Fi needs the OpenCore of this build
+# (LegacyWiFiCompat.kext)
+ROOT_MODERN_WIRELESS_KEYS: set = {
+    "Modern Wireless Common",
+    "Modern Wireless Extended",
+    "Modern Wireless", # Written by older fork builds
+}
+
 # Patchsets installed during the network-only first stage of root patching
 # ('_handle_missing_network_connection()'). A manifest recording nothing beyond
 # these must not block the second stage.
@@ -130,9 +139,8 @@ ROOT_VOLUME_MANIFEST: str = constants.ROOT_PATCH_MANIFEST
 WIRELESS_PATCHSET_KEYS: set = {
     "Legacy Wireless",
     "Legacy Wireless Extended",
-    "Modern Wireless Common",
-    "Modern Wireless Extended",
-    "Modern Wireless", # Written by older fork builds
+    "Modern Wireless Coexistence",
+    *ROOT_MODERN_WIRELESS_KEYS,
 }
 
 # Metadata keys written alongside the patchsets.
@@ -765,7 +773,7 @@ class HardwarePatchsetDetection:
             logging.info("Network patches are already applied, requiring network connection")
             return requirements, device_properties
 
-        if not any([key.startswith("Networking:") for key in device_properties.keys()]):
+        if "Networking: Legacy Wireless" not in device_properties:
             logging.info("Network patches are not applicable, requiring network connection")
             return requirements, device_properties
 
@@ -782,6 +790,15 @@ class HardwarePatchsetDetection:
         requirements[HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_MISSING]  = False
 
         return requirements, device_properties
+
+
+    def _required_unpatch_sip_configs(self) -> list[str]:
+        """
+        SIP configurations required to revert root patches
+        """
+        if self._xnu_major >= os_data.big_sur.value:
+            return sip_data.system_integrity_protection.root_patch_sip_big_sur
+        return sip_data.system_integrity_protection.root_patch_sip_mojave
 
 
     def _handle_sip_breakdown(self, requirements: dict, required_sip_configs: list[str]) -> dict:
@@ -827,6 +844,11 @@ class HardwarePatchsetDetection:
                     continue
                 if item.native_os() is True: # Skip if native OS
                     continue
+            # Nothing to install on Sonoma, wireless works through the OpenCore kexts alone.
+            # Upstream skips it in the second pass, but the Post-Install menu lists the
+            # patchsets before that.
+            if isinstance(item, modern_wireless.ModernWireless) and not item.patches():
+                continue
             present_hardware.append(item)
 
         if self._validation is False:
@@ -852,6 +874,11 @@ class HardwarePatchsetDetection:
                 requires_kernel_debug_kit = True
             if item.required_amfi_level() > highest_amfi_level:
                 highest_amfi_level = item.required_amfi_level()
+
+        # Reverting mounts and blesses the system volume, which needs SIP lowered even
+        # with nothing to install. An empty list would always pass the SIP check.
+        if not required_sip_configs:
+            required_sip_configs = self._required_unpatch_sip_configs()
 
         if self._validation is False:
             if requires_metallib_support_pkg is True:

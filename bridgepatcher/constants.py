@@ -86,13 +86,13 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2018000"
+        self.patcher_version:                 str = "4.0.0.2019000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
 
         # URLs
-        self.patcher_support_pkg_version:     str = "2.0.11"
+        self.patcher_support_pkg_version:     str = "2.0.12"
         self.url_patcher_support_pkg:         str = "https://github.com/dortania/PatcherSupportPkg/releases/download/"
         self.guide_link:                      str = "https://bridgepatcher.github.io/"
         self.repo_link:                       str = "https://github.com/bridgepatcher/BridgePatcher/"
@@ -212,6 +212,7 @@ class Constants:
 
         ## Dortania
         ## https://github.com/dortania
+        self.legacy_wifi_compat_version:     str = "1.0.0"  # LegacyWiFiCompat
         self.backlight_injector_version:     str = "1.1.0"  # BacklightInjector
         self.backlight_injectorA_version:    str = "1.0.0"  # BacklightInjector (iMac9,1)
         self.smcspoof_version:               str = "1.0.0"  # SMC-Spoof
@@ -707,6 +708,10 @@ class Constants:
     @property
     def io80211elcap_path(self):
         return self.payload_kexts_path / Path(f"Wifi/IO80211ElCap-v{self.io80211elcap_version}.zip")
+
+    @property
+    def legacy_wifi_compat_path(self):
+        return self.payload_kexts_path / Path(f"Wifi/LegacyWiFiCompat-v{self.legacy_wifi_compat_version}.zip")
 
     @property
     def io80211legacy_path(self):

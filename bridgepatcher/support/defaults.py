@@ -373,7 +373,6 @@ class GenerateDefaults:
             return
 
         # 12.0: Legacy Wireless chipsets require root patching
-        # 14.0: Modern Wireless chipsets require root patching
         if self.model in smbios_data.smbios_dictionary:
             if smbios_data.smbios_dictionary[self.model]["Max OS Supported"] < os_data.os_data.sonoma:
                 # Behebt einen Fehler, indem SIP-Status auf True setzt und dann wieder auf False; es sollte nicht so sein. Normalerweise das sogennante Root Patching, die sorgt dafür, alten Treibern zu installieren, benötigt SIP-Status aufs False zu setzen.

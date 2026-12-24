@@ -12,7 +12,7 @@ from bridgepatcher.volume import generate_copy_arguments
 from bridgepatcher import constants
 from bridgepatcher.support import subprocess_wrapper, image_handler
 
-from . import macho
+from . import app_icon, macho
 
 
 class GenerateApplication:
@@ -225,6 +225,35 @@ class GenerateApplication:
         rich.print(f"Embedded {len(images)} icons into {assets_file}")
 
 
+    def _embed_app_icon(self) -> None:
+        """
+        Declare the light and dark app icon of macOS 26 and newer
+
+        Uses the committed Assets.car if it was compiled from BridgePatcher.icon, otherwise
+        compiles it now. Without Xcode 26 the app is still built, with the light icon only.
+        """
+        catalog = self._application_output / "Contents" / "Resources" / "Assets.car"
+
+        if not app_icon.catalog_has_icon(catalog):
+            try:
+                app_icon.compile_catalog(catalog)
+            except RuntimeError as e:
+                rich.print("[yellow]Warning: the app icon will stay light in Dark Mode while the app isn't running[/yellow]")
+                print(e)
+                return
+
+        _file = self._application_output / "Contents" / "Info.plist"
+        with open(_file, "rb") as f:
+            _plist = plistlib.load(f)
+
+        _plist["CFBundleIconName"] = app_icon.ICON_NAME
+
+        with open(_file, "wb") as f:
+            plistlib.dump(_plist, f, sort_keys=True)
+
+        rich.print(f"Embedded light and dark app icon ({app_icon.ICON_NAME})")
+
+
     def _embed_license(self) -> None:
         """
         Make sure LICENSE.txt is inside the app, where the Settings License tab reads it
@@ -337,4 +366,5 @@ class GenerateApplication:
 
         self._embed_git_data()
         self._embed_resources()
+        self._embed_app_icon()
         self._embed_license()

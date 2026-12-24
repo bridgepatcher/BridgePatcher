@@ -47,6 +47,15 @@ Flow (bridgepatcher/BridgePatcher#570, with the review's points addressed):
   That is two restarts in total (revert -> patch), down from three, and the
   OpenCore update rides along with the first one.
 
+  If this build has no root patches for the Mac anymore (ex. Modern Wireless on Sonoma,
+  which only needs OpenCore kexts now), step 2 only reverts: no state file, no boot
+  daemon and no restart deadline, since nothing is left to do after the restart.
+
+  Old root patches with Modern Wireless need the new OpenCore once they're reverted:
+  without its kexts, Wi-Fi stops working. They're only reverted if OpenCore can be
+  updated too. If installing it fails afterwards, no restart is offered and the restart
+  deadline is removed until OpenCore is installed (tried again at every login).
+
 The state file lives in a root-only directory, never in the user-writable settings
 file, because it steers what a root process does at boot.
 
@@ -103,6 +112,10 @@ AUTO_OPENCORE_INSTALLED_KEY: str = "AutoOpenCoreUpdateInstalled"
 # update could not run, so the same notice does not come up at every login
 AUTO_ROOT_PATCH_SKIP_NOTICE_KEY: str = "AutoRootPatchUpdateSkipNotice"
 
+# Remembers which build only reverted the old root patches, and when. Until the Mac
+# restarts, the booted system volume still looks patched, and every login would revert again
+AUTO_ROOT_PATCH_REVERTED_KEY: str = "AutoRootPatchReverted"
+
 # Seconds to wait before each further try to unmount the EFI partition after an
 # automatic OpenCore update (about 5 minutes in total), see _unmount_when_idle()
 UNMOUNT_RETRY_DELAYS: tuple = (10, 20, 30, 60, 60, 120)
@@ -145,6 +158,7 @@ class RootPatchUpdate:
     DEFERRED   = "deferred"    # From another build, offline: tried again at the next login
     STOPPED    = "stopped"     # From another build, couldn't be prepared (user was told), they stay active
     STAGED     = "staged"      # Reverted: the next boot is Apple's snapshot, the boot daemon patches
+    REVERTED   = "reverted"    # Reverted: the next boot is Apple's snapshot, this build has nothing to patch
 
 # The previous build's root patches stay active at the next boot: the new OpenCore
 # must not be installed without asking (see the module docstring, step 3)
@@ -351,6 +365,23 @@ class AutomaticUpdates:
     # OpenCore
     # ------------------------------------------------------------------
 
+    def opencore_ready(self) -> bool:
+        """
+        Whether the next boot uses an OpenCore of this build (or a newer one)
+        """
+        if not self.opencore_outdated():
+            return True
+        return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version
+
+
+    def restart_needs_new_opencore(self) -> bool:
+        """
+        Whether Wi-Fi stops working at the restart after a revert, because it needs the
+        OpenCore of this build and that one isn't installed yet
+        """
+        return bool(detect.ROOT_MODERN_WIRELESS_KEYS & set(detect.read_root_volume_manifest())) and not self.opencore_ready()
+
+
     def _wait_for_payloads(self) -> bool:
         thread = reroute_payloads.ensure_payloads_mounted(self.constants)
         if thread.is_alive():
@@ -489,6 +520,36 @@ class AutomaticUpdates:
         return False
 
 
+    def _opencore_target(self) -> tuple:
+        """
+        Find the EFI partition an automatic OpenCore update installs to
+
+        Returns:
+            (partition, "", False), or (None, reason, failed) if OpenCore can't be updated
+            automatically on this Mac. 'failed' as in _opencore_not_updated().
+        """
+        if self.constants.custom_model is not None:
+            return None, "A custom model is set", False
+        if self.constants.host_is_hackintosh is True:
+            return None, "Hackintosh detected", False
+        if self.constants.launcher_script is not None:
+            return None, "Running from source", False
+
+        # Lazy import, see update_opencore()
+        from ...wx_gui import gui_support
+
+        if not gui_support.CheckProperties(self.constants).host_can_build():
+            return None, "This Mac can't build OpenCore", True
+
+        # A partition found here is not stored in constants.booted_oc_disk: start.py's boot
+        # drive check would then ask to move an OpenCore on an external drive to the
+        # internal one, which it can't do without OpenCore's boot-path either
+        partition = self.constants.booted_oc_disk or self._find_booted_opencore_partition()
+        if not partition:
+            return None, "Could not find the partition OpenCore booted from", True
+        return partition, "", False
+
+
     def update_opencore(self, root_patch_update: str = RootPatchUpdate.NOT_NEEDED) -> bool:
         """
         Build OpenCore and install it to the EFI partition it booted from
@@ -514,34 +575,19 @@ class AutomaticUpdates:
             # falls back to says why, and installing from there is the user's choice
             return self._opencore_not_updated(
                 "The root patches of the previous BridgePatcher build are still installed, and the new OpenCore "
-                "might not boot with them. Update the root patches first from BridgePatcher's root patching menu",
+                "might not boot with them. Update the root patches first from BridgePatcher's root patching menu"
+                + (", then install OpenCore before you restart, or Wi-Fi stops working" if self.restart_needs_new_opencore() else ""),
                 failed=False,
             )
 
-        if self.constants.custom_model is not None:
-            return self._opencore_not_updated("A custom model is set", failed=False)
-        if self.constants.host_is_hackintosh is True:
-            return self._opencore_not_updated("Hackintosh detected", failed=False)
-        if self.constants.launcher_script is not None:
-            return self._opencore_not_updated("Running from source", failed=False)
+        partition, reason, failed = self._opencore_target()
+        if not partition:
+            return self._opencore_not_updated(reason, failed=failed)
 
         # Lazy imports: efi_builder and the installer pull in most of the app, and
         # sys_patch (which imports this package) must not depend on them
         from ...efi_builder import build
         from ...support     import install
-        from ...wx_gui      import gui_support
-
-        if not gui_support.CheckProperties(self.constants).host_can_build():
-            return self._opencore_not_updated("This Mac can't build OpenCore")
-
-        partition = self.constants.booted_oc_disk
-        if not partition:
-            # Not stored in constants.booted_oc_disk: start.py's boot drive check would
-            # then ask to move an OpenCore on an external drive to the internal one,
-            # which it can't do without OpenCore's boot-path either
-            partition = self._find_booted_opencore_partition()
-        if not partition:
-            return self._opencore_not_updated("Could not find the partition OpenCore booted from")
 
         if not self._wait_for_payloads():
             return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
@@ -642,7 +688,8 @@ class AutomaticUpdates:
         Everything that would make the boot daemon fail, checked before anything changes
 
         Returns:
-            (detection, "") if the update can run, (None, reason) otherwise
+            (detection, "") if the update can run, (None, reason) otherwise.
+            Without 'detection.patches', the old root patches only have to be reverted.
         """
         if not auto_root_patch_updates_enabled():
             return None, "Automatic root patch updates are turned off in Settings."
@@ -663,10 +710,26 @@ class AutomaticUpdates:
             return None, "An automatic root patch update is already in progress."
 
         detection = HardwarePatchsetDetection(self.constants)
-        if not detection.patches:
-            return None, "This Mac needs no root patches."
+        if not detection.patches and detection.available_patchsets:
+            return None, "All root patches for this Mac are turned off in 'Configure Patches'."
         if not detection.can_unpatch:
             return None, "The root patches can't be reverted on this Mac right now."
+        if self.restart_needs_new_opencore():
+            if auto_opencore_updates_enabled():
+                reason = self._opencore_target()[1]
+            else:
+                reason = "Automatic OpenCore updates are turned off in Settings"
+            if reason:
+                return None, (
+                    "Wi-Fi now needs the new OpenCore instead of the old root patches, and OpenCore can't be updated "
+                    f"automatically: {reason}. Update OpenCore and the root patches together."
+                )
+
+        if not detection.patches:
+            # Only reverted, like _start_unpatch(): what blocks patching (FileVault, a T2
+            # chip, ...) doesn't matter, and nothing is merged into the system volume, so
+            # no space is needed
+            return detection, ""
 
         blockers = self._blocking_validations(detection.device_properties)
         if blockers:
@@ -788,6 +851,57 @@ class AutomaticUpdates:
         }
 
 
+    def _schedule_restart_deadline(self, state: dict) -> None:
+        """
+        Install and load the restart deadline's LaunchDaemon, raises on failure
+        """
+        deadline = self._deadline(state)
+        # Local time, like datetime.now() everywhere in the state
+        self._services.install_auto_root_patch_update_daemon(
+            DEADLINE_PATH, DEADLINE_LABEL, DAEMON_LOG,
+            argument=DEADLINE_ARGUMENT,
+            start_calendar_interval={"Month": deadline.month, "Day": deadline.day, "Hour": deadline.hour, "Minute": deadline.minute},
+        )
+        self._services.load_launch_daemon(DEADLINE_PATH)
+        logging.info(f"- Restart deadline: {deadline:%Y-%m-%d %H:%M}")
+
+
+    def remove_restart_deadline(self) -> None:
+        """
+        Never restart the Mac on its own, the prepared update stays staged
+
+        Used while a restart would leave the Mac without Wi-Fi (restart_needs_new_opencore()).
+        _offer_restart() schedules a new deadline once the restart can be offered again.
+        """
+        try:
+            self._services.unload_launch_daemon(DEADLINE_LABEL)
+        except Exception as e:
+            logging.error(f"- Failed to unload {DEADLINE_LABEL}: {e}")
+        try:
+            self._services.remove_root_owned_file(DEADLINE_PATH)
+        except Exception as e:
+            logging.error(f"- Failed to remove {DEADLINE_PATH}: {e}")
+
+
+    def _renew_restart_deadline(self, state: dict) -> dict:
+        """
+        Schedule the restart deadline again after remove_restart_deadline(), counted from now
+
+        Returns:
+            dict: the state with the new deadline
+        """
+        state = {**state, "Created": datetime.now().isoformat(timespec="seconds")}
+        try:
+            self._services.install_root_owned_file(STATE_FILE, plistlib.dumps(state))
+            self._schedule_restart_deadline(state)
+        except Exception as e:
+            # The update still finishes at the next restart, only without a deadline
+            logging.error(f"- Failed to schedule the restart deadline: {e}")
+            logging.exception("Stack Trace:")
+            self.remove_restart_deadline()
+        return state
+
+
     def _stage(self, detection: HardwarePatchsetDetection) -> str:
         """
         Write the state file, install the boot daemon and schedule the restart deadline
@@ -796,18 +910,10 @@ class AutomaticUpdates:
             str: "" on success, otherwise why not (and nothing is left behind)
         """
         state = self._new_state(detection)
-        deadline = self._deadline(state)
         try:
             self._services.install_root_owned_file(STATE_FILE, plistlib.dumps(state))
             self._services.install_auto_root_patch_update_daemon(DAEMON_PATH, DAEMON_LABEL, DAEMON_LOG)
-            # Local time, like datetime.now() everywhere in the state
-            self._services.install_auto_root_patch_update_daemon(
-                DEADLINE_PATH, DEADLINE_LABEL, DAEMON_LOG,
-                argument=DEADLINE_ARGUMENT,
-                start_calendar_interval={"Month": deadline.month, "Day": deadline.day, "Hour": deadline.hour, "Minute": deadline.minute},
-            )
-            self._services.load_launch_daemon(DEADLINE_PATH)
-            logging.info(f"- Restart deadline: {deadline:%Y-%m-%d %H:%M}")
+            self._schedule_restart_deadline(state)
         except Exception as e:
             logging.error(f"- Failed to stage the automatic root patch update: {e}")
             logging.exception("Stack Trace:")
@@ -820,11 +926,8 @@ class AutomaticUpdates:
         """
         Remove the boot daemon, the restart deadline and the state file
         """
-        try:
-            self._services.unload_launch_daemon(DEADLINE_LABEL)
-        except Exception as e:
-            logging.error(f"- Failed to unload {DEADLINE_LABEL}: {e}")
-        for path in (DAEMON_PATH, DEADLINE_PATH, STATE_FILE):
+        self.remove_restart_deadline()
+        for path in (DAEMON_PATH, STATE_FILE):
             try:
                 self._services.remove_root_owned_file(path)
             except Exception as e:
@@ -837,7 +940,8 @@ class AutomaticUpdates:
         self.constants.root_patcher_succeeded = False
         try:
             PatchSysVolume(self.constants.computer.real_model, self.constants, None).start_unpatch()
-        except Exception:
+        except (Exception, SystemExit):
+            # Mounting and blessing the system volume call sys.exit(3) on failure
             logging.error("- Reverting root patches failed")
             logging.exception("Stack Trace:")
             return False
@@ -872,6 +976,24 @@ class AutomaticUpdates:
         )
 
 
+    def _revert_pending(self) -> bool:
+        """
+        Whether this build already reverted the old root patches, and only the restart is left
+        """
+        reverted = global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_REVERTED_KEY)
+        if not isinstance(reverted, dict) or reverted.get("Version") != self.constants.patcher_version:
+            return False
+        return not self._restarted_since(reverted.get("Finished"))
+
+
+    def update_staged(self) -> bool:
+        """
+        Whether a prepared root patch update waits for the restart that finishes it
+        """
+        state = self.load_state()
+        return state is not None and state.get("Stage") == Stage.REVERTED and Path(DAEMON_PATH).exists()
+
+
     def prepare_root_patch_update(self) -> str:
         """
         Logged-in part of the automatic root patch update, up to the revert
@@ -884,6 +1006,16 @@ class AutomaticUpdates:
         """
         if utilities.check_seal() is True or not self.root_patches_outdated():
             return RootPatchUpdate.NOT_NEEDED
+
+        # Already reverted since the last restart, the booted system volume just doesn't
+        # show it yet. Holds offline and with the setting turned off meanwhile, too.
+        if self.update_staged():
+            logging.info("- Automatic root patch update is already prepared, waiting for a restart")
+            return RootPatchUpdate.STAGED
+        if self._revert_pending():
+            logging.info("- Old root patches were already removed, waiting for a restart")
+            return RootPatchUpdate.REVERTED
+
         if not auto_root_patch_updates_enabled():
             logging.info("- Automatic root patch updates are turned off")
             return RootPatchUpdate.TURNED_OFF
@@ -917,6 +1049,18 @@ class AutomaticUpdates:
             self._skip_notice(reason)
             return RootPatchUpdate.STOPPED
 
+        if not detection.patches:
+            logging.info("- This build has no root patches for this Mac, only removing the old ones")
+            if not self._revert():
+                self._notify_revert_failed()
+                return RootPatchUpdate.STOPPED
+            logging.info("- Old root patches removed, takes effect at the next restart")
+            global_settings.GlobalEnviromentSettings().write_property(AUTO_ROOT_PATCH_REVERTED_KEY, {
+                "Version":  self.constants.patcher_version,
+                "Finished": datetime.now().isoformat(timespec="seconds"),
+            })
+            return RootPatchUpdate.REVERTED
+
         # Prepared without asking: nothing below needs a restart right away, the
         # user is only asked when to restart (see _offer_restart())
         logging.info("- Preparing the automatic root patch update")
@@ -935,14 +1079,18 @@ class AutomaticUpdates:
 
         if not self._revert():
             self.clear()
-            self._notify(
-                "Root Patches Not Updated",
-                "Removing the old root patches failed. Nothing was changed, your Mac keeps its current root patches.",
-            )
+            self._notify_revert_failed()
             return RootPatchUpdate.STOPPED
 
         logging.info("- Old root patches removed, the new ones are installed at the next restart")
         return RootPatchUpdate.STAGED
+
+
+    def _notify_revert_failed(self) -> None:
+        self._notify(
+            "Root Patches Not Updated",
+            "Removing the old root patches failed. Nothing was changed, your Mac keeps its current root patches.",
+        )
 
 
     def offer_restart(self) -> None:
@@ -950,6 +1098,27 @@ class AutomaticUpdates:
         Ask for the restart of an update prepare_root_patch_update() staged
         """
         self._offer_restart(self.load_state())
+
+
+    def offer_revert_restart(self) -> None:
+        """
+        Ask for the restart after prepare_root_patch_update() only reverted
+
+        No deadline: nothing is left to finish, any later restart does it. Until then
+        every login asks again.
+        """
+        if self._ask(
+            f"BridgePatcher {self.constants.patcher_version} needs no root patches on this Mac anymore, "
+            "and has removed the old ones. This takes effect when your Mac restarts. "
+            "Until then, it keeps working with its current root patches.\n\n"
+            "Save your work before restarting.",
+            "Later",
+            "Restart Now",
+        ):
+            logging.info("- Restarting to finish removing the old root patches")
+            self._restart_with_prompt()
+        else:
+            logging.info("- User chose to restart later, the old root patches are gone after the next restart")
 
 
     @staticmethod
@@ -972,7 +1141,12 @@ class AutomaticUpdates:
         whatever restart comes next (asked again at every login until then). At the
         latest after STATE_MAX_AGE the Mac restarts on its own (run_deadline_restart()).
         """
+        if state is not None and not Path(DEADLINE_PATH).exists():
+            state = self._renew_restart_deadline(state)
         deadline = self._deadline(state)
+        deadline_str = ""
+        if Path(DEADLINE_PATH).exists():
+            deadline_str = f"If it hasn't restarted by {deadline:%Y-%m-%d %H:%M}, it restarts on its own then, after a 10 minute warning."
         if datetime.now() >= deadline:
             # The deadline passed while nobody was logged in or the Mac was asleep:
             # don't wait for the next calendar run, restart right away
@@ -986,8 +1160,7 @@ class AutomaticUpdates:
             "It finishes when your Mac restarts:\n"
             "1. the new root patches are installed before the login window shows up\n"
             "2. then your Mac restarts once more on its own\n\n"
-            "Until then, your Mac keeps working with its current root patches. "
-            f"If it hasn't restarted by {deadline:%Y-%m-%d %H:%M}, it restarts on its own then, after a 10 minute warning.\n\n"
+            f"Until then, your Mac keeps working with its current root patches. {deadline_str}\n\n"
             "Save your work before restarting. Do not turn off your Mac while it updates.",
             "Later",
             "Restart Now",
@@ -995,7 +1168,7 @@ class AutomaticUpdates:
             logging.info("- Restarting to finish the automatic root patch update")
             self._restart_with_prompt()
         else:
-            logging.info(f"- User chose to restart later, the update finishes at the next restart (at the latest {deadline:%Y-%m-%d %H:%M})")
+            logging.info(f"- User chose to restart later, the update finishes at the next restart{f' (at the latest {deadline:%Y-%m-%d %H:%M})' if deadline_str else ''}")
 
 
     # ------------------------------------------------------------------
@@ -1338,7 +1511,8 @@ class AutomaticUpdates:
 
         Returns:
             bool: True while an automatic root patch update is in progress or just
-                  failed - the auto patcher must not offer root patching on its own then
+                  failed - the auto patcher must not offer root patching on its own then.
+                  False as well while a prepared one still needs the new OpenCore.
         """
         if not Path(STATE_FILE).exists() and not Path(DAEMON_PATH).exists() and not Path(DEADLINE_PATH).exists():
             return False
@@ -1355,7 +1529,11 @@ class AutomaticUpdates:
             if self._boot_daemon_running():
                 logging.info("- Automatic root patch update is still running")
                 return True
-            if stage == Stage.REVERTED and Path(DAEMON_PATH).exists():
+            if self.update_staged():
+                if self.restart_needs_new_opencore():
+                    # start.py tries to install OpenCore again before it offers the restart
+                    logging.info("- Automatic root patch update waits for the new OpenCore")
+                    return False
                 logging.info("- Automatic root patch update waits for a restart")
                 self._offer_restart(state)
                 return True
