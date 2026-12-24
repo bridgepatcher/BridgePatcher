@@ -1,0 +1,8 @@
+# Binary patches of closed-source kexts that change security-relevant code and were
+# reviewed. Read by .github/scripts/check_kexts.py from the base branch only: a pull
+# request can't approve its own patch. Each finding shows the SHA-256 to add here.
+#
+# Add an entry only after a person other than the patch's author has disassembled the
+# listed functions and explained in the PR why an attacker can't use the change. The
+# entry covers exactly this file; another build or signature needs a new review.
+#   sha256   # kext and version, reason, who reviewed it, PR
