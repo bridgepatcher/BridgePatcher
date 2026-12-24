@@ -125,6 +125,248 @@ class TestNormalizeArgAndEntryPoints(unittest.TestCase):
                 for item in passed_cmd:
                     self.assertNotIsInstance(item, bytearray)
 
+    def test_is_authorization_canceled(self) -> None:
+        self.assertTrue(
+            self.sw.is_authorization_canceled(
+                subprocess.CompletedProcess(args=["/bin/true"], returncode=1, stdout="User canceled the request", stderr=None)
+            )
+        )
+        self.assertTrue(
+            self.sw.is_authorization_canceled(
+                subprocess.CompletedProcess(args=["/bin/true"], returncode=1, stdout=b"User canceled the request\n", stderr=b"")
+            )
+        )
+        self.assertFalse(self.sw.is_authorization_canceled(None))
+        self.assertFalse(
+            self.sw.is_authorization_canceled(
+                subprocess.CompletedProcess(args=["/bin/true"], returncode=0, stdout="User canceled the request", stderr=None)
+            )
+        )
+        self.assertFalse(
+            self.sw.is_authorization_canceled(
+                subprocess.CompletedProcess(args=["/bin/true"], returncode=1, stdout="Operation not permitted", stderr="")
+            )
+        )
+        self.assertFalse(
+            self.sw.is_authorization_canceled(
+                subprocess.CompletedProcess(args=["/bin/true"], returncode=1, stdout="User canceled the request", stderr="some stderr")
+            )
+        )
+
+    def test_run_as_root_with_app_tcc_bypasses_xpc_helper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "createinstallmedia"
+            exe.write_text("", encoding="utf-8")
+            missing = Path(tmp) / "missing"
+            sentinel = subprocess.CompletedProcess(args=[str(exe)], returncode=0, stdout="ok", stderr="")
+
+            with (
+                mock.patch.object(self.sw.os, "geteuid", return_value=501),
+                mock.patch.object(self.sw, "_run_via_privileged_helper") as m_helper,
+                mock.patch.object(self.sw, "_run_via_authorization_services", return_value=sentinel) as m_auth,
+            ):
+                res = self.sw.run_as_root_with_app_tcc(
+                    [str(exe), "--volume", "/Volumes/Test"],
+                    reason="Custom TCC reason",
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertIs(res, sentinel)
+                m_helper.assert_not_called()
+                m_auth.assert_called_once_with(
+                    [str(exe), "--volume", "/Volumes/Test"],
+                    reason="Custom TCC reason",
+                    capture_output=True,
+                    text=True,
+                )
+
+            # Running as root strips reason= before delegating to subprocess.run
+            with (
+                mock.patch.object(self.sw.os, "geteuid", return_value=0),
+                mock.patch.object(self.sw.subprocess, "run", return_value=sentinel) as m_run,
+            ):
+                res_root = self.sw.run_as_root_with_app_tcc(
+                    [bytearray(os.fsencode(exe)), bytearray(b"--flag")],
+                    reason="Should be stripped",
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertIs(res_root, sentinel)
+                self.assertNotIn("reason", m_run.call_args.kwargs)
+                self.assertEqual(m_run.call_args[0][0], [os.fsencode(exe), b"--flag"])
+
+            with self.assertRaises(FileNotFoundError):
+                self.sw.run_as_root_with_app_tcc([str(missing)])
+            with self.assertRaises(ValueError):
+                self.sw.run_as_root_with_app_tcc([])
+            with self.assertRaises(ValueError):
+                self.sw.run_as_root_with_app_tcc([str(exe), "bad\x00arg"])
+
+
+class TestRunSequenceAsRootWithAppTcc(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sw = _load_subprocess_wrapper_standalone()
+
+    @staticmethod
+    def _exec_as_local_shell(action, args=None, reason=None):
+        """Simulate AuthorizationExecuteWithPrivileges by running /bin/sh directly."""
+        assert action == "/bin/sh"
+        res = subprocess.run([action] + list(args or []), capture_output=True, text=True)
+        assert res.returncode == 0, f"Wrapper failed: rc={res.returncode} err={res.stderr!r}"
+        return subprocess.CompletedProcess(args=[action] + list(args or []), returncode=0, stdout="Running as root succeeded")
+
+    def test_validates_all_commands_before_prompting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            existing = Path(tmp) / "exists"
+            existing.write_text("", encoding="utf-8")
+            missing = Path(tmp) / "missing"
+
+            with (
+                mock.patch.object(self.sw.os, "geteuid", return_value=501),
+                mock.patch.object(self.sw.utilities, "get_admin_permission") as m_admin,
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    self.sw.run_sequence_as_root_with_app_tcc([[str(existing)], [str(missing)]])
+                m_admin.assert_not_called()
+
+                with self.assertRaises(ValueError):
+                    self.sw.run_sequence_as_root_with_app_tcc([])
+                m_admin.assert_not_called()
+
+    def test_cancel_aborts_before_any_command_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "should_not_exist"
+            cancel_result = subprocess.CompletedProcess(
+                args=["/bin/sh"], returncode=1, stdout="User canceled the request"
+            )
+            with (
+                mock.patch.object(self.sw.os, "geteuid", return_value=501),
+                mock.patch.object(self.sw, "_run_via_privileged_helper") as m_helper,
+                mock.patch.object(self.sw.utilities, "get_admin_permission", return_value=cancel_result) as m_admin,
+            ):
+                res = self.sw.run_sequence_as_root_with_app_tcc(
+                    [
+                        ["/usr/bin/touch", str(marker)],
+                        ["/bin/echo", "Install media now available at /Volumes/Test"],
+                    ],
+                    reason="Format and create installer",
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertTrue(self.sw.is_authorization_canceled(res))
+                self.assertEqual(res.args, ["/usr/bin/touch", str(marker)])
+                self.assertFalse(marker.exists())
+                m_helper.assert_not_called()
+                m_admin.assert_called_once()
+
+                with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                    self.sw.run_sequence_as_root_with_app_tcc(
+                        [["/usr/bin/touch", str(marker)]],
+                        check=True,
+                    )
+                self.assertEqual(ctx.exception.returncode, 1)
+
+    def test_sequence_runs_in_order_under_single_prompt_and_preserves_literal_args(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            step1_marker = Path(tmp) / "step1.txt"
+            with (
+                mock.patch.object(self.sw.os, "geteuid", return_value=501),
+                mock.patch.object(self.sw, "_run_via_privileged_helper") as m_helper,
+                mock.patch.object(self.sw.utilities, "get_admin_permission", side_effect=self._exec_as_local_shell) as m_admin,
+            ):
+                res = self.sw.run_sequence_as_root_with_app_tcc(
+                    [
+                        ["/bin/sh", "-c", 'printf "%s" "$1" > "$2"; echo erase-output', "s1", "ok $HOME `id`", str(step1_marker)],
+                        ["/usr/bin/printf", "Install media now available at %s|%s\\n", Path("/Volumes/Install macOS Tahoe"), "$(whoami)"],
+                    ],
+                    reason="Single prompt test",
+                    capture_output=True,
+                    text=True,
+                )
+                m_helper.assert_not_called()
+                m_admin.assert_called_once()
+                self.assertEqual(res.returncode, 0)
+                self.assertEqual(step1_marker.read_text(encoding="utf-8"), "ok $HOME `id`")
+                self.assertEqual(res.stdout, "Install media now available at /Volumes/Install macOS Tahoe|$(whoami)\n")
+                self.assertEqual(res.stderr, "")
+                self.assertEqual(res.args[0], "/usr/bin/printf")
+
+    def test_step_one_failure_stops_before_step_two(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            step2_marker = Path(tmp) / "step2_should_not_exist"
+            with (
+                mock.patch.object(self.sw.os, "geteuid", return_value=501),
+                mock.patch.object(self.sw.utilities, "get_admin_permission", side_effect=self._exec_as_local_shell),
+            ):
+                cmd1 = ["/bin/sh", "-c", "echo erase-stdout; echo erase-stderr >&2; exit 7"]
+                cmd2 = ["/usr/bin/touch", str(step2_marker)]
+                res = self.sw.run_sequence_as_root_with_app_tcc(
+                    [cmd1, cmd2],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, 7)
+                self.assertEqual(res.args, cmd1)
+                self.assertEqual(res.stdout, "erase-stdout\n")
+                self.assertEqual(res.stderr, "erase-stderr\n")
+                self.assertFalse(step2_marker.exists())
+
+                res_merged = self.sw.run_sequence_as_root_with_app_tcc(
+                    [cmd1, cmd2],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                self.assertEqual(res_merged.stdout, "erase-stdout\nerase-stderr\n")
+                self.assertIsNone(res_merged.stderr)
+
+                with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                    self.sw.run_sequence_as_root_with_app_tcc(
+                        [cmd1, cmd2],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                self.assertEqual(ctx.exception.returncode, 7)
+                self.assertEqual(ctx.exception.cmd, cmd1)
+
+    def test_step_two_failure_returns_step_two_streams(self) -> None:
+        with (
+            mock.patch.object(self.sw.os, "geteuid", return_value=501),
+            mock.patch.object(self.sw.utilities, "get_admin_permission", side_effect=self._exec_as_local_shell),
+        ):
+            cmd1 = ["/bin/echo", "Finished erase on disk4"]
+            cmd2 = ["/bin/sh", "-c", "echo Making disk bootable...; echo Operation not permitted >&2; exit 1"]
+            res = self.sw.run_sequence_as_root_with_app_tcc([cmd1, cmd2], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertEqual(res.args, cmd2)
+            self.assertEqual(res.stdout, "Making disk bootable...\n")
+            self.assertEqual(res.stderr, "Operation not permitted\n")
+
+    def test_sequence_as_root_runs_directly_and_stops_on_failure(self) -> None:
+        ok = subprocess.CompletedProcess(args=["/bin/echo"], returncode=0, stdout="ok", stderr="")
+        fail = subprocess.CompletedProcess(args=["/bin/echo"], returncode=2, stdout="", stderr="boom")
+        with (
+            mock.patch.object(self.sw.os, "geteuid", return_value=0),
+            mock.patch.object(self.sw.subprocess, "run", side_effect=[fail, ok]) as m_run,
+        ):
+            res = self.sw.run_sequence_as_root_with_app_tcc(
+                [["/bin/echo", "first"], ["/bin/echo", "second"]],
+                reason="Stripped when root",
+                capture_output=True,
+                text=True,
+            )
+            self.assertIs(res, fail)
+            m_run.assert_called_once()
+            self.assertNotIn("reason", m_run.call_args.kwargs)
+
+    def test_sequence_timeout_validation(self) -> None:
+        with mock.patch.object(self.sw.os, "geteuid", return_value=501):
+            with self.assertRaises(ValueError):
+                self.sw.run_sequence_as_root_with_app_tcc([["/bin/echo", "hi"]], timeout=float("nan"))
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.sw.run_sequence_as_root_with_app_tcc([["/bin/echo", "hi"]], timeout=0)
+
 
 class TestPrivilegedHelperRefusalAndTimeoutSemantics(unittest.TestCase):
     def setUp(self) -> None:
