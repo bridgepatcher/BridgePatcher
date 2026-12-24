@@ -204,6 +204,7 @@ reword them freely.
     * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16); fix createinstallmedia TCC denial and installer flash error UI
     * work on the build pipeline and packaging
     * work on the Privileged Helper Tool
+    * work on documentation
 * [borderxngel](https://github.com/borderxngel)
     * work on the OpenCore EFI builder and config
     * work on the GUI: fix prevent infinite loading when AppleDB catalog parsing fails
