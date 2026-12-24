@@ -647,8 +647,8 @@ class BuildSupport:
                                 if key not in item:
                                     item[key] = value
 
-        if not self.constants.recovery_status:
-            for i in list(self.constants.build_path.rglob("__MACOSX")):
+        if not self.constants.recovery_status and self.constants.opencore_release_folder.exists():
+            for i in list(self.constants.opencore_release_folder.rglob("__MACOSX")):
                 if i.is_dir():
                     shutil.rmtree(i)
 
@@ -658,7 +658,8 @@ class BuildSupport:
             "AirPortAtheros40.kext",
             "AppleAirPortBrcm43224.kext",
             "AirPortBrcm4360_Injector.kext",
-            "AirPortBrcmNIC_Injector.kext"
+            "AirPortBrcmNIC_Injector.kext",
+            "AppleMikeyDriver.kext",
         ]
 
         kexts_dir = Path(self.constants.opencore_release_folder / "EFI/OC/Kexts")
