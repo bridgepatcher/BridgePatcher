@@ -201,7 +201,7 @@ reword them freely.
     * work on CI workflows and repository automation
     * work on kexts: AppleALC, T2TahoeFixup, T2WLANInjector, T2WLANHashstore, AirPortAtheros40-Tahoe, AppleKeyStore-Tahoe
     * work on model detection and hardware data: T2: add verified BCM4377b (C-4377__s-B3) Wi-Fi manifest and enable models; T2: support multi-revision BCM4355 Wi-Fi firmware manifests (Sonoma + Monterey)
-    * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16)
+    * work on macOS installer handling: sucatalog: restore CatalogVersion.BIG_SUR_LEGACY (10.16); fix createinstallmedia TCC denial and installer flash error UI
     * work on the build pipeline and packaging
     * work on the Privileged Helper Tool
 * [borderxngel](https://github.com/borderxngel)
