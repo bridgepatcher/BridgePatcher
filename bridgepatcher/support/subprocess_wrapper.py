@@ -577,6 +577,29 @@ def _run_via_privileged_helper(command: list, **kwargs) -> Optional[subprocess.C
     return result
 
 
+def _validate_root_command(command) -> list:
+    """Validate an argv sequence destined for root execution."""
+    cmd_list = list(command)
+    if not cmd_list:
+        raise ValueError("command must not be empty")
+    first_arg = _normalize_arg(cmd_list[0])
+    if not Path(first_arg).exists():
+        raise FileNotFoundError(f"File not found: {first_arg}")
+    for arg in cmd_list:
+        if "\x00" in _normalize_arg(arg):
+            raise ValueError("command argument must not contain NUL bytes")
+    return cmd_list
+
+
+def is_authorization_canceled(result: Optional[subprocess.CompletedProcess]) -> bool:
+    """Return True when an Authorization Services call was canceled by the user."""
+    if result is None or result.returncode != 1:
+        return False
+    stdout = __to_text(result.stdout).strip() if result.stdout is not None else ""
+    stderr = __to_text(result.stderr).strip() if result.stderr is not None else ""
+    return stdout == "User canceled the request" and not stderr
+
+
 def run_as_root(*args, **kwargs):
     """
     Run subprocess as root.
@@ -610,6 +633,51 @@ def run_as_root(*args, **kwargs):
     return _run_via_authorization_services(_command, reason=reason, **kwargs)
 
 
+def run_as_root_with_app_tcc(*args, **kwargs) -> subprocess.CompletedProcess:
+    """
+    Run subprocess as root while preserving this app as the TCC responsible process.
+
+    Bypasses the Privileged Helper XPC LaunchDaemon: launchd-owned daemons without an
+    Apple Team ID cannot be mapped back to BridgePatcher.app by tccd, causing macOS to
+    silently deny kTCCServiceSystemPolicyRemovableVolumes (EPERM) when tools such as
+    createinstallmedia write to external volumes. AuthorizationExecuteWithPrivileges
+    runs via security_authtrampoline without disclaiming responsibility, so macOS
+    prompts for and honors BridgePatcher.app's removable-volume permission.
+    """
+    _command = _validate_root_command(args[0])
+    reason = kwargs.pop("reason", None) or "BridgePatcher needs your administrative password to run a command"
+
+    if os.geteuid() == 0:
+        return subprocess.run([bytes(a) if isinstance(a, bytearray) else a for a in _command], **kwargs)
+
+    return _run_via_authorization_services(_command, reason=reason, **kwargs)
+
+
+def run_sequence_as_root_with_app_tcc(commands: list, **kwargs) -> subprocess.CompletedProcess:
+    """
+    Run an ordered sequence of root commands under a single Authorization Services
+    prompt while preserving this app as the TCC responsible process.
+
+    Validates all commands before prompting, stops at the first non-zero exit status,
+    and returns the failing step's CompletedProcess (or the final step's result when
+    every command succeeds). Canceling the prompt aborts before any command runs.
+    """
+    if not commands:
+        raise ValueError("commands must not be empty")
+    validated_commands = [_validate_root_command(cmd) for cmd in commands]
+    reason = kwargs.pop("reason", None) or "BridgePatcher needs your administrative password to run a command"
+
+    if os.geteuid() == 0:
+        result = None
+        for cmd in validated_commands:
+            result = subprocess.run([bytes(a) if isinstance(a, bytearray) else a for a in cmd], **kwargs)
+            if result.returncode != 0:
+                return result
+        return result
+
+    return _run_sequence_via_authorization_services(validated_commands, reason=reason, **kwargs)
+
+
 def run_as_root_without_prompt(*args, **kwargs) -> Optional[subprocess.CompletedProcess]:
     """
     Run subprocess as root only when it can succeed without showing an
@@ -639,6 +707,54 @@ _AUTH_SERVICES_WRAPPER = (
     'printf "%s\\n" "$rc" >"$st"'
 )
 
+# Multi-command equivalent of _AUTH_SERVICES_WRAPPER. Arguments arrive as
+# "<work_dir> <status_path> <argc_0> <cmd_0...> <argc_1> <cmd_1...> ...".
+# Each step slices its own argv strictly via positional rotation (no eval or
+# word splitting) and writes to distinct per-step stdout/stderr files under
+# 'set -C' (O_EXCL). Stops on the first non-zero exit code.
+_AUTH_SERVICES_SEQUENCE_WRAPPER = (
+    'set -C; dir="$1"; st="$2"; shift 2; idx=0; rc=0; '
+    'while [ "$#" -gt 0 ]; do '
+    'n="$1"; shift; '
+    '( drop=$(($# - n)); '
+    'if [ "$drop" -gt 0 ]; then '
+    'i=0; while [ "$i" -lt "$n" ]; do set -- "$@" "$1"; shift; i=$((i + 1)); done; '
+    'shift "$drop"; '
+    'fi; '
+    '"$@" ) <"/dev/null" >"$dir/stdout.$idx" 2>"$dir/stderr.$idx"; '
+    'rc=$?; '
+    'if [ "$rc" -ne 0 ]; then break; fi; '
+    'shift "$n"; idx=$((idx + 1)); '
+    'done; '
+    'if [ "$rc" -eq 0 ] && [ "$idx" -gt 0 ]; then idx=$((idx - 1)); fi; '
+    'printf "%s %s\\n" "$idx" "$rc" >"$st"'
+)
+
+
+def _format_auth_services_result(
+    command: list,
+    return_code: int,
+    stdout: bytes,
+    stderr: bytes,
+    kwargs: dict,
+) -> subprocess.CompletedProcess:
+    if kwargs.get("stderr") == subprocess.STDOUT:
+        stdout, stderr = stdout + stderr, None
+    elif kwargs.get("stderr") != subprocess.PIPE and not kwargs.get("capture_output"):
+        stderr = None
+    if kwargs.get("stdout") != subprocess.PIPE and not kwargs.get("capture_output"):
+        stdout = None
+    if kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding") or kwargs.get("errors"):
+        encoding = kwargs.get("encoding") or "utf-8"
+        errors = kwargs.get("errors") or "replace"
+        stdout = stdout.decode(encoding, errors) if stdout is not None else None
+        stderr = stderr.decode(encoding, errors) if stderr is not None else None
+
+    result = subprocess.CompletedProcess(args=command, returncode=return_code, stdout=stdout, stderr=stderr)
+    if kwargs.get("check") and return_code != 0:
+        raise subprocess.CalledProcessError(return_code, command, stdout, stderr)
+    return result
+
 
 def _run_via_authorization_services(command: list, timeout: Optional[float] = None, **kwargs) -> subprocess.CompletedProcess:
     """
@@ -654,6 +770,13 @@ def _run_via_authorization_services(command: list, timeout: Optional[float] = No
     wait for the status file. The result is a normal, synchronous CompletedProcess.
     """
     command = [os.fspath(arg) if isinstance(arg, os.PathLike) else arg for arg in command]
+    if timeout is not None:
+        timeout = float(timeout)
+        if math.isnan(timeout):
+            raise ValueError("timeout must not be NaN")
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(command, timeout)
+
     work_dir = tempfile.mkdtemp(prefix="bridgepatcher-elevated-")
     out_path = os.path.join(work_dir, "stdout")
     err_path = os.path.join(work_dir, "stderr")
@@ -668,6 +791,8 @@ def _run_via_authorization_services(command: list, timeout: Optional[float] = No
         if launch.returncode != 0:
             # Canceled or not authorized: nothing was started, report that as is.
             launch.args = command
+            if kwargs.get("check"):
+                raise subprocess.CalledProcessError(launch.returncode, command, launch.stdout, launch.stderr)
             return launch
 
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -695,25 +820,94 @@ def _run_via_authorization_services(command: list, timeout: Optional[float] = No
             except OSError:
                 return b""
 
-        stdout, stderr = _read(out_path), _read(err_path)
-        if kwargs.get("stderr") == subprocess.STDOUT:
-            stdout, stderr = stdout + stderr, None
-        elif kwargs.get("stderr") != subprocess.PIPE and not kwargs.get("capture_output"):
-            stderr = None
-        if kwargs.get("stdout") != subprocess.PIPE and not kwargs.get("capture_output"):
-            stdout = None
-        if kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding"):
-            encoding = kwargs.get("encoding") or "utf-8"
-            errors = kwargs.get("errors") or "replace"
-            stdout = stdout.decode(encoding, errors) if stdout is not None else None
-            stderr = stderr.decode(encoding, errors) if stderr is not None else None
-
-        result = subprocess.CompletedProcess(args=command, returncode=return_code, stdout=stdout, stderr=stderr)
-        if kwargs.get("check") and return_code != 0:
-            raise subprocess.CalledProcessError(return_code, command, stdout, stderr)
-        return result
+        return _format_auth_services_result(command, return_code, _read(out_path), _read(err_path), kwargs)
     finally:
         # The dir is ours (0700), so the root-owned files inside can be removed by us.
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _run_sequence_via_authorization_services(commands: list, timeout: Optional[float] = None, **kwargs) -> subprocess.CompletedProcess:
+    """
+    Run an ordered sequence of commands as root through one Authorization Services
+    prompt and wait for completion.
+    """
+    normalized_commands = [
+        [os.fspath(arg) if isinstance(arg, os.PathLike) else arg for arg in cmd]
+        for cmd in commands
+    ]
+    if timeout is not None:
+        timeout = float(timeout)
+        if math.isnan(timeout):
+            raise ValueError("timeout must not be NaN")
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(normalized_commands[0], timeout)
+
+    work_dir = tempfile.mkdtemp(prefix="bridgepatcher-elevated-")
+    status_path = os.path.join(work_dir, "status")
+    try:
+        reason = kwargs.get("reason", "BridgePatcher needs your administrative permission")
+        wrapper_args = ["-c", _AUTH_SERVICES_SEQUENCE_WRAPPER, "bridgepatcher-elevated", work_dir, status_path]
+        for cmd in normalized_commands:
+            wrapper_args.append(str(len(cmd)))
+            wrapper_args.extend(cmd)
+
+        launch = utilities.get_admin_permission(
+            action="/bin/sh",
+            args=wrapper_args,
+            reason=reason,
+        )
+        if launch.returncode != 0:
+            launch.args = normalized_commands[0]
+            if kwargs.get("check"):
+                raise subprocess.CalledProcessError(launch.returncode, normalized_commands[0], launch.stdout, launch.stderr)
+            return launch
+
+        deadline = None if timeout is None else time.monotonic() + timeout
+        step_idx = None
+        return_code = None
+        while return_code is None:
+            try:
+                with open(status_path, "rb") as status_file:
+                    content = status_file.read()
+                if content.endswith(b"\n"):
+                    parts = content.strip().split(None, 1)
+                    if len(parts) == 2:
+                        step_idx = int(parts[0])
+                        return_code = int(parts[1])
+                    else:
+                        step_idx = 0
+                        return_code = 1
+                    break
+            except FileNotFoundError:
+                pass
+            except ValueError:
+                step_idx = 0
+                return_code = 1
+                break
+            if deadline is not None and time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(normalized_commands[0], timeout)
+            time.sleep(0.05)
+
+        if step_idx is None or step_idx < 0 or step_idx >= len(normalized_commands):
+            step_idx = 0
+
+        def _read(path: str) -> bytes:
+            try:
+                with open(path, "rb") as f:
+                    return f.read()
+            except OSError:
+                return b""
+
+        out_path = os.path.join(work_dir, f"stdout.{step_idx}")
+        err_path = os.path.join(work_dir, f"stderr.{step_idx}")
+        return _format_auth_services_result(
+            normalized_commands[step_idx],
+            return_code,
+            _read(out_path),
+            _read(err_path),
+            kwargs,
+        )
+    finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 def applescript_quote(value) -> str:

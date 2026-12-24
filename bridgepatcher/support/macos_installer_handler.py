@@ -749,10 +749,21 @@ class InstallerImageCreation:
 
         args = [createinstallmedia_path, "--volume", self.mount_point, "--nointeraction"] + extra_args
         logging.info(f"Running createinstallmedia on {self.mount_point}")
-        result = subprocess_wrapper.run_as_root(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        result = subprocess_wrapper.run_as_root_with_app_tcc(
+            args,
+            reason="BridgePatcher needs your administrative password to create the macOS installer image",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
         output = result.stdout if isinstance(result.stdout, str) else (result.stdout or b"").decode("utf-8", errors="replace")
 
-        if "Install media now available at" not in output:
+        if subprocess_wrapper.is_authorization_canceled(result):
+            self.error_msg = "Administrator authentication was canceled."
+            logging.info("macOS installer image creation canceled by user")
+            return False, ""
+
+        if result.returncode != 0 or "Install media now available at" not in output:
             self.error_msg = "createinstallmedia failed"
             logging.error(self.error_msg)
             logging.error(output)
