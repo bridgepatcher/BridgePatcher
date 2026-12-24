@@ -50,6 +50,20 @@ def _valid_kdk_entry(entry) -> bool:
     return True
 
 
+def _supported_kdk_version(version: str) -> bool:
+    """
+    Whether KDKs for this macOS version are usable, ie. Ventura through Tahoe
+    macOS 27 Golden Gate dropped Intel Macs, so its KDKs must never be offered
+
+    Parameters:
+        version (str): macOS version (ex. 26.7.5)
+
+    Returns:
+        bool: True if supported, False if not
+    """
+    return os_data.os_data.ventura <= os_data.os_conversion.os_to_kernel(version) < os_data.os_data.golden_gate
+
+
 class KernelDebugKitObject:
     """
     Library for querying and downloading Kernel Debug Kits (KDK) for macOS
@@ -156,7 +170,7 @@ class KernelDebugKitObject:
             logging.error("KDK API returned unexpected format")
             return None
 
-        KDK_ASSET_LIST = [entry for entry in raw_entries if _valid_kdk_entry(entry)]
+        KDK_ASSET_LIST = [entry for entry in raw_entries if _valid_kdk_entry(entry) and _supported_kdk_version(entry["version"])]
         return KDK_ASSET_LIST
 
 
@@ -179,6 +193,11 @@ class KernelDebugKitObject:
 
         if os_data.os_conversion.os_to_kernel(str(parsed_version.major)) < os_data.os_data.ventura:
             self.error_msg = "KDKs are not required for macOS Monterey or older"
+            logging.warning(f"{self.error_msg}")
+            return
+
+        if not _supported_kdk_version(host_version):
+            self.error_msg = f"KDKs for macOS {host_version} are not supported, macOS 27 Golden Gate and newer require Apple Silicon"
             logging.warning(f"{self.error_msg}")
             return
 
