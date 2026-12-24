@@ -1,4 +1,10 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2020000 - 4.0.0 beta 20
+This release makes BridgePatcher ignore Kernel Debug Kits for macOS 27.
+
+This release:
+- ignores Kernel Debug Kits for macOS 27 and newer, which require Apple Silicon. BridgePatcher now stops with a clear message instead of downloading one, for example when preparing a macOS 27 update or installer. This hasn't been tested on a real Mac yet. ([845d6d5](https://github.com/bridgepatcher/BridgePatcher/commit/845d6d5))
+
 ## 4.0.0.2019000 - 4.0.0 beta 19
 This release brings Dortania's new Wi-Fi setup, which no longer replaces Wi-Fi files on the system volume, fixes automatic root patching failing at startup, and fixes Focus changes from an iPhone not reaching T1 Macs on macOS Tahoe.
 
