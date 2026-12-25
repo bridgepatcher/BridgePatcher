@@ -258,6 +258,8 @@ class StartAutomaticPatching:
             return False
 
         if not update_dict:
+            if checker.unsupported_version:
+                updates.notify_unsupported_version(self.constants, checker.unsupported_version)
             logging.info(f"- No update available ({checker.last_error if checker.last_error else 'already on the latest version'})")
             return False
 
