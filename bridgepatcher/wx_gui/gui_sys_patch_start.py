@@ -56,9 +56,23 @@ class SysPatchStartFrame(wx.Frame):
         super(SysPatchStartFrame, self).__init__(parent, title=title, size=(350, 200), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
         gui_support.GenerateMenubar(self, self.constants).generate()
         self.Centre()
+        self.Bind(wx.EVT_CLOSE, self.on_close)
 
         if self.patches == {}:
             self.patches = HardwarePatchsetDetection(constants=self.constants).device_properties
+
+
+    def on_close(self, event: wx.Event = None) -> None:
+        """
+        Release any active sheet modal before this frame is destroyed (Cmd+Q, window close).
+        """
+        if self.frame_modal:
+            gui_support.end_window_modal(self.frame_modal)
+            self.frame_modal = None
+        if event:
+            event.Skip()
+        else:
+            self.Destroy()
 
 
     def _kdk_download(self, frame: wx.Frame = None) -> bool:
@@ -107,7 +121,10 @@ class SysPatchStartFrame(wx.Frame):
 
             kdk_download_obj = self.kdk_obj.retrieve_download()
             if not kdk_download_obj:
-                # KDK is already downloaded
+                # KDK is already downloaded; clear progress widgets before any next stage
+                progress_bar_animation.stop_pulse()
+                for child in frame.GetChildren():
+                    child.Destroy()
                 return True
 
             gui_download.DownloadFrame(
@@ -201,7 +218,10 @@ class SysPatchStartFrame(wx.Frame):
 
             self.metallib_download_obj = self.metallib_obj.retrieve_download()
             if not self.metallib_download_obj:
-                # Metallib is already downloaded
+                # Metallib is already downloaded; clear progress widgets before modal opens
+                progress_bar_animation.stop_pulse()
+                for child in frame.GetChildren():
+                    child.Destroy()
                 return True
 
             gui_download.DownloadFrame(
@@ -344,6 +364,12 @@ class SysPatchStartFrame(wx.Frame):
 
     def start_root_patching(self):
         logging.info("Starting root patching")
+
+        if self.patches.get(HardwarePatchsetValidation.MISSING_NETWORK_CONNECTION) is True:
+            # Refresh when the Post-Install menu opened offline so reconnecting
+            # before clicking Start Root Patching still drives KDK/Metallib
+            # download frames and shows the updated patch list in the modal.
+            self.patches = HardwarePatchsetDetection(constants=self.constants).device_properties
 
         if self.patches.get(HardwarePatchsetValidation.T2_SSV_PROTECTED) is True:
             logging.error("Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed.")
@@ -514,7 +540,8 @@ class SysPatchStartFrame(wx.Frame):
             reason = self._internal_error or "Check the log for details."
 
         if restart_unsafe:
-            header_label = f"{variant} Failed - Do Not Restart"
+            short_variant = "Revert" if variant == "Revert Root Patches" else "Patching"
+            header_label = f"{short_variant} Failed - Do Not Restart"
             dialog_title = f"{variant} Failed - Do Not Restart Yet"
             dialog_message = (
                 f"{variant} failed and cleanup could not finish.\n\n"
@@ -555,12 +582,13 @@ class SysPatchStartFrame(wx.Frame):
             header_label, dialog_title, dialog_message, icon_style = self._build_failure_dialog_content(variant)
             if self.modal_title:
                 self.modal_title.SetLabel(header_label)
+                self.modal_title.Fit()
                 self.modal_title.Centre(wx.HORIZONTAL)
 
             already_prompted = bool(getattr(self._last_patcher, "user_already_prompted", False))
             if not already_prompted and not gui_support.is_app_exiting():
                 popup = wx.MessageDialog(
-                    self.frame_modal,
+                    self.frame_modal or self,
                     dialog_message,
                     dialog_title,
                     wx.YES_NO | wx.NO_DEFAULT | icon_style,

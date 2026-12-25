@@ -56,8 +56,8 @@ class KernelDebugKitMerge:
         logging.info("- Backing up IOHIDEventDriver CodeSignature")
         backup_path = Path(f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak")
         if backup_path.exists() or backup_path.is_symlink():
-            subprocess_wrapper.run_as_root(["/bin/rm", "-rf", str(backup_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        subprocess_wrapper.run_as_root(generate_copy_arguments(str(cs_path), str(backup_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            subprocess_wrapper.run_as_root_and_verify(["/bin/rm", "-rf", str(backup_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess_wrapper.run_as_root_and_verify(generate_copy_arguments(str(cs_path), str(backup_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
     def _restore_hid_cs(self) -> None:
@@ -73,11 +73,11 @@ class KernelDebugKitMerge:
         # Remove any existing _CodeSignature before copying: BSD cp -R copies the
         # backup directory inside an existing target instead of replacing it.
         if cs_path.exists() or cs_path.is_symlink():
-            subprocess_wrapper.run_as_root(["/bin/rm", "-rf", str(cs_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            subprocess_wrapper.run_as_root_and_verify(["/bin/rm", "-rf", str(cs_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if not cs_path.parent.exists():
-            subprocess_wrapper.run_as_root(["/bin/mkdir", "-p", str(cs_path.parent)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            subprocess_wrapper.run_as_root_and_verify(["/bin/mkdir", "-p", str(cs_path.parent)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-        subprocess_wrapper.run_as_root(generate_copy_arguments(str(backup_path), str(cs_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess_wrapper.run_as_root_and_verify(generate_copy_arguments(str(backup_path), str(cs_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         subprocess_wrapper.run_as_root(["/bin/rm", "-rf", str(backup_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 

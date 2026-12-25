@@ -235,6 +235,58 @@ class TestCleanAuxiliaryKC(unittest.TestCase):
             self.assertFalse(legacy_kext.exists())
             self.assertTrue((reloc_dir / "OldThirdParty.kext").exists())
 
+    def test_clean_auxiliary_kc_raises_on_rm_failure(self):
+        support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
+        patchsets_mod = importlib.import_module("bridgepatcher.sys_patch.patchsets")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext_dir = root / "Library" / "Extensions"
+            ext_dir.mkdir(parents=True)
+            azul = ext_dir / "AppleIntelFramebufferAzul.kext"
+            hd5000 = ext_dir / "AppleIntelHD5000Graphics.kext"
+            azul.mkdir()
+            hd5000.mkdir()
+
+            manifest_file = root / "BridgePatcher.plist"
+            manifest_file.write_bytes(plistlib.dumps({
+                "Intel Haswell": {
+                    str(patchsets_mod.PatchType.OVERWRITE_SYSTEM_VOLUME): {
+                        "/Library/Extensions": {
+                            "AppleIntelFramebufferAzul.kext": "12.7.6-23.4",
+                            "AppleIntelHD5000Graphics.kext": "12.7.6-23.4",
+                        },
+                    },
+                },
+            }))
+
+            attempted = []
+
+            def fail_hd5000(args, **kwargs):
+                attempted.append(args)
+                if args[:2] == ["/bin/rm", "-Rf"] and args[2].endswith("AppleIntelHD5000Graphics.kext"):
+                    return _completed(args, returncode=1, stdout=b"rm: Operation not permitted\n")
+                if args[:2] == ["/bin/rm", "-Rf"]:
+                    shutil.rmtree(args[2], ignore_errors=True)
+                return _completed(args, returncode=0)
+
+            helper = support_mod.KernelCacheSupport(
+                mount_location_data=str(root),
+                detected_os=os_data_mod.os_data.sequoia.value,
+                skip_root_kmutil_requirement=True,
+            )
+            with mock.patch.object(support_mod.utilities, "root_patch_manifest_path", return_value=manifest_file), \
+                 mock.patch.object(support_mod.subprocess_wrapper, "run_as_root", side_effect=fail_hd5000), \
+                 mock.patch.object(support_mod.subprocess_wrapper, "log"):
+                with self.assertRaises(RuntimeError) as ctx:
+                    helper.clean_auxiliary_kc()
+
+            self.assertIn("AppleIntelHD5000Graphics.kext", str(ctx.exception))
+            self.assertFalse(azul.exists())
+            self.assertTrue(hd5000.exists())
+            self.assertEqual(len(attempted), 2)
+
 
 class TestPatchAndUnpatchAuxKCRollback(unittest.TestCase):
     def _make_patcher(self, tmp: Path, *, skip_kdk: bool = True, os_ver: int = 24):
@@ -889,6 +941,22 @@ class TestFileUtilitiesAndKDKMergeAndMountFixes(unittest.TestCase):
             self.assertEqual((cs_dir / "CodeResources").read_text(), "original-cs")
             self.assertFalse((cs_dir / "IOHIDEventDriver_CodeSignature.bak").exists())
 
+            # If restoring _CodeSignature fails, raise and preserve the backup directory
+            backup_dir = c.payload_path / "IOHIDEventDriver_CodeSignature.bak"
+            backup_dir.mkdir()
+            (backup_dir / "CodeResources").write_text("backup-cs")
+
+            def fail_restore_cp(args, **kwargs):
+                if args[0] == "/bin/cp":
+                    return _completed(args, 1, b"cp: No space left on device\n")
+                return real_fs_cmd(args, **kwargs)
+
+            with mock.patch.object(kdk_merge_mod.subprocess_wrapper, "run_as_root", side_effect=fail_restore_cp), \
+                 mock.patch.object(kdk_merge_mod.subprocess_wrapper, "log"):
+                with self.assertRaises(Exception):
+                    merger._restore_hid_cs()
+            self.assertTrue(backup_dir.exists())
+
     def test_snapshot_revert_and_mount_return_failure_cleanly_without_sys_exit(self):
         snap_mod = importlib.import_module("bridgepatcher.sys_patch.mount.snapshot")
         mount_mod = importlib.import_module("bridgepatcher.sys_patch.mount.mount")
@@ -1055,10 +1123,14 @@ class TestRestartSafetyAndGuiFailureUX(unittest.TestCase):
             user_already_prompted=False,
         )
         header, title, msg, _ = frame._build_failure_dialog_content("Root Patching")
-        self.assertIn("Do Not Restart", header)
+        self.assertEqual(header, "Patching Failed - Do Not Restart")
         self.assertIn("Do Not Restart", title)
         self.assertIn("Do NOT restart your Mac yet", msg)
         self.assertIn("APFS boot snapshot", msg)
+
+        revert_header, revert_title, _, _ = frame._build_failure_dialog_content("Revert Root Patches")
+        self.assertEqual(revert_header, "Revert Failed - Do Not Restart")
+        self.assertEqual(revert_title, "Revert Root Patches Failed - Do Not Restart Yet")
 
         fake_dialog = mock.MagicMock()
         fake_dialog.ShowModal.return_value = gui_mod.wx.ID_YES
@@ -1068,6 +1140,7 @@ class TestRestartSafetyAndGuiFailureUX(unittest.TestCase):
             frame._post_patch("Root Patching")
 
         frame.modal_title.SetLabel.assert_called_with(header)
+        frame.modal_title.Fit.assert_called_once()
         mock_dlg.assert_called_once()
         fake_dialog.SetYesNoLabels.assert_called_once_with("Reveal Log File", "OK")
         mock_open.assert_called_once_with(["/usr/bin/open", "--reveal", "/tmp/BridgePatcher.log"], check=False)
@@ -1092,6 +1165,96 @@ class TestRestartSafetyAndGuiFailureUX(unittest.TestCase):
              mock.patch.object(gui_mod.gui_support, "is_app_exiting", return_value=False):
             frame._post_patch("Root Patching")
         mock_dlg2.assert_not_called()
+
+    def test_gui_offline_to_online_refreshes_patches_and_on_close_ends_modal(self):
+        gui_mod = importlib.import_module("bridgepatcher.wx_gui.gui_sys_patch_start")
+        patchsets_mod = importlib.import_module("bridgepatcher.sys_patch.patchsets")
+
+        frame = gui_mod.SysPatchStartFrame.__new__(gui_mod.SysPatchStartFrame)
+        frame.title = "BridgePatcher"
+        frame.constants = types.SimpleNamespace(thread_sleep_interval=0.0, root_patcher_succeeded=False)
+        frame.frame_modal = None
+        frame.modal_title = None
+        frame.return_button = None
+        frame.reveal_log_button = None
+        frame._last_patcher = None
+        frame._internal_error = ""
+        # Stale offline dict from Post-Install menu opened without internet
+        frame.patches = {
+            patchsets_mod.HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED: False,
+            patchsets_mod.HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED: False,
+            patchsets_mod.HardwarePatchsetValidation.MISSING_NETWORK_CONNECTION: True,
+            patchsets_mod.HardwarePatchsetValidation.T2_SSV_PROTECTED: False,
+        }
+
+        fresh_detect = mock.MagicMock()
+        fresh_detect.device_properties = {
+            patchsets_mod.HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED: True,
+            patchsets_mod.HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED: False,
+            patchsets_mod.HardwarePatchsetValidation.MISSING_NETWORK_CONNECTION: False,
+            patchsets_mod.HardwarePatchsetValidation.T2_SSV_PROTECTED: False,
+        }
+
+        with mock.patch.object(gui_mod, "HardwarePatchsetDetection", return_value=fresh_detect) as mock_detect, \
+             mock.patch.object(gui_mod.gui_support, "PayloadMount") as mock_pm, \
+             mock.patch.object(frame, "_kdk_download", return_value=False) as mock_kdk, \
+             mock.patch.object(frame, "_return_to_main_menu") as mock_return:
+            mock_pm.return_value.is_unpack_finished.return_value = True
+            frame.start_root_patching()
+
+        mock_detect.assert_called_once_with(constants=frame.constants)
+        mock_kdk.assert_called_once_with(frame)
+        mock_return.assert_called_once()
+
+        # Verify on_close releases sheet modal before propagating close
+        modal = mock.MagicMock()
+        event = mock.MagicMock()
+        frame.frame_modal = modal
+        with mock.patch.object(gui_mod.gui_support, "end_window_modal") as mock_end:
+            frame.on_close(event)
+        mock_end.assert_called_once_with(modal)
+        self.assertIsNone(frame.frame_modal)
+        event.Skip.assert_called_once()
+
+    def test_unpatch_clean_auxkc_rm_failure_marks_restart_unsafe_and_skips_rebuild(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sp, patcher = self._make_patcher(root, skip_kdk=True)
+            ext_dir = Path(patcher.mount_location_data) / "Library" / "Extensions"
+            ext_dir.mkdir(parents=True)
+            hd5000 = ext_dir / "AppleIntelHD5000Graphics.kext"
+            hd5000.mkdir()
+
+            manifest = root / "BridgePatcher.plist"
+            patchsets_mod = importlib.import_module("bridgepatcher.sys_patch.patchsets")
+            manifest.write_bytes(plistlib.dumps({
+                "Kernel Debug Kit Used": "Not applicable",
+                "Intel Haswell": {
+                    str(patchsets_mod.PatchType.OVERWRITE_SYSTEM_VOLUME): {
+                        "/Library/Extensions": {
+                            "AppleIntelHD5000Graphics.kext": "12.7.6-23.4",
+                        },
+                    },
+                },
+            }))
+
+            with mock.patch.object(sp, "APFSSnapshot") as mock_snap, \
+                 mock.patch.object(patcher, "_clean_skylight_plugins"), \
+                 mock.patch.object(patcher, "_clean_coexistence_daemon", return_value=True), \
+                 mock.patch.object(patcher, "_delete_nonmetal_enforcement"), \
+                 mock.patch.object(patcher, "_delete_nonmetal_defaults"), \
+                 mock.patch.object(sp.utilities, "root_patch_manifest_path", return_value=manifest), \
+                 mock.patch.object(sp.subprocess_wrapper, "run_as_root", return_value=_completed(["rm"], 1, b"Operation not permitted")), \
+                 mock.patch.object(sp.subprocess_wrapper, "log"), \
+                 mock.patch.object(sp.kernelcache, "RebuildKernelCache") as mock_rebuild:
+                mock_snap.return_value.revert_snapshot.return_value = True
+                patcher._unpatch_root_vol()
+
+            self.assertFalse(patcher.constants.root_patcher_succeeded)
+            self.assertTrue(patcher.restart_unsafe)
+            self.assertIn("AppleIntelHD5000Graphics.kext", patcher.failure_reason)
+            mock_rebuild.assert_not_called()
+            patcher.mount_obj.unmount.assert_called_once_with(ignore_errors=True)
 
 
 if __name__ == "__main__":

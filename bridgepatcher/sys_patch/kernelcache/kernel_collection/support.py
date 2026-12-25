@@ -159,6 +159,7 @@ class KernelCacheSupport:
 
         logging.info("- Cleaning Auxiliary Kernel Collection")
         manifest_path = utilities.root_patch_manifest_path()
+        failed_removals: list[str] = []
         if manifest_path is not None:
             with manifest_path.open("rb") as f:
                 manifest = plistlib.load(f)
@@ -178,8 +179,22 @@ class KernelCacheSupport:
                             if not (kext_path.exists() or kext_path.is_symlink()):
                                 continue
                             logging.info(f"  - Removing {file}")
-                            subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", str(kext_path)])
+                            result = subprocess_wrapper.run_as_root(
+                                ["/bin/rm", "-Rf", str(kext_path)],
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT,
+                            )
+                            if result.returncode != 0:
+                                logging.error(f"  - Failed to remove {kext_path} (exit {result.returncode})")
+                                subprocess_wrapper.log(result)
+                                failed_removals.append(file)
+                                continue
                             removed.append(file)
+
+        if failed_removals:
+            raise RuntimeError(
+                f"Failed to remove {', '.join(failed_removals)} from {extensions_dir}"
+            )
 
         # Handle situations where users migrated from older OSes with a lot of garbage in /L*/E*
         # ex. Nvidia Web Drivers, NetUSB, dosdude1's patches, etc.
