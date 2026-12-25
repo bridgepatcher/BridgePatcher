@@ -236,15 +236,15 @@ class BuildFrame(wx.Frame):
         """
         Invokes build function and waits for it to finish
         """
-        target_model = self.constants.custom_model or self.constants.computer.real_model
-        host_model = self.constants.computer.real_model
+        host_model = getattr(self.constants.computer, "real_model", None)
+        target_model = self.constants.custom_model or host_model
         host_is_hackintosh = getattr(self.constants, "host_is_hackintosh", False)
 
         outdated_message, outdated_app_store_link = utilities.outdated_host_os_warning(self.constants)
-        outdated_includes_t2_note = bool(outdated_message) and utilities.is_t2_mac(host_model)
+        outdated_includes_t2_note = bool(outdated_message) and bool(host_model) and utilities.is_t2_mac(host_model)
 
         preflight = None
-        if not self.constants.validate:
+        if not self.constants.validate and target_model and host_model:
             preflight_holder: list[t2_preflight.T2PreflightResult] = []
 
             def _run_preflight() -> None:
@@ -257,7 +257,7 @@ class BuildFrame(wx.Frame):
                             host_is_hackintosh=host_is_hackintosh,
                         )
                     )
-                except (OSError, RuntimeError, ValueError) as exc:
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                     logger.warning("T2 pre-flight check failed unexpectedly: %s", exc)
 
             preflight_thread = threading.Thread(target=_run_preflight)
@@ -273,19 +273,20 @@ class BuildFrame(wx.Frame):
         if preflight is not None and preflight.blocked:
             summary = t2_preflight.format_preflight_summary(preflight)
             logger.error("T2 pre-flight gate blocked build for %s:\n%s", target_model, summary)
-            style = wx.ICON_ERROR | (wx.YES_NO if outdated_app_store_link else wx.OK)
+            block_app_store_link = preflight.app_store_link or outdated_app_store_link
+            style = wx.ICON_ERROR | (wx.YES_NO if block_app_store_link else wx.OK)
             dialog = wx.MessageDialog(
                 parent=self.frame_modal or self,
                 message=summary,
                 caption="T2 Pre-Flight Check Failed",
                 style=style,
             )
-            if outdated_app_store_link:
+            if block_app_store_link:
                 dialog.SetYesNoLabels("Open App Store", "Close")
             response = dialog.ShowModal()
             dialog.Destroy()
-            if outdated_app_store_link and response == wx.ID_YES:
-                self._open_app_store(outdated_app_store_link)
+            if block_app_store_link and response == wx.ID_YES:
+                self._open_app_store(block_app_store_link)
             self._abort_build_after_gate()
             return
 

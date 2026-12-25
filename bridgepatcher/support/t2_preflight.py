@@ -22,14 +22,16 @@ APPLE_IGNITION_GUID = "40A0DDD2-77F8-4392-B4A3-1E7304206516"
 APPLE_BOOT_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 
 T2_COPROCESSOR_VERSION = 0x20000
-# 22P = macOS 15 Sequoia (latest native bridgeOS for Tahoe-dropped T2 Macs),
-# 23P/24P (e.g. 24P6005) = macOS 26 Tahoe. Pre-22P bridgeOS (Catalina 17P
-# through Sonoma 21P) breaks Tahoe LocalAuthentication / AppleCredentialManager GUI auth.
+# 22P = macOS 15 Sequoia / macOS 14 Sonoma 14.7+, 23P/24P (e.g. 23P2048, 24P6005) =
+# Sonoma 14.8+ / Sequoia / Tahoe. Pre-22P bridgeOS (Catalina 17P through early Sonoma 21P)
+# breaks Tahoe LocalAuthentication / AppleCredentialManager GUI auth.
 MIN_SUPPORTED_BRIDGE_TRAIN = 22
+_MIN_DOTTED_BRIDGE_TRAIN = 15
+_MAX_DOTTED_BRIDGE_TRAIN = 99
 
 _BRIDGE_BUILD_RE = re.compile(r"^(\d+)[A-Z]")
 _IBRIDGE_PREFIX_RE = re.compile(r"iBridge:\s*(\d+)\.\d+")
-_DOTTED_VERSION_RE = re.compile(r"^(\d+)\.\d+")
+_DOTTED_VERSION_RE = re.compile(r"^(\d{2})\.\d+")
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class T2PreflightResult:
     blocks: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     bridge_train: int | None = None
+    app_store_link: str | None = None
 
     @property
     def blocked(self) -> bool:
@@ -70,6 +73,7 @@ def parse_bridge_train(bridge_build: str | None, boot_rom_version: str | None = 
     """Extract numeric bridgeOS major train from build or Boot ROM version strings.
 
     Handles '22P6105', '24P6005', '22.16.15391.0.0,0', and '2075.140.4.0.0 (iBridge: 22.16.15391.0.0,0)'.
+    Ignores bare 3- or 4-digit x86 EFI Boot ROM strings such as '2075.140.4.0.0'.
     """
     for raw in (bridge_build, boot_rom_version):
         if not raw:
@@ -83,7 +87,9 @@ def parse_bridge_train(bridge_build: str | None, boot_rom_version: str | None = 
             return int(match.group(1))
         match = _DOTTED_VERSION_RE.match(text)
         if match:
-            return int(match.group(1))
+            train = int(match.group(1))
+            if _MIN_DOTTED_BRIDGE_TRAIN <= train <= _MAX_DOTTED_BRIDGE_TRAIN:
+                return train
     return None
 
 
@@ -104,7 +110,7 @@ def _read_coprocessor_version() -> int | None:
         value = ioreg.IORegistryEntryCreateCFProperty(
             entry, "apple-coprocessor-version", ioreg.kCFAllocatorDefault, ioreg.kNilOptions
         )
-        if not value:
+        if value is None:
             return None
         native = ioreg.corefoundation_to_native(value)
         if isinstance(native, bytes) and native:
@@ -122,12 +128,39 @@ def _parse_external_boot(raw: object) -> bool | None:
     lowered = raw.strip().lower()
     if "disallow" in lowered or "disabled" in lowered:
         return False
-    if "allow" in lowered or "enabled" in lowered:
+    if "allow" in lowered or "enabled" in lowered or "external" in lowered:
         return True
     return None
 
 
+def _probe_sp_hardware_ibridge_rom() -> str | None:
+    try:
+        proc = subprocess.run(
+            ["/usr/sbin/system_profiler", "SPHardwareDataType", "-json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        entries = json.loads(proc.stdout).get("SPHardwareDataType") or []
+        if not entries:
+            return None
+        rec = entries[0]
+        for key in ("boot_rom_version", "system_firmware_version"):
+            val = rec.get(key)
+            if isinstance(val, str) and _IBRIDGE_PREFIX_RE.search(val):
+                return val
+    except (subprocess.SubprocessError, OSError, json.JSONDecodeError, ValueError) as exc:
+        logger.debug("t2_preflight: SPHardwareDataType fallback probe failed: %s", exc)
+    return None
+
+
 def _probe_sp_ibridge() -> tuple[str | None, str | None, bool | None]:
+    bridge_build: str | None = None
+    boot_rom: str | None = None
+    ext_boot: bool | None = None
     try:
         proc = subprocess.run(
             ["/usr/sbin/system_profiler", "SPiBridgeDataType", "-json"],
@@ -136,25 +169,27 @@ def _probe_sp_ibridge() -> tuple[str | None, str | None, bool | None]:
             timeout=15,
             check=False,
         )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return None, None, None
-        entries = json.loads(proc.stdout).get("SPiBridgeDataType") or []
-        if not entries:
-            return None, None, None
-        rec = entries[0]
-        bridge_build = rec.get("ibridge_build") or None
-        boot_rom = rec.get("ibridge_boot_rom_version") or None
-        ext_boot = _parse_external_boot(rec.get("ibridge_external_boot"))
-        return bridge_build, boot_rom, ext_boot
+        if proc.returncode == 0 and proc.stdout.strip():
+            entries = json.loads(proc.stdout).get("SPiBridgeDataType") or []
+            if entries:
+                rec = entries[0]
+                bridge_build = rec.get("ibridge_build") or None
+                boot_rom = rec.get("ibridge_boot_rom_version") or None
+                ext_boot = _parse_external_boot(rec.get("ibridge_external_boot"))
     except (subprocess.SubprocessError, OSError, json.JSONDecodeError, ValueError) as exc:
         logger.debug("t2_preflight: SPiBridgeDataType probe failed: %s", exc)
-        return None, None, None
+
+    if bridge_build is None and boot_rom is None:
+        boot_rom = _probe_sp_hardware_ibridge_rom()
+
+    return bridge_build, boot_rom, ext_boot
 
 
 def _probe_apple_vtd_attached() -> bool | None:
     try:
+        # -r starts at matching AppleVTD entries; without -r, -d 1 stops at Root.
         proc = subprocess.run(
-            ["/usr/sbin/ioreg", "-c", "AppleVTD", "-d", "1"],
+            ["/usr/sbin/ioreg", "-r", "-c", "AppleVTD", "-d", "1"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -183,6 +218,7 @@ def probe_t2_host_state(host_model: str) -> T2HostState:
             "ignition-failure-code",
             "ignition-failure-reason",
             "ignition-failure-stage",
+            "ignition-failure-volume",
         )
     )
     failed_policy = _nvram_int("AppleFailedBootPolicy", APPLE_STARTUP_MGR_GUID)
@@ -215,6 +251,26 @@ def probe_t2_host_state(host_model: str) -> T2HostState:
     )
 
 
+def _resolve_target_os_info(target_model: str) -> tuple[int | None, str | None, str | None]:
+    """Return (max_os_kernel, marketing_name, app_store_link) for target_model."""
+    from ..datasets import os_data, smbios_data
+
+    entry = smbios_data.smbios_dictionary.get(target_model)
+    if not entry:
+        return None, None, None
+
+    last_supported = entry.get("Max OS Supported")
+    if last_supported is None or last_supported == os_data.os_data.max_os:
+        return last_supported, None, None
+
+    last_name = (
+        f"macOS {os_data.os_conversion.convert_kernel_to_marketing_name(last_supported)} "
+        f"{os_data.os_conversion.kernel_to_os(last_supported)}"
+    )
+    app_store_link = os_data.app_store_installer_links.get(last_supported)
+    return last_supported, last_name, app_store_link
+
+
 def evaluate_t2_preflight(
     state: T2HostState,
     target_model: str,
@@ -228,25 +284,58 @@ def evaluate_t2_preflight(
     if state.coprocessor_version is not None and state.coprocessor_version != T2_COPROCESSOR_VERSION:
         return T2PreflightResult(status="not_applicable")
 
+    from ..datasets import os_data
+
+    last_supported, last_name, model_app_store_link = _resolve_target_os_info(target_model)
+    is_native_tahoe_mac = last_supported == os_data.os_data.max_os
+    is_sonoma_capped = last_supported == os_data.os_data.sonoma
+
     blocks: list[str] = []
     warnings: list[str] = []
+    block_app_store_link: str | None = None
 
     bridge_train = parse_bridge_train(state.bridge_build, state.boot_rom_version)
     if bridge_train is not None:
         if bridge_train < MIN_SUPPORTED_BRIDGE_TRAIN:
             label = state.bridge_build or state.boot_rom_version or f"{bridge_train}P"
-            blocks.append(
-                f"T2 bridgeOS firmware ({label}) is older than macOS 15 Sequoia (22P). "
-                "Unsupported T2 Macs do not receive bridgeOS updates during a Tahoe install, "
-                "and pre-22P firmware breaks Tahoe GUI password prompts, iCloud sign-in, and Touch ID. "
-                "Update natively to macOS 15 Sequoia first (or run a DFU Revive from a second Mac) "
-                "before installing macOS Tahoe."
-            )
+            if is_native_tahoe_mac:
+                warnings.append(
+                    f"T2 bridgeOS firmware ({label}) is older than bridgeOS 22P (22.16). "
+                    "Before installing macOS Tahoe on this Mac, update macOS natively via "
+                    "System Settings -> Software Update (or run a DFU Revive from a second Mac) "
+                    "so bridgeOS is up to date."
+                )
+            elif is_sonoma_capped:
+                blocks.append(
+                    f"T2 bridgeOS firmware ({label}) is older than bridgeOS 22P (22.16) required for macOS Tahoe. "
+                    "Unsupported T2 Macs do not receive bridgeOS updates during a Tahoe install, "
+                    "and pre-22P firmware breaks Tahoe GUI password prompts, iCloud sign-in, and Touch ID. "
+                    f"Update natively to the latest {last_name} release first "
+                    "(macOS Sonoma 14.7+ / 14.8+ includes 22P/23P bridgeOS via System Settings -> Software Update "
+                    "or the Mac App Store), or run a DFU Revive from a second Mac before installing macOS Tahoe."
+                )
+                block_app_store_link = model_app_store_link
+            else:
+                target_os_text = last_name or "the latest natively supported macOS"
+                blocks.append(
+                    f"T2 bridgeOS firmware ({label}) is older than bridgeOS 22P (22.16) required for macOS Tahoe. "
+                    "Unsupported T2 Macs do not receive bridgeOS updates during a Tahoe install, "
+                    "and pre-22P firmware breaks Tahoe GUI password prompts, iCloud sign-in, and Touch ID. "
+                    f"Update natively to {target_os_text} first (via System Settings -> Software Update "
+                    "or the Mac App Store), or run a DFU Revive from a second Mac before installing macOS Tahoe."
+                )
+                block_app_store_link = model_app_store_link
     elif include_unreadable_bridge_warning:
+        if is_sonoma_capped:
+            source_hint = f" (from {last_name} 14.7+ / 14.8+ or DFU Revive)"
+        elif last_name:
+            source_hint = f" (from {last_name} or DFU Revive)"
+        else:
+            source_hint = ""
         warnings.append(
             "Could not read the T2 bridgeOS firmware version from SPiBridgeDataType. "
-            "Verify with `system_profiler SPiBridgeDataType` that your T2 is updated to at least "
-            "macOS 15 Sequoia bridgeOS (22.16 / 22P) before installing macOS Tahoe."
+            "Verify with `system_profiler SPiBridgeDataType` that your T2 is updated to "
+            f"bridgeOS 22.16 / 22P or newer{source_hint} before installing macOS Tahoe."
         )
 
     # Secure Boot & External Boot are reminders (not build blockers) so new T2 users can follow
@@ -331,6 +420,7 @@ def evaluate_t2_preflight(
         blocks=blocks,
         warnings=warnings,
         bridge_train=bridge_train,
+        app_store_link=block_app_store_link,
     )
 
 

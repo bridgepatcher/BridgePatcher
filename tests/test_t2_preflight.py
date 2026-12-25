@@ -43,6 +43,8 @@ class TestParseBridgeTrain(unittest.TestCase):
         self.assertEqual(t2_preflight.parse_bridge_train(None, "22.16.15391.0.0,0"), 22)
         self.assertEqual(t2_preflight.parse_bridge_train(None, "2075.140.4.0.0 (iBridge: 23.16.10306.0.0,0)"), 23)
         self.assertEqual(t2_preflight.parse_bridge_train(None, "24.16.16005.0.0,0"), 24)
+        self.assertIsNone(t2_preflight.parse_bridge_train(None, "2075.140.4.0.0"))
+        self.assertIsNone(t2_preflight.parse_bridge_train(None, "481.0.0.0.0"))
         self.assertIsNone(t2_preflight.parse_bridge_train(None, None))
         self.assertIsNone(t2_preflight.parse_bridge_train("unknown", "none"))
 
@@ -64,6 +66,47 @@ class TestProbeSpIbridge(unittest.TestCase):
         self.assertEqual(build, "22P6105")
         self.assertEqual(rom, "22.16.15391.0.0,0")
         self.assertFalse(ext)
+
+    def test_external_boot_parses_external_drive_and_disallowed(self) -> None:
+        self.assertTrue(t2_preflight._parse_external_boot("External Drive"))
+        self.assertTrue(t2_preflight._parse_external_boot("Allowed"))
+        self.assertFalse(t2_preflight._parse_external_boot("Disallowed"))
+        self.assertIsNone(t2_preflight._parse_external_boot("Unknown"))
+
+    def test_falls_back_to_sp_hardware_when_sp_ibridge_lacks_version(self) -> None:
+        empty_ibridge = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({"SPiBridgeDataType": []}), stderr=""
+        )
+        hw_payload = {
+            "SPHardwareDataType": [
+                {"boot_rom_version": "2075.140.4.0.0 (iBridge: 23.16.12048.0.0,0)"}
+            ]
+        }
+        hw_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(hw_payload), stderr="")
+        with mock.patch(
+            "bridgepatcher.support.t2_preflight.subprocess.run",
+            side_effect=[empty_ibridge, hw_proc],
+        ):
+            build, rom, ext = t2_preflight._probe_sp_ibridge()
+        self.assertIsNone(build)
+        self.assertEqual(rom, "2075.140.4.0.0 (iBridge: 23.16.12048.0.0,0)")
+        self.assertIsNone(ext)
+        self.assertEqual(t2_preflight.parse_bridge_train(build, rom), 23)
+
+
+class TestProbeAppleVtd(unittest.TestCase):
+    def test_uses_recursive_root_flag_for_apple_vtd(self) -> None:
+        fake_proc = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="+-o AppleVTD  <class AppleVTD, id 0x10000013b, registered, matched, active>",
+            stderr="",
+        )
+        with mock.patch("bridgepatcher.support.t2_preflight.subprocess.run", return_value=fake_proc) as run_mock:
+            attached = t2_preflight._probe_apple_vtd_attached()
+        self.assertTrue(attached)
+        cmd = run_mock.call_args.args[0]
+        self.assertEqual(cmd, ["/usr/sbin/ioreg", "-r", "-c", "AppleVTD", "-d", "1"])
 
 
 class TestEvaluateT2Preflight(unittest.TestCase):
@@ -94,7 +137,7 @@ class TestEvaluateT2Preflight(unittest.TestCase):
             self.assertEqual(res.warnings, [])
             self.assertEqual(res.bridge_train, train)
 
-    def test_pre_22p_catalina_and_sonoma_bridgeos_blocks(self) -> None:
+    def test_pre_22p_catalina_and_sonoma_bridgeos_blocks_sequoia_models(self) -> None:
         for build, rom in (("17P6610", "17.16.16610.0.0,0"), (None, "21.16.6074.0.0,0")):
             res = t2_preflight.evaluate_t2_preflight(
                 _clean_t2_state("MacBookAir9,1", bridge_build=build, boot_rom_version=rom, wifi_firmware_staged=True),
@@ -102,7 +145,44 @@ class TestEvaluateT2Preflight(unittest.TestCase):
             )
             self.assertEqual(res.status, "block")
             self.assertTrue(res.blocked)
-            self.assertTrue(any("older than macOS 15 Sequoia" in b for b in res.blocks))
+            self.assertTrue(any("macOS Sequoia 15" in b for b in res.blocks))
+            self.assertEqual(res.app_store_link, os_data.app_store_installer_links[os_data.os_data.sequoia])
+
+    def test_pre_22p_macbookair8_blocks_with_sonoma_guidance_and_app_store_link(self) -> None:
+        for model in ("MacBookAir8,1", "MacBookAir8,2"):
+            res = t2_preflight.evaluate_t2_preflight(
+                _clean_t2_state(
+                    model,
+                    bridge_build="21P6074",
+                    boot_rom_version="21.16.6074.0.0,0",
+                    wifi_firmware_staged=True,
+                ),
+                model,
+            )
+            self.assertEqual(res.status, "block")
+            self.assertTrue(res.blocked)
+            self.assertTrue(any("macOS Sonoma 14" in b for b in res.blocks))
+            self.assertFalse(any("Sequoia" in b for b in res.blocks))
+            self.assertEqual(res.app_store_link, os_data.app_store_installer_links[os_data.os_data.sonoma])
+
+            unreadable = t2_preflight.evaluate_t2_preflight(
+                _clean_t2_state(model, bridge_build=None, boot_rom_version=None, wifi_firmware_staged=True),
+                model,
+            )
+            self.assertEqual(unreadable.status, "warn")
+            self.assertTrue(any("macOS Sonoma 14" in w for w in unreadable.warnings))
+            self.assertFalse(any("Sequoia" in w for w in unreadable.warnings))
+
+    def test_native_tahoe_t2_mac_warns_instead_of_blocking_on_pre_22p_bridgeos(self) -> None:
+        res = t2_preflight.evaluate_t2_preflight(
+            _clean_t2_state("MacPro7,1", bridge_build="21P6074", boot_rom_version="21.16.6074.0.0,0"),
+            "MacPro7,1",
+        )
+        self.assertEqual(res.status, "warn")
+        self.assertFalse(res.blocked)
+        self.assertEqual(res.blocks, [])
+        self.assertIsNone(res.app_store_link)
+        self.assertFalse(any("Unsupported T2 Macs" in w for w in res.warnings))
 
     def test_secure_boot_vtd_nvram_and_activation_lock_warn_without_blocking(self) -> None:
         state = _clean_t2_state(
@@ -212,6 +292,161 @@ class TestOutdatedHostOsWarningT2Dedupe(unittest.TestCase):
         self.assertNotIn("update T2 bridgeOS firmware", without_note)
         self.assertNotIn("SPiBridgeDataType", without_note)
         self.assertEqual(link_without, link_with)
+
+
+class TestBuildFramePreflightDialogIntegration(unittest.TestCase):
+    def _run_invoke(
+        self,
+        model: str,
+        detected_os: int,
+        state: t2_preflight.T2HostState,
+        dialog_responses: list[int],
+    ):
+        from bridgepatcher.wx_gui import gui_build
+
+        opened_links = []
+
+        class _Harness:
+            _warn_outdated_host_os = gui_build.BuildFrame._warn_outdated_host_os
+            _abort_build_after_gate = gui_build.BuildFrame._abort_build_after_gate
+            _invoke_build = gui_build.BuildFrame._invoke_build
+
+            def __init__(self):
+                self.constants = SimpleNamespace(
+                    custom_model=None,
+                    computer=SimpleNamespace(real_model=model),
+                    detected_os=detected_os,
+                    host_is_hackintosh=False,
+                    validate=False,
+                    Experimental_Features=True,
+                )
+                self.frame_modal = object()
+                self.build_button = mock.MagicMock()
+                self.return_button = mock.MagicMock()
+
+            def _open_app_store(self, url: str) -> None:
+                opened_links.append(url)
+
+        frame = _Harness()
+
+        dialogs = []
+        responses = iter(dialog_responses)
+        build_started = False
+
+        class _BuildReached(Exception):
+            pass
+
+        class _FakeDialog:
+            def __init__(self, parent=None, message="", caption="", style=0):
+                self.parent = parent
+                self.message = message
+                self.caption = caption
+                self.style = style
+                self.yes_no_labels = None
+                dialogs.append(self)
+
+            def SetYesNoLabels(self, yes_label, no_label):
+                self.yes_no_labels = (yes_label, no_label)
+
+            def ShowModal(self):
+                return next(responses)
+
+            def Destroy(self):
+                return None
+
+        def _stop_before_build(*_args, **_kwargs):
+            nonlocal build_started
+            build_started = True
+            raise _BuildReached
+
+        with (
+            mock.patch.object(gui_build.t2_preflight, "probe_t2_host_state", return_value=state),
+            mock.patch.object(gui_build.wx, "MessageDialog", _FakeDialog),
+            mock.patch.object(gui_build.gui_support, "wait_for_thread", side_effect=lambda t: t.join()),
+            mock.patch.object(gui_build.gui_support, "PayloadMount", side_effect=_stop_before_build),
+        ):
+            try:
+                frame._invoke_build()
+            except _BuildReached:
+                pass
+
+        return dialogs, opened_links, build_started
+
+    def test_macbookair8_on_sonoma_with_21p_shows_sonoma_app_store_button(self) -> None:
+        from bridgepatcher.wx_gui import gui_build
+
+        state = _clean_t2_state(
+            "MacBookAir8,1", bridge_build="21P6074", boot_rom_version="21.16.6074.0.0,0", wifi_firmware_staged=True
+        )
+        dialogs, opened, build_started = self._run_invoke(
+            "MacBookAir8,1",
+            os_data.os_data.sonoma,
+            state,
+            [gui_build.wx.ID_YES],
+        )
+        self.assertFalse(build_started)
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(dialogs[0].caption, "T2 Pre-Flight Check Failed")
+        self.assertEqual(dialogs[0].yes_no_labels, ("Open App Store", "Close"))
+        self.assertIn("macOS Sonoma 14", dialogs[0].message)
+        self.assertNotIn("Sequoia", dialogs[0].message)
+        self.assertEqual(opened, [os_data.app_store_installer_links[os_data.os_data.sonoma]])
+
+        dialogs_close, opened_close, build_started_close = self._run_invoke(
+            "MacBookAir8,1",
+            os_data.os_data.sonoma,
+            state,
+            [gui_build.wx.ID_NO],
+        )
+        self.assertFalse(build_started_close)
+        self.assertEqual(len(dialogs_close), 1)
+        self.assertEqual(opened_close, [])
+
+    def test_sequoia_t2_on_tahoe_with_stale_21p_still_shows_sequoia_app_store_button(self) -> None:
+        from bridgepatcher.wx_gui import gui_build
+
+        state = _clean_t2_state("Macmini8,1", bridge_build="21P6074", boot_rom_version="21.16.6074.0.0,0")
+        dialogs, opened, build_started = self._run_invoke(
+            "Macmini8,1",
+            os_data.os_data.tahoe,
+            state,
+            [gui_build.wx.ID_YES],
+        )
+        self.assertFalse(build_started)
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(dialogs[0].caption, "T2 Pre-Flight Check Failed")
+        self.assertEqual(dialogs[0].yes_no_labels, ("Open App Store", "Close"))
+        self.assertIn("macOS Sequoia 15", dialogs[0].message)
+        self.assertEqual(opened, [os_data.app_store_installer_links[os_data.os_data.sequoia]])
+
+    def test_outdated_sonoma_host_deduplicates_verified_and_unreadable_bridgeos(self) -> None:
+        from bridgepatcher.wx_gui import gui_build
+
+        verified_state = _clean_t2_state("Macmini8,1", bridge_build="22P6105", boot_rom_version="22.16.15391.0.0,0")
+        dialogs, opened, build_started = self._run_invoke(
+            "Macmini8,1",
+            os_data.os_data.sonoma,
+            verified_state,
+            [gui_build.wx.ID_NO],
+        )
+        self.assertTrue(build_started)
+        self.assertEqual(opened, [])
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(dialogs[0].caption, "Outdated macOS Version")
+        self.assertNotIn("update T2 bridgeOS firmware", dialogs[0].message)
+
+        unreadable_state = _clean_t2_state("Macmini8,1", bridge_build=None, boot_rom_version=None)
+        dialogs_u, opened_u, build_started_u = self._run_invoke(
+            "Macmini8,1",
+            os_data.os_data.sonoma,
+            unreadable_state,
+            [gui_build.wx.ID_NO],
+        )
+        self.assertTrue(build_started_u)
+        self.assertEqual(opened_u, [])
+        self.assertEqual(len(dialogs_u), 1)
+        self.assertEqual(dialogs_u[0].caption, "Outdated macOS Version")
+        self.assertIn("update T2 bridgeOS firmware", dialogs_u[0].message)
 
 
 if __name__ == "__main__":
