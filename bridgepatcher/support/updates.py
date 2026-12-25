@@ -616,18 +616,23 @@ def unsupported_version_message(global_constants: constants.Constants, unsupport
     )
 
 
-def notify_unsupported_version(global_constants: constants.Constants, unsupported: dict) -> None:
+def notify_unsupported_version(global_constants: constants.Constants, unsupported: dict, repeat: bool = False) -> None:
     """
     Post the warning in Notification Center, for checks that run without the main menu
 
     Only once per release, also across launches: the update-check LaunchAgent is a new
     process every 6 hours. The main menu shows its own warning on every launch.
+
+    Parameters:
+        unsupported: CheckBinaryUpdates.unsupported_version
+        repeat:      Always post it and don't remember it (simulation)
     """
     remote_version = str(unsupported["Version"])
-    settings = global_settings.GlobalEnviromentSettings()
-    if settings.read_property(_KEY_UNSUPPORTED_NOTIFIED) == remote_version:
-        return
-    settings.write_property(_KEY_UNSUPPORTED_NOTIFIED, remote_version)
+    if repeat is False:
+        settings = global_settings.GlobalEnviromentSettings()
+        if settings.read_property(_KEY_UNSUPPORTED_NOTIFIED) == remote_version:
+            return
+        settings.write_property(_KEY_UNSUPPORTED_NOTIFIED, remote_version)
     notifications.post(
         global_constants,
         f"{global_constants.patcher_name} No Longer Receives Security Updates",
@@ -1006,14 +1011,34 @@ class CheckBinaryUpdates:
 
         if channel_switch:
             self.last_error = f"The newest release of the {self.constants.update_channel_label} channel has no {constants.INSTALLER_PKG_NAME} asset."
-        elif self._package_missing(data_set):
-            logging.warning(f"{data_set['tag_name']} has no {constants.INSTALLER_PKG_NAME}, this version can't be updated anymore")
-            self.unsupported_version = {"Version": latest_remote_version, "Github Link": release_link}
-            self.last_error = f"{constants.APP_NAME} {latest_remote_version} is available, but it has no {constants.INSTALLER_PKG_NAME}."
         else:
-            logging.info(f"{data_set['tag_name']} has no {constants.INSTALLER_PKG_NAME} yet, it's probably still being built")
-            self.last_error = f"{constants.APP_NAME} {latest_remote_version} is available, but its installer package hasn't been published yet. Please try again later."
+            self._handle_missing_package(data_set, latest_remote_version, release_link)
         return None
+
+    def _handle_missing_package(self, release: dict, remote_version: Union[str, version.Version], release_link: str) -> None:
+        """
+        A newer release has no INSTALLER_PKG_NAME: set unsupported_version if it won't get
+        it anymore, otherwise only last_error
+        """
+        if self._package_missing(release):
+            logging.warning(f"{release['tag_name']} has no {constants.INSTALLER_PKG_NAME}, this version can't be updated anymore")
+            self.unsupported_version = {"Version": remote_version, "Github Link": release_link}
+            self.last_error = f"{constants.APP_NAME} {remote_version} is available, but it has no {constants.INSTALLER_PKG_NAME}."
+        else:
+            logging.info(f"{release['tag_name']} has no {constants.INSTALLER_PKG_NAME} yet, it's probably still being built")
+            self.last_error = f"{constants.APP_NAME} {remote_version} is available, but its installer package hasn't been published yet. Please try again later."
+
+    def simulate_missing_package(self) -> Optional[dict]:
+        """
+        unsupported_version for a made-up newer release whose package was renamed, to test
+        the warning (Settings > Advanced). Doesn't contact GitHub.
+        """
+        logging.info(f"Simulating a newer release without {constants.INSTALLER_PKG_NAME}")
+        published = (datetime.now(UTC) - _PACKAGE_GRACE_PERIOD).isoformat()
+        release = {"tag_name": "99.0.0", "published_at": published, "updated_at": published}
+        # The release doesn't exist, so link to the list of releases
+        self._handle_missing_package(release, "99.0.0 (simulated)", f"{self.constants.update_repo_link.rstrip('/')}/releases")
+        return self.unsupported_version
 
     def _package_missing(self, release: dict) -> bool:
         """
