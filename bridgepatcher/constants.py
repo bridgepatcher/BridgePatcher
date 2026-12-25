@@ -98,6 +98,7 @@ class Constants:
         self.repo_link:                       str = "https://github.com/bridgepatcher/BridgePatcher/"
         self.github_issues_link:              str = "https://github.com/bridgepatcher/BridgePatcher/issues"
         self.github_discussions_link:         str = "https://github.com/bridgepatcher/BridgePatcher/discussions"
+        self.reddit_link:                     str = "https://www.reddit.com/r/BridgePatcher/"
         self.chatgpt_link:                    str = "https://chatgpt.com"
 
         self.update_channels: dict = {
