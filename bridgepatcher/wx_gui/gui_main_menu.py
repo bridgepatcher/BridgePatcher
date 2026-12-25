@@ -643,6 +643,9 @@ class MainFrame(wx.Frame):
             wx.CallAfter(wx.MessageBox, notice, "Updates Turned Back On", wx.OK | wx.ICON_WARNING)
 
         if not update_dict:
+            if checker.unsupported_version:
+                wx.CallAfter(self._warn_unsupported_version, checker.unsupported_version, manual)
+                return
             self._report_manual_check(manual, None, checker.last_error, include_prerelease)
             return
 
@@ -711,6 +714,43 @@ class MainFrame(wx.Frame):
                 logging.info("Snooze period has ended or a required service is gone, this update is mandatory")
             wx.CallAfter(self._offer_periodic_update if periodic else self.on_update, update_dict["Link"], remote_version_str, update_dict["Github Link"], changelog, ask_first, channel_switch, mandatory, update_dict.get("SHA256") or "")
 
+    def _warn_unsupported_version(self, unsupported: dict, manual: bool = False) -> None:
+        """
+        Warn that the installed version can't be updated anymore, because the newest
+        release has no package this version knows
+
+        The automatic check shows it once per session, a manual check always.
+        """
+        if not self or self.exiting_app or gui_support.is_app_exiting():
+            return
+
+        remote_version = str(unsupported["Version"])
+        if manual:
+            self._reset_update_button()
+        else:
+            if self.constants.unsupported_version_shown == remote_version:
+                return
+            if not self._main_menu_idle():
+                # Same as _offer_periodic_update(): check again on the next tick
+                logging.info("Main menu is busy, showing the security update warning later")
+                self.constants.next_update_check_time = 0.0
+                return
+        self.constants.unsupported_version_shown = remote_version
+
+        dialog = wx.MessageDialog(
+            self,
+            updates.unsupported_version_message(self.constants, unsupported),
+            "No Longer Receives Security Updates",
+            style=wx.YES_NO | wx.YES_DEFAULT | wx.ICON_WARNING
+        )
+        dialog.SetYesNoLabels("Open Releases Page", "Not Now")
+        response = dialog.ShowModal()
+        dialog.Destroy()
+
+        if response == wx.ID_YES:
+            logging.info(f"Opening release page: {unsupported['Github Link']}")
+            webbrowser.open(unsupported["Github Link"])
+
     def _report_manual_check(self, manual: bool, new_version, error, include_prerelease: bool = False) -> None:
         """
         Hand the result of a manual check back to the main thread. No-op for the
@@ -720,10 +760,10 @@ class MainFrame(wx.Frame):
             return
         wx.CallAfter(self._on_manual_check_finished, new_version, error, include_prerelease)
 
-    def _on_manual_check_finished(self, new_version, error, include_prerelease: bool = False) -> None:
-        if getattr(self, 'exiting_app', False) or gui_support.is_app_exiting():
-            return
-
+    def _reset_update_button(self) -> bool:
+        """
+        Make "Check for updates" clickable again. Returns False if the frame is gone.
+        """
         button = getattr(self, "update_button", None)
         if button is not None:
             try:
@@ -731,7 +771,15 @@ class MainFrame(wx.Frame):
                 button.Enable()
             except RuntimeError:
                 # Frame was destroyed while the check was running
-                return
+                return False
+        return True
+
+    def _on_manual_check_finished(self, new_version, error, include_prerelease: bool = False) -> None:
+        if getattr(self, 'exiting_app', False) or gui_support.is_app_exiting():
+            return
+
+        if not self._reset_update_button():
+            return
 
         if new_version is not None:
             # on_update() opens the updater window, no message box needed

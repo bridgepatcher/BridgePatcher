@@ -16,7 +16,7 @@ from urllib.parse import quote, unquote
 
 from typing import Optional, Union
 from packaging import version
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from . import attestation
 from . import network_handler
 from . import global_settings
@@ -46,6 +46,13 @@ _CHECKSUM_TIMEOUT = 20
 # The releases request had no timeout: a connection that dropped mid-request left
 # the update check hanging for good, and with it every later check of the session.
 _RELEASES_TIMEOUT = 20
+# A release is published before build-release.yml has built and attached its packages.
+# Only a release that still has no installer package after this time counts as one this
+# build can't update to anymore, see CheckBinaryUpdates._package_missing().
+# Longer than that build can take (GitHub stops a job after 6 hours).
+_PACKAGE_GRACE_PERIOD = timedelta(hours=8)
+# Settings key: newest release notify_unsupported_version() already notified about
+_KEY_UNSUPPORTED_NOTIFIED = "UnsupportedVersionNotified"
 _SHA256SUMS_LINE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
 _CERTIFICATES_LINE = re.compile(r"^(.+?):\s*([0-9a-fA-F]{64})\s*$")
 
@@ -594,6 +601,45 @@ def notify_new_version(global_constants: constants.Constants, remote_version: st
 _notified_versions: set = set()
 
 
+def unsupported_version_message(global_constants: constants.Constants, unsupported: dict) -> str:
+    """
+    Warning for a build that can't update itself anymore
+
+    Parameters:
+        unsupported: CheckBinaryUpdates.unsupported_version
+    """
+    return (
+        f"The installed version, {global_constants.patcher_name} {global_constants.patcher_version_label}, "
+        "doesn't receive security updates anymore, so your Mac could be vulnerable.\n\n"
+        f"{global_constants.patcher_name} {unsupported['Version']} is available, but this version can't find its "
+        "installer package and can't update to it. Please install the newest version from the official releases page."
+    )
+
+
+def notify_unsupported_version(global_constants: constants.Constants, unsupported: dict, repeat: bool = False) -> None:
+    """
+    Post the warning in Notification Center, for checks that run without the main menu
+
+    Only once per release, also across launches: the update-check LaunchAgent is a new
+    process every 6 hours. The main menu shows its own warning on every launch.
+
+    Parameters:
+        unsupported: CheckBinaryUpdates.unsupported_version
+        repeat:      Always post it and don't remember it (simulation)
+    """
+    remote_version = str(unsupported["Version"])
+    if repeat is False:
+        settings = global_settings.GlobalEnviromentSettings()
+        if settings.read_property(_KEY_UNSUPPORTED_NOTIFIED) == remote_version:
+            return
+        settings.write_property(_KEY_UNSUPPORTED_NOTIFIED, remote_version)
+    notifications.post(
+        global_constants,
+        f"{global_constants.patcher_name} No Longer Receives Security Updates",
+        f"Your Mac could be vulnerable. Open {global_constants.patcher_name} to see how to get {remote_version}.",
+    )
+
+
 def clear_snooze() -> None:
     """
     Forget an expired snooze once the mandatory update has been installed, so
@@ -632,6 +678,10 @@ class CheckBinaryUpdates:
         # retry those as soon as the network is back instead of waiting for the next
         # regular check, see gui_main_menu.py and arguments.py _check_updates_handler().
         self.network_failed: bool = False
+        # Set if the last check found a newer release this build can't update to, because
+        # the release has no package named INSTALLER_PKG_NAME (e.g. it was renamed):
+        # {"Version": ..., "Github Link": ...}
+        self.unsupported_version: Optional[dict] = None
 
     def check_if_newer(self, version_to_check: Union[str, version.Version]) -> bool:
         """
@@ -763,6 +813,7 @@ class CheckBinaryUpdates:
 
         self.last_error = None
         self.network_failed = False
+        self.unsupported_version = None
 
         if self.constants.special_build is True:
             # Special builds do not get updates through the updater
@@ -922,6 +973,7 @@ class CheckBinaryUpdates:
             logging.info(f"Found asset: {asset['name']}")
             assets_by_name.setdefault(asset["name"], asset)
         asset = assets_by_name.get(constants.INSTALLER_PKG_NAME)
+        release_link = f"{self.constants.update_repo_link.rstrip('/')}/releases/tag/{quote(str(data_set['tag_name']), safe='')}"
         if asset is not None:
             # Only offer an update whose package has a published SHA256 checksum:
             # without one the download can't be verified before it's installed.
@@ -949,7 +1001,7 @@ class CheckBinaryUpdates:
                 "Name": asset["name"],
                 "Version": latest_remote_version,
                 "Link": asset["browser_download_url"],
-                "Github Link": f"{self.constants.update_repo_link.rstrip('/')}/releases/tag/{quote(str(data_set['tag_name']), safe='')}",
+                "Github Link": release_link,
                 "Changelog": data_set.get("body") or "",
                 "Channel": self.constants.update_channel,
                 "ChannelSwitch": channel_switch,
@@ -959,7 +1011,49 @@ class CheckBinaryUpdates:
 
         if channel_switch:
             self.last_error = f"The newest release of the {self.constants.update_channel_label} channel has no {constants.INSTALLER_PKG_NAME} asset."
+        else:
+            self._handle_missing_package(data_set, latest_remote_version, release_link)
         return None
+
+    def _handle_missing_package(self, release: dict, remote_version: Union[str, version.Version], release_link: str) -> None:
+        """
+        A newer release has no INSTALLER_PKG_NAME: set unsupported_version if it won't get
+        it anymore, otherwise only last_error
+        """
+        if self._package_missing(release):
+            logging.warning(f"{release['tag_name']} has no {constants.INSTALLER_PKG_NAME}, this version can't be updated anymore")
+            self.unsupported_version = {"Version": remote_version, "Github Link": release_link}
+            self.last_error = f"{constants.APP_NAME} {remote_version} is available, but it has no {constants.INSTALLER_PKG_NAME}."
+        else:
+            logging.info(f"{release['tag_name']} has no {constants.INSTALLER_PKG_NAME} yet, it's probably still being built")
+            self.last_error = f"{constants.APP_NAME} {remote_version} is available, but its installer package hasn't been published yet. Please try again later."
+
+    def simulate_missing_package(self) -> Optional[dict]:
+        """
+        unsupported_version for a made-up newer release whose package was renamed, to test
+        the warning (Settings > Advanced). Doesn't contact GitHub.
+        """
+        logging.info(f"Simulating a newer release without {constants.INSTALLER_PKG_NAME}")
+        published = (datetime.now(UTC) - _PACKAGE_GRACE_PERIOD).isoformat()
+        release = {"tag_name": "99.0.0", "published_at": published, "updated_at": published}
+        # The release doesn't exist, so link to the list of releases
+        self._handle_missing_package(release, "99.0.0 (simulated)", f"{self.constants.update_repo_link.rstrip('/')}/releases")
+        return self.unsupported_version
+
+    def _package_missing(self, release: dict) -> bool:
+        """
+        Whether a release without INSTALLER_PKG_NAME won't get it anymore, i.e. it isn't
+        just waiting for its build (see _PACKAGE_GRACE_PERIOD)
+
+        "updated_at" counts too: a release that was taken down and published again for
+        another build may keep its first "published_at".
+        """
+        try:
+            changed = max(datetime.fromisoformat(str(release[key])) for key in ("published_at", "updated_at") if release.get(key))
+            return datetime.now(UTC) - changed >= _PACKAGE_GRACE_PERIOD
+        except (TypeError, ValueError):
+            logging.error(f"Release {release.get('tag_name')} has no valid date, can't tell if its package is missing")
+            return False
 
     def _running_build_is_in(self, releases: list) -> bool:
         """

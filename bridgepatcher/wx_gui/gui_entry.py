@@ -116,6 +116,9 @@ class PatcherApp(wx.App):
             return
         self.constants.update_check_offline = checker.network_failed
 
+        if checker.unsupported_version and not gui_support.is_app_exiting():
+            updates.notify_unsupported_version(self.constants, checker.unsupported_version)
+
         if not update_dict or not updates.is_newer_build(update_dict, self.constants.patcher_version):
             return
 
