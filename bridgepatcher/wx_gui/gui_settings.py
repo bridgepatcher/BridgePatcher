@@ -24,6 +24,7 @@ from ..support import (
     kdk_handler,
     update_channel_availability,
     endpoint_health,
+    updates,
     utilities,
 )
 from ..datasets import (
@@ -488,6 +489,15 @@ class SettingsFrame(wx.Frame):
                     "function": self.on_test_exception,
                     "description": [
                         "Intentionally crash the app to test whether a report comes up" # beschreibung hinzufügen was genau macht
+                    ],
+                    "condition": self.constants.True_Developer_Mode
+                },
+                "Simulate Missing Package": {
+                    "type": "button",
+                    "function": self.on_simulate_missing_package,
+                    "description": [
+                        "Show the warning and the notification for a",
+                        "newer release without BridgePatcher.pkg."
                     ],
                     "condition": self.constants.True_Developer_Mode
                 },
@@ -1250,6 +1260,15 @@ Hardware Information:
 
     def on_test_exception(self, event: wx.Event) -> None:
         raise Exception("Test Exception")
+
+    def on_simulate_missing_package(self, event: wx.Event) -> None:
+        """
+        Show the "no longer receives security updates" warning as if the package of a
+        newer release had been renamed
+        """
+        unsupported = updates.CheckBinaryUpdates(self.constants).simulate_missing_package()
+        updates.notify_unsupported_version(self.constants, unsupported, repeat=True)
+        self.parent._warn_unsupported_version(unsupported, manual=True)
 
     def _update_setting(self, variable, value):
         logging.info(f"Updating Local Setting: {variable} = {value}")
