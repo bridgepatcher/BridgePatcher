@@ -1,0 +1,22 @@
+# Reviewed open-source kext warnings accepted by .github/scripts/check_kexts.py.
+# Read from the base branch only in pull requests, so a PR can't approve its own
+# warnings. Any rebuild or version bump changes the SHA-256 and triggers a new review.
+#
+# Formats (warning-only rules: no-stack-protector, unsafe-string, user-client):
+#   no-stack-protector <exe-sha256>                 # kext, version, reason
+#   unsafe-string <exe-sha256>                      # kext, version, reason
+#   user-client <exe-sha256> <info-plist-sha256>    # kext, version, reason
+
+# Innie v1.3.1 (cdf/Innie): Innie.cpp has no stack arrays (only a single-byte
+# char dummy = '\0' passed read-only to OSData::withBytes); reviewed in #984.
+no-stack-protector e632d493c190dc438b39eb18478e002c95ebfdb52ec0b88e6393112b06f9a9e2  # Innie v1.3.1 RELEASE
+no-stack-protector b3c17cff9559735a6ac1fb5b9212e18d8f4081959ba6a53f26885cc790f1aae1  # Innie v1.3.1 DEBUG
+
+# AppleALC / AppleALCU v1.9.5 (acidanthera/AppleALC): ALCUserClientProvider::probe()
+# returns nullptr unless alc-verbs or alcverbs=1 is explicitly enabled (BridgePatcher
+# never enables either), and ALCUserClient::externalMethod() bounds-checks the
+# selector with scalar-only inputs; reviewed in #984.
+user-client 7719cec9f578cb14f7b4543b8e0ddb6e75330be8f178e326aecf17a723898378 b27d2a2f78806a077ff50f3b397c2652ce57f91c3f8db85319e278a7d5f76cc4  # AppleALC v1.9.5 RELEASE
+user-client a9f499d5a7e694dfc674ba5247342a83cd2253e5866ff7d8d78270ccc98b0e81 b27d2a2f78806a077ff50f3b397c2652ce57f91c3f8db85319e278a7d5f76cc4  # AppleALC v1.9.5 DEBUG
+user-client ee5d2d4d955cd5f94a670ebec6343c2da160cac44be99e98ef7a55444f3186c1 239bccfb389b73177914dee1ceb2fff6070a202c35dd3f629a1ea828ed4f3593  # AppleALCU v1.9.5 RELEASE
+user-client 8826c9c374d88f923182cd73d62aa0ed804302b4c6bdd0970895e4f3de412e03 239bccfb389b73177914dee1ceb2fff6070a202c35dd3f629a1ea828ed4f3593  # AppleALCU v1.9.5 DEBUG

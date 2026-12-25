@@ -86,18 +86,19 @@ def patcher_version_display_name(patcher_version: str, changelogs: list) -> str:
 class Constants:
     def __init__(self) -> None:
         # Patcher Versioning
-        self.patcher_version:                 str = "4.0.0.2019000"
+        self.patcher_version:                 str = "4.0.0.2020000"
         self._patcher_version_label:          Optional[str] = None  # Read from CHANGELOG.md on first use, see patcher_version_label
         self.copyright_date:                  str = "Copyright © 2020-2026 Dortania and OpenCore Legacy Patcher contributors · © 2026 BridgePatcher contributors"
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
 
         # URLs
-        self.patcher_support_pkg_version:     str = "2.0.12"
+        self.patcher_support_pkg_version:     str = "2.0.13"
         self.url_patcher_support_pkg:         str = "https://github.com/dortania/PatcherSupportPkg/releases/download/"
         self.guide_link:                      str = "https://bridgepatcher.github.io/"
         self.repo_link:                       str = "https://github.com/bridgepatcher/BridgePatcher/"
         self.github_issues_link:              str = "https://github.com/bridgepatcher/BridgePatcher/issues"
         self.github_discussions_link:         str = "https://github.com/bridgepatcher/BridgePatcher/discussions"
+        self.reddit_link:                     str = "https://www.reddit.com/r/BridgePatcher/"
         self.chatgpt_link:                    str = "https://chatgpt.com"
 
         self.update_channels: dict = {
@@ -158,6 +159,10 @@ class Constants:
         self.t2wlaninjector_version:     str = "1.2.0"  #      T2WLANInjector (SSV-safe T2 Wi-Fi PCI injector)
         self.t2wlanhashstore_version:    str = "1.2.0"  #      T2WLANHashstore (SSV-safe T2 Wi-Fi SHA-256 hashstore)
 
+        ## LegacyMacKexts (open-source standalone kexts)
+        ## https://github.com/cook0001/LegacyMacKexts
+        self.applehda_resource_provider_version: str = "1.0.0"  # AppleHDAResourceProvider (macOS Tahoe AppleHDA VFS resource loader)
+
         ## laobamac
         ## https://github.com/laobamac/SimpleHDA
         ## Not bundled (no redistribution license): downloaded while building OpenCore
@@ -194,6 +199,12 @@ class Constants:
         self.apple_spi_version:     str = "1.0.0"  #  AppleHSSPISupport   (14.4 Beta 1)
         self.apple_spi_hid_version: str = "1.0.0"  #  AppleHSSPIHIDDriver (14.4 Beta 1)
         self.kernel_relay_version:  str = "1.0.0"  #  KernelRelayHost (15.0 Beta 3)
+        self.appleaudioclocklibs_version: str = "1.0.0"
+        self.applegfxhda_version:         str = "1.0.0"
+        self.applehda_version:            str = "1.0.0"
+        self.appleusbaudio_version:       str = "1.0.0"
+        self.audioauuc_version:           str = "1.0.0"
+        self.ioaudiofamily_version:       str = "1.0.0"
 
         ## Apple - Dortania Modified
         self.bcm570_version:           str = "1.0.2"  # CatalinaBCM5701Ethernet
@@ -208,7 +219,10 @@ class Constants:
         self.monterey_ahci_version:    str = "1.0.0"  # CatalinaAHCI
 
         ## Apple - Jazzzny Modified
-        self.aquantia_version: str = "1.1.0"  # AppleEthernetAbuantiaAqtion
+        self.aquantia_version:         str = "1.1.0"  # AppleEthernetAbuantiaAqtion
+        self.veclib_version:           str = "1.0.0"
+        self.iographicsfamily_version: str = "1.0.0"
+        self.iondrvsupport_version:    str = "1.0.0"
 
         ## Dortania
         ## https://github.com/dortania
@@ -692,6 +706,46 @@ class Constants:
     @property
     def kernel_relay_path(self):
         return self.payload_kexts_path / Path(f"Misc/KernelRelayHost-v{self.kernel_relay_version}.zip")
+
+    @property
+    def applehda_resource_provider_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AppleHDAResourceProvider-v{self.applehda_resource_provider_version}-{self.kext_variant}.zip")
+
+    @property
+    def veclib_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AecLib-v{self.veclib_version}.zip")
+
+    @property
+    def iographicsfamily_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AOGraphicsFamily-v{self.iographicsfamily_version}.zip")
+
+    @property
+    def iondrvsupport_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AONDRVSupport-v{self.iondrvsupport_version}.zip")
+
+    @property
+    def appleaudioclocklibs_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AppleAudioClockLibs-v{self.appleaudioclocklibs_version}.zip")
+
+    @property
+    def applegfxhda_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AppleGFXHDA-v{self.applegfxhda_version}.zip")
+
+    @property
+    def applehda_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AppleHDA-v{self.applehda_version}.zip")
+
+    @property
+    def appleusbaudio_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AppleUSBAudio-v{self.appleusbaudio_version}.zip")
+
+    @property
+    def audioauuc_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AudioAUUC-v{self.audioauuc_version}.zip")
+
+    @property
+    def ioaudiofamily_path(self):
+        return self.payload_kexts_path / Path(f"Misc/IOAudioFamily-v{self.ioaudiofamily_version}.zip")
 
     @property
     def mousse_path(self):

@@ -1,6 +1,7 @@
-# License Guard: reviewed deletions (glob patterns, one per line).
+# License Guard: reviewed deletions (glob patterns) and reviewed images (sha256:<digest>), one per line.
 # Listed paths don't raise the "file with an upstream copyright notice was deleted" warning.
-# This only silences that warning - removed or replaced notices are still violations.
+# Listed images don't raise the "Might contain <artwork>" warning; a changed image has to be reviewed again.
+# This only silences those warnings - removed or replaced notices and copied artwork are still violations.
 
 # USB-Map.kext Info.plist moved to payloads/Kexts/Plists/AppleUSBMaps/Info.plist
 # (+ Info-Tahoe.plist); "Copyright © Dortania" notice is kept there.
@@ -16,3 +17,9 @@ opencore_legacy_patcher/constants.py
 # NSHumanReadableCopyright still credits Dortania and OpenCore Legacy Patcher contributors.
 payloads/Tools/OpenCore-Patcher.app/Contents/Info.plist
 payloads/Tools/OpenCore-Patcher-T2.app/Contents/Info.plist
+
+# BridgePatcher's own app icon (laptop with a broken prohibitory sign), light.png and dark.png in
+# ci_tooling/app_icon/BridgePatcher.icon/Assets. Compared by hand with Dortania's icon (a blue swirl
+# in a white circle): only a corner of the sign's ring resembles a piece of the swirl's edge.
+sha256:a1d783c18bb125ac9115fd71f13fed42d614b18e4642c04798f2034d88335f11
+sha256:94a43e1a2c78fc139968347a08b3ef6e6c5ca1115bdf24e73001348d2a09e77a

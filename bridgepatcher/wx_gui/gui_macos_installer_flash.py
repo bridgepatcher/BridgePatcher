@@ -2,12 +2,14 @@
 gui_macos_installer_flash.py: macOS Installer Flash Frame
 """
 
+import re
 import wx
 import logging
 import plistlib
 import tempfile
 import threading
 import subprocess
+from datetime import datetime
 
 from pathlib import Path
 
@@ -32,6 +34,181 @@ from ..support import (
 )
 
 
+_TCC_MSG_ID_RE = re.compile(r"\bmsgID=([^\s,]+)")
+_TCC_AUTH_DENIED_RE = re.compile(r"\bauthValue=0\b")
+_TCC_SERVICE_RE = re.compile(r"\bservice=([^\s,]+)")
+_TCC_SUBJECT_RE = re.compile(r"\bsubject=([^\s,]+)")
+_TCC_RESPONSIBLE_RE = re.compile(r"responsible=\{TCCDProcess:\s*identifier=([^,}]+)")
+_TCC_ACCESSING_RE = re.compile(r"accessing=\{TCCDProcess:\s*identifier=([^,}]+)")
+_TCC_REASON_RE = re.compile(r"\bauthReason=([^\s,]+)")
+_TCC_RELEVANT_TOKENS = (
+    "createinstallmedia",
+    "bridgepatcher",
+    "privileged-helper",
+    "diskutil",
+    "security_authtrampoline",
+    "ktccservicesystempolicyremovablevolumes",
+    "ktccservicesystempolicyallfiles",
+)
+_TCC_DIALOG_MAX_LINES = 4
+_DIALOG_STREAM_MAX_LINES = 12
+_DIALOG_STREAM_MAX_CHARS = 800
+
+
+def extract_relevant_tcc_denials(tcc_output: str) -> tuple:
+    """
+    Extract real TCC denials relevant to macOS installer creation from compact
+    com.apple.TCC log output.
+
+    Groups lines by msgID= so AUTHREQ_RESULT (authValue=0) is correlated with
+    its AUTHREQ_CTX / AUTHREQ_ATTRIBUTION / AUTHREQ_SUBJECT entries, filtering
+    out unrelated system noise such as 'Platform binary prompting is Deny'.
+
+    Returns:
+        tuple[list[str], list[str]]: (deduplicated concise summaries, raw matched lines)
+    """
+    if not tcc_output:
+        return [], []
+
+    groups: dict = {}
+    standalone_lines: list = []
+    for line in tcc_output.splitlines():
+        match = _TCC_MSG_ID_RE.search(line)
+        if match:
+            groups.setdefault(match.group(1), []).append(line)
+        else:
+            standalone_lines.append(line)
+
+    summaries: list = []
+    seen_summaries: set = set()
+    raw_matched: list = []
+
+    def _add_summary(text: str) -> None:
+        if text and text not in seen_summaries:
+            seen_summaries.add(text)
+            summaries.append(text)
+
+    for lines in groups.values():
+        denied = any("AUTHREQ_RESULT" in line and _TCC_AUTH_DENIED_RE.search(line) for line in lines)
+        if not denied:
+            continue
+        group_text = "\n".join(lines)
+        lower_group = group_text.lower()
+        if not any(token in lower_group for token in _TCC_RELEVANT_TOKENS):
+            continue
+
+        raw_matched.extend(lines)
+
+        service = next((m.group(1) for line in lines if (m := _TCC_SERVICE_RE.search(line))), "")
+        subject = next((m.group(1) for line in lines if (m := _TCC_SUBJECT_RE.search(line))), "")
+        responsible = next((m.group(1) for line in lines if (m := _TCC_RESPONSIBLE_RE.search(line))), "")
+        accessing = next((m.group(1) for line in lines if (m := _TCC_ACCESSING_RE.search(line))), "")
+        reason = next((m.group(1) for line in lines if (m := _TCC_REASON_RE.search(line))), "")
+
+        details = []
+        if subject:
+            details.append(f"subject={subject}")
+        elif responsible:
+            details.append(f"responsible={responsible}")
+        if accessing and accessing not in (subject, responsible):
+            details.append(f"accessing={accessing}")
+        if reason:
+            details.append(f"reason={reason}")
+
+        prefix = f"{service} denied" if service else "TCC access denied"
+        summary = f"{prefix} ({', '.join(details)})" if details else prefix
+        _add_summary(summary)
+
+    for line in standalone_lines:
+        lower = line.lower()
+        if "platform binary prompting is 'deny'" in lower:
+            continue
+        if not any(token in lower for token in _TCC_RELEVANT_TOKENS):
+            continue
+        if "deny" in lower or "denied" in lower or _TCC_AUTH_DENIED_RE.search(line):
+            raw_matched.append(line)
+            _add_summary(line.strip())
+
+    return summaries, raw_matched
+
+
+def _truncate_dialog_text(text: str, max_chars: int = _DIALOG_STREAM_MAX_CHARS, max_lines: int = _DIALOG_STREAM_MAX_LINES) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    lines = cleaned.splitlines()
+    truncated = False
+    if len(lines) > max_lines:
+        lines = lines[-max_lines:]
+        truncated = True
+    joined = "\n".join(lines)
+    if len(joined) > max_chars:
+        joined = joined[-max_chars:].lstrip()
+        truncated = True
+    if truncated:
+        return "... (truncated; see BridgePatcher log for full output)\n" + joined
+    return joined
+
+
+def format_flash_error_message(output: str, error: str, tcc_summaries: list = None) -> str:
+    """
+    Build a concise, bounded error message for the modal dialog so the OK button
+    always remains visible on smaller screens.
+    """
+    parts = ["Failed to create macOS installer."]
+
+    truncated_output = _truncate_dialog_text(output)
+    truncated_error = _truncate_dialog_text(error)
+    if truncated_output:
+        parts.append(f"Output:\n{truncated_output}")
+    if truncated_error:
+        parts.append(f"Error:\n{truncated_error}")
+
+    tcc_summaries = list(tcc_summaries or [])
+    if tcc_summaries:
+        shown = tcc_summaries[:_TCC_DIALOG_MAX_LINES]
+        extra_count = len(tcc_summaries) - len(shown)
+        tcc_block = "\n".join(f"- {entry}" for entry in shown)
+        if extra_count > 0:
+            tcc_block += f"\n... (+{extra_count} more in BridgePatcher log)"
+        parts.append(f"TCC Denials During Run:\n{tcc_block}")
+
+    combined_lower = f"{output or ''}\n{error or ''}".lower()
+    if "operation not permitted" in combined_lower or tcc_summaries:
+        parts.append(
+            "macOS blocked access to the removable volume. Open System Settings > "
+            "Privacy & Security > Files & Folders (or Full Disk Access), allow "
+            "BridgePatcher, and try again."
+        )
+
+    return "\n\n".join(parts)
+
+
+def _collect_relevant_tcc_denials(since_timestamp: str) -> list:
+    """Query com.apple.TCC entries since 'since_timestamp', log details, and return summaries."""
+    try:
+        proc = subprocess.run(
+            [
+                "/usr/bin/log", "show",
+                "--start", since_timestamp,
+                "--style", "compact",
+                "--predicate", 'subsystem == "com.apple.TCC"',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        logging.info(f"Could not query TCC log: {e}")
+        return []
+
+    summaries, raw_lines = extract_relevant_tcc_denials(proc.stdout or "")
+    if raw_lines:
+        logging.info("Relevant TCC denials during installer creation:\n" + "\n".join(raw_lines))
+    return summaries
+
+
 class macOSInstallerFlashFrame(wx.Frame):
 
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
@@ -46,6 +223,10 @@ class macOSInstallerFlashFrame(wx.Frame):
         self.available_disks: dict = {}
         self.prepare_result: bool = False
         self.installer_commands = None
+        self.flash_error_message: str = ""
+        self.flash_canceled: bool = False
+        self._flash_stop_event = threading.Event()
+        self._autopkg_download = None
 
         self.progress_bar_animation: gui_support.GaugePulseCallback = None
 
@@ -403,18 +584,33 @@ class macOSInstallerFlashFrame(wx.Frame):
             except:
                 total_bytes_written = initial_bytes_written
             bytes_written = total_bytes_written - initial_bytes_written
-            wx.CallAfter(bytes_written_label.SetLabel, f"Bytes Written: {bytes_written:.2f} MB")
+            bytes_written_label.SetLabel(f"Bytes Written: {bytes_written:.2f} MB")
             try:
                 bytes_written = int(bytes_written)
             except:
                 bytes_written = 0
-            wx.CallAfter(progress_bar.SetValue, bytes_written)
+            clamped_progress = min(max(bytes_written, 0), estimated_size)
+            progress_bar.SetValue(clamped_progress)
 
             wx.Yield()
             thread.join(timeout=self.constants.thread_sleep_interval)
 
         if self.result is False:
-            logging.error("Failed to flash installer, cannot continue.")
+            progress_bar.SetValue(0)
+            if self.flash_canceled:
+                logging.info("Installer creation canceled by user.")
+                wx.MessageBox(
+                    "Administrator authentication was canceled. Your disk was not modified.",
+                    "Canceled",
+                    wx.OK | wx.ICON_INFORMATION,
+                )
+            else:
+                logging.error("Failed to flash installer, cannot continue.")
+                wx.MessageBox(
+                    self.flash_error_message or "Failed to create macOS installer.",
+                    "Error",
+                    wx.OK | wx.ICON_ERROR,
+                )
             self.on_return_to_main_menu()
             return
 
@@ -539,6 +735,7 @@ class macOSInstallerFlashFrame(wx.Frame):
             return result
 
         error_message = ""
+        self._flash_stop_event.clear()
         utilities.disable_sleep_while_running()
         package_thread = threading.Thread(target=self._auto_package_handler)
         package_thread.start()
@@ -550,7 +747,8 @@ class macOSInstallerFlashFrame(wx.Frame):
             _set_status("Running createinstallmedia...")
             success, output = _run_step(image.run_createinstallmedia)
             if success is False:
-                error_message = f"{image.error_msg}\n\nOutput: {output}"
+                truncated_output = _truncate_dialog_text(output)
+                error_message = f"{image.error_msg}\n\nOutput:\n{truncated_output}" if truncated_output else image.error_msg
                 return
 
             _set_status("Adding Root Patcher packages...")
@@ -568,6 +766,8 @@ class macOSInstallerFlashFrame(wx.Frame):
                 error_message = image.error_msg
                 return
         finally:
+            if error_message != "":
+                self._stop_autopkg_download()
             gui_support.wait_for_thread(package_thread)
             _run_step(image.cleanup)
             utilities.enable_sleep_after_running()
@@ -598,76 +798,80 @@ class macOSInstallerFlashFrame(wx.Frame):
         return self.prepare_result
 
 
+    def _stop_autopkg_download(self) -> None:
+        self._flash_stop_event.set()
+        download = self._autopkg_download
+        if download is not None:
+            download.stop()
+
+
     def _flash_installer(self, disk) -> bool:
+        self.flash_error_message = ""
+        self.flash_canceled = False
+        self._flash_stop_event.clear()
+
         if not self.installer_commands:
             logging.error("Installer commands were not prepared")
+            self.flash_error_message = "Installer commands were not prepared."
             return False
 
         erase_cmd, createinstallmedia_cmd = self.installer_commands
         utilities.disable_sleep_while_running()
         logging.info("Creating macOS installer")
 
-        thread = threading.Thread(target=self._auto_package_handler)
-        thread.start()
+        download_thread = threading.Thread(target=self._auto_package_handler)
+        download_thread.start()
+        success = False
 
-        logging.info(f"Running disk erase command: {erase_cmd}")
-        logging.info(f"Prepared createinstallmedia command: {createinstallmedia_cmd}")
-
-        # DEBUG: capture TCC activity for the duration of the privileged-helper run.
-        # createinstallmedia's own error text ("Operation not permitted") doesn't say
-        # which process/service TCC actually denied, which makes FDA-related failures
-        # (esp. on external/removable volumes) impossible to diagnose from the dialog
-        # alone. Stream com.apple.TCC log entries in parallel and fold any denials into
-        # the error popup so the real cause is visible without a second Terminal window.
-        tcc_log_proc = None
         try:
-            tcc_log_proc = subprocess.Popen(
-                ["/usr/bin/log", "stream", "--style", "compact", "--predicate", 'subsystem == "com.apple.TCC"'],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-            )
-        except Exception as e:
-            logging.info(f"Could not start TCC log capture: {e}")
+            logging.info(f"Running disk erase command: {erase_cmd}")
+            logging.info(f"Prepared createinstallmedia command: {createinstallmedia_cmd}")
 
-        erase_result = subprocess_wrapper.run_as_root(erase_cmd, capture_output=True, text=True)
-        if erase_result.returncode == 0:
-            result = subprocess_wrapper.run_as_root(createinstallmedia_cmd, capture_output=True, text=True)
+            run_started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            result = subprocess_wrapper.run_sequence_as_root_with_app_tcc(
+                [erase_cmd, createinstallmedia_cmd],
+                reason="BridgePatcher needs your administrative password to format the target disk and create the macOS installer",
+                capture_output=True,
+                text=True,
+            )
+
+            if subprocess_wrapper.is_authorization_canceled(result):
+                self.flash_canceled = True
+                logging.info("macOS installer creation canceled by user")
+                return False
+
             output = result.stdout or ""
             error = result.stderr or ""
-        else:
-            output = erase_result.stdout or ""
-            error = erase_result.stderr or ""
 
-        tcc_denials = ""
-        if tcc_log_proc is not None:
-            tcc_log_proc.terminate()
-            try:
-                tcc_output, _ = tcc_log_proc.communicate(timeout=2)
-            except subprocess.TimeoutExpired:
-                tcc_log_proc.kill()
-                tcc_output, _ = tcc_log_proc.communicate()
-            if tcc_output:
-                tcc_denials = "\n".join(line for line in tcc_output.splitlines() if "deny" in line.lower())
-                if tcc_denials:
-                    logging.info(f"TCC denials during installer creation:\n{tcc_denials}")
+            if result.returncode != 0 or "Install media now available at" not in output:
+                logging.error(f"Failed to create macOS installer (exit {result.returncode})")
+                if output:
+                    logging.error(f"Installer stdout:\n{output}")
+                if error:
+                    logging.error(f"Installer stderr:\n{error}")
+                tcc_summaries = _collect_relevant_tcc_denials(run_started)
+                self.flash_error_message = format_flash_error_message(output, error, tcc_summaries)
+                return False
 
-        if "Install media now available at" not in output:
-            logging.info("Failed to create macOS installer")
-            extra = f"\n\nTCC Denials During Run:\n{tcc_denials}" if tcc_denials else ""
-            popup = wx.MessageDialog(self, f"Failed to create macOS installer\n\nOutput: {output}\n\nError: {error}{extra}", "Error", wx.OK | wx.ICON_ERROR)
-            popup.ShowModal()
+            logging.info("Successfully created macOS installer")
+
+            # Wait for the background AutoPkg download without touching the wx main loop
+            download_thread.join()
+
+            logging.info("Installing Root Patcher to drive")
+            self._install_installer_pkg(disk)
+
+            success = True
+            return True
+        except Exception as exc:
+            logging.exception("Unexpected error while creating macOS installer")
+            self.flash_error_message = f"Failed to create macOS installer.\n\n{exc}"
             return False
-
-        logging.info("Successfully created macOS installer")
-
-        # wait for download_thread to finish
-        # though highly unlikely this thread is still alive (flashing an Installer will take a while)
-        gui_support.wait_for_thread(thread)
-
-        logging.info("Installing Root Patcher to drive")
-        self._install_installer_pkg(disk)
-
-        utilities.enable_sleep_after_running()
-        return True
+        finally:
+            if not success:
+                self._stop_autopkg_download()
+                download_thread.join(timeout=5)
+            utilities.enable_sleep_after_running()
 
 
     def _auto_package_handler(self):
@@ -678,6 +882,9 @@ class macOSInstallerFlashFrame(wx.Frame):
             - When running from source/unable to find on Github, use the nightly.link variant
             - If nightly also fails, fall back to the manually uploaded variant
         """
+        if self._flash_stop_event.is_set():
+            return
+
         link = self.constants.installer_pkg_url
 
         if link.endswith(".zip"):
@@ -686,11 +893,18 @@ class macOSInstallerFlashFrame(wx.Frame):
             path = self.constants.installer_pkg_path
 
         autopkg_download = network_handler.DownloadObject(link, path)
-        autopkg_download.download(spawn_thread=False)
+        self._autopkg_download = autopkg_download
+        try:
+            if self._flash_stop_event.is_set():
+                return
+            autopkg_download.download(spawn_thread=False)
+        finally:
+            self._autopkg_download = None
 
-        if autopkg_download.download_complete is False:
-            logging.warning("Failed to download Install.pkg")
-            logging.warning(autopkg_download.error_msg)
+        if self._flash_stop_event.is_set() or autopkg_download.download_complete is False:
+            if not self._flash_stop_event.is_set():
+                logging.warning("Failed to download Install.pkg")
+                logging.warning(autopkg_download.error_msg)
             return
 
         # Download thread will re-enable Idle Sleep after downloading

@@ -128,6 +128,13 @@ ROOT_MODERN_WIRELESS_KEYS: set = {
     "Modern Wireless", # Written by older fork builds
 }
 
+# Modern Audio before the EFI audio kext stack: full AppleHDA.kext (26.0 Beta 1)
+# on the system volume. Replacing it with 26.0 Beta 1-Stub requires the OpenCore
+# of this build to inject AppleHDA and its dependencies into BootKC.
+ROOT_MODERN_AUDIO_KEYS: set = {
+    "Modern Audio",
+}
+
 # Patchsets installed during the network-only first stage of root patching
 # ('_handle_missing_network_connection()'). A manifest recording nothing beyond
 # these must not block the second stage.
