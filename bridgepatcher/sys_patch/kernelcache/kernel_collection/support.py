@@ -4,6 +4,9 @@ support.py: Kernel Cache support functions
 
 import logging
 import plistlib
+import shutil
+import subprocess
+import tempfile
 
 from pathlib  import Path
 from datetime import datetime
@@ -39,14 +42,18 @@ class KernelCacheSupport:
             return False
 
         try:
-            aux_cache_path = Path(self.mount_location_data) / Path("/private/var/db/KernelExtensionManagement/AuxKC/CurrentAuxKC/com.apple.kcgen.instructions.plist")
+            aux_cache_path = Path(
+                f"{self.mount_location_data}/private/var/db/KernelExtensionManagement/AuxKC/CurrentAuxKC/com.apple.kcgen.instructions.plist"
+            )
             if aux_cache_path.exists():
-                aux_cache_data = plistlib.load((aux_cache_path).open("rb"))
-                for kext in aux_cache_data["kextsToBuild"]:
-                    if "bundlePathMainOS" in aux_cache_data["kextsToBuild"][kext]:
-                        if aux_cache_data["kextsToBuild"][kext]["bundlePathMainOS"] == f"/Library/Extensions/{kext_name}":
+                with aux_cache_path.open("rb") as f:
+                    aux_cache_data = plistlib.load(f)
+                kexts_to_build = aux_cache_data.get("kextsToBuild") if isinstance(aux_cache_data, dict) else None
+                if isinstance(kexts_to_build, dict):
+                    for kext in kexts_to_build.values():
+                        if isinstance(kext, dict) and kext.get("bundlePathMainOS") == f"/Library/Extensions/{kext_name}":
                             return False
-        except PermissionError:
+        except (OSError, plistlib.InvalidFileException, KeyError, TypeError):
             pass
 
         logging.info(f"  - {kext_name} requires authentication in System Preferences")
@@ -92,7 +99,8 @@ class KernelCacheSupport:
 
         logging.info(f"  - Adding AuxKC support to {install_file}")
         plist_path = Path(Path(source_folder_path) / Path(install_file) / Path("Contents/Info.plist"))
-        plist_data = plistlib.load((plist_path).open("rb"))
+        with plist_path.open("rb") as f:
+            plist_data = plistlib.load(f)
 
         # The Tahoe AppleHDA stub carries only its HAL plugin and .xml.zlib resources
         # (no kernel executable) and must stay in /System/Library/Extensions.
@@ -107,12 +115,29 @@ class KernelCacheSupport:
                 return updated_install_location
 
         plist_data["OSBundleRequired"] = "Auxiliary"
-        plistlib.dump(plist_data, plist_path.open("wb"))
+        plist_bytes = plistlib.dumps(plist_data)
+        try:
+            with plist_path.open("wb") as f:
+                f.write(plist_bytes)
+        except PermissionError:
+            # Universal-Binaries.dmg can attach as root via mount_dmg()'s elevated retry;
+            # stage the updated plist in a private temp dir and copy it into place as root.
+            temp_dir = tempfile.mkdtemp(prefix="bridgepatcher-auxkc-plist-")
+            try:
+                staged_path = Path(temp_dir) / "Info.plist"
+                staged_path.write_bytes(plist_bytes)
+                subprocess_wrapper.run_as_root_and_verify(
+                    ["/bin/cp", str(staged_path), str(plist_path)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+            finally:
+                shutil.rmtree(temp_dir, ignore_errors=True)
 
         return updated_install_location
 
 
-    def clean_auxiliary_kc(self) -> None:
+    def clean_auxiliary_kc(self) -> list[str]:
         """
         Clean the Auxiliary Kernel Collection
 
@@ -121,17 +146,24 @@ class KernelCacheSupport:
             it was built against. Thus when Boot/SysKC are reverted, Aux will break
             To resolve this, delete all installed kexts in /L*/E* and rebuild the AuxKC
             We can verify our binaries based off the root patch manifest
+
+        Returns:
+            list[str]: Bundle names removed from /Library/Extensions
         """
+        removed: list[str] = []
 
         if self.detected_os < os_data.os_data.big_sur:
-            return
+            return removed
+
+        extensions_dir = Path(f"{self.mount_location_data}/Library/Extensions")
 
         logging.info("- Cleaning Auxiliary Kernel Collection")
         manifest_path = utilities.root_patch_manifest_path()
         if manifest_path is not None:
-            manifest = plistlib.load(manifest_path.open("rb"))
+            with manifest_path.open("rb") as f:
+                manifest = plistlib.load(f)
             for key in manifest:
-                if isinstance(manifest[key], (bool, int)):
+                if not isinstance(manifest[key], dict):
                     continue
                 for install_type in [PatchType.OVERWRITE_SYSTEM_VOLUME, PatchType.OVERWRITE_DATA_VOLUME, PatchType.MERGE_SYSTEM_VOLUME, PatchType.MERGE_DATA_VOLUME]:
                     if install_type not in manifest[key]:
@@ -142,29 +174,35 @@ class KernelCacheSupport:
                         for file in manifest[key][install_type][location]:
                             if not file.endswith(".kext"):
                                 continue
-                            if not Path(f"/Library/Extensions/{file}").exists():
+                            kext_path = extensions_dir / file
+                            if not (kext_path.exists() or kext_path.is_symlink()):
                                 continue
                             logging.info(f"  - Removing {file}")
-                            subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", f"/Library/Extensions/{file}"])
+                            subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", str(kext_path)])
+                            removed.append(file)
 
         # Handle situations where users migrated from older OSes with a lot of garbage in /L*/E*
         # ex. Nvidia Web Drivers, NetUSB, dosdude1's patches, etc.
         # Move if file's age is older than October 2021 (year before Ventura)
         if self.detected_os < os_data.os_data.ventura:
-            return
+            return removed
 
-        relocation_path = "/Library/Relocated Extensions"
-        if not Path(relocation_path).exists():
-            subprocess_wrapper.run_as_root(["/bin/mkdir", relocation_path])
+        relocation_path = Path(f"{self.mount_location_data}/Library/Relocated Extensions")
+        if not relocation_path.exists():
+            subprocess_wrapper.run_as_root(["/bin/mkdir", "-p", str(relocation_path)])
 
-        for file in Path("/Library/Extensions").glob("*.kext"):
-            try:
-                if datetime.fromtimestamp(file.stat().st_mtime) < datetime(2021, 10, 1):
-                    logging.info(f"  - Relocating {file.name} kext to {relocation_path}")
-                    if Path(relocation_path) / Path(file.name).exists():
-                        subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", relocation_path / Path(file.name)])
-                    subprocess_wrapper.run_as_root(["/bin/mv", file, relocation_path])
-            except:
-                # Some users have the most cursed /L*/E* folders
-                # ex. Symlinks pointing to symlinks pointing to dead files
-                pass
+        if extensions_dir.exists():
+            for file in extensions_dir.glob("*.kext"):
+                try:
+                    if datetime.fromtimestamp(file.stat().st_mtime) < datetime(2021, 10, 1):
+                        logging.info(f"  - Relocating {file.name} kext to {relocation_path}")
+                        relocated_target = relocation_path / file.name
+                        if relocated_target.exists() or relocated_target.is_symlink():
+                            subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", str(relocated_target)])
+                        subprocess_wrapper.run_as_root(["/bin/mv", str(file), str(relocation_path)])
+                except Exception:
+                    # Some users have the most cursed /L*/E* folders
+                    # ex. Symlinks pointing to symlinks pointing to dead files
+                    pass
+
+        return removed

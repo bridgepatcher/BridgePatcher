@@ -45,9 +45,13 @@ class SysPatchStartFrame(wx.Frame):
         self.title = title
         self.constants: constants.Constants = global_constants
         self.frame_modal: wx.Dialog = None
+        self.modal_title: wx.StaticText = None
         self.return_button: wx.Button = None
+        self.reveal_log_button: wx.Button = None
         self.available_patches: bool = False
         self.patches: dict = patches
+        self._last_patcher: sys_patch.PatchSysVolume = None
+        self._internal_error: str = ""
 
         super(SysPatchStartFrame, self).__init__(parent, title=title, size=(350, 200), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
         gui_support.GenerateMenubar(self, self.constants).generate()
@@ -80,63 +84,76 @@ class SysPatchStartFrame(wx.Frame):
         frame.SetSize((-1, progress_bar.GetPosition()[1] + progress_bar.GetSize()[1] + 35))
         frame.Show()
 
-        # Generate KDK object
-        self.kdk_obj: kdk_handler.KernelDebugKitObject = None
-        def _kdk_thread_spawn():
-            self.kdk_obj = kdk_handler.KernelDebugKitObject(self.constants, self.constants.detected_os_build, self.constants.detected_os_version)
+        try:
+            # Generate KDK object
+            self.kdk_obj: kdk_handler.KernelDebugKitObject = None
+            def _kdk_thread_spawn():
+                self.kdk_obj = kdk_handler.KernelDebugKitObject(self.constants, self.constants.detected_os_build, self.constants.detected_os_version)
 
-        kdk_thread = threading.Thread(target=_kdk_thread_spawn)
-        kdk_thread.start()
+            kdk_thread = threading.Thread(target=_kdk_thread_spawn)
+            kdk_thread.start()
 
-        gui_support.wait_for_thread(kdk_thread)
+            gui_support.wait_for_thread(kdk_thread)
 
-        if self.kdk_obj.success is False:
+            if self.kdk_obj.success is False:
+                progress_bar_animation.stop_pulse()
+                progress_bar.SetValue(0)
+                wx.MessageBox(
+                    f"KDK download failed: {self.kdk_obj.error_msg}\n\nNo changes were made to your system.",
+                    "Error",
+                    wx.OK | wx.ICON_ERROR,
+                )
+                return False
+
+            kdk_download_obj = self.kdk_obj.retrieve_download()
+            if not kdk_download_obj:
+                # KDK is already downloaded
+                return True
+
+            gui_download.DownloadFrame(
+                self,
+                title=self.title,
+                global_constants=self.constants,
+                download_obj=kdk_download_obj,
+                item_name=f"KDK Build {self.kdk_obj.kdk_url_build}"
+            )
+            if kdk_download_obj.download_complete is False:
+                return False
+
+            logging.info("KDK download complete, validating with hdiutil")
+            header.SetLabel(f"Validating KDK: {self.kdk_obj.kdk_url_build}")
+            header.Centre(wx.HORIZONTAL)
+
+            subheader.SetLabel("Checking if checksum is valid...")
+            subheader.Centre(wx.HORIZONTAL)
+            wx.Yield()
+
             progress_bar_animation.stop_pulse()
-            progress_bar.SetValue(0)
-            wx.MessageBox(f"KDK download failed: {self.kdk_obj.error_msg}", "Error", wx.OK | wx.ICON_ERROR)
-            return False
 
-        kdk_download_obj = self.kdk_obj.retrieve_download()
-        if not kdk_download_obj:
-            # KDK is already downloaded
+            if self.kdk_obj.validate_kdk_checksum() is False:
+                progress_bar.SetValue(0)
+                logging.error("KDK checksum validation failed")
+                logging.error(self.kdk_obj.error_msg)
+                msg = wx.MessageDialog(
+                    frame,
+                    f"KDK checksum validation failed: {self.kdk_obj.error_msg}\n\nNo changes were made to your system.",
+                    "Error",
+                    wx.OK | wx.ICON_ERROR,
+                )
+                msg.ShowModal()
+                msg.Destroy()
+                return False
+
+            progress_bar.SetValue(100)
+
+            logging.info("KDK download complete")
+
+            for child in frame.GetChildren():
+                child.Destroy()
+
             return True
-
-        gui_download.DownloadFrame(
-            self,
-            title=self.title,
-            global_constants=self.constants,
-            download_obj=kdk_download_obj,
-            item_name=f"KDK Build {self.kdk_obj.kdk_url_build}"
-        )
-        if kdk_download_obj.download_complete is False:
-            return False
-
-        logging.info("KDK download complete, validating with hdiutil")
-        header.SetLabel(f"Validating KDK: {self.kdk_obj.kdk_url_build}")
-        header.Centre(wx.HORIZONTAL)
-
-        subheader.SetLabel("Checking if checksum is valid...")
-        subheader.Centre(wx.HORIZONTAL)
-        wx.Yield()
-
-        progress_bar_animation.stop_pulse()
-
-        if self.kdk_obj.validate_kdk_checksum() is False:
-            progress_bar.SetValue(0)
-            logging.error("KDK checksum validation failed")
-            logging.error(self.kdk_obj.error_msg)
-            msg = wx.MessageDialog(frame, f"KDK checksum validation failed: {self.kdk_obj.error_msg}", "Error", wx.OK | wx.ICON_ERROR)
-            msg.ShowModal()
-            return False
-
-        progress_bar.SetValue(100)
-
-        logging.info("KDK download complete")
-
-        for child in frame.GetChildren():
-            child.Destroy()
-
-        return True
+        finally:
+            progress_bar_animation.stop_pulse()
 
 
     def _metallib_download(self, frame: wx.Frame = None) -> bool:
@@ -162,68 +179,80 @@ class SysPatchStartFrame(wx.Frame):
         frame.SetSize((-1, progress_bar.GetPosition()[1] + progress_bar.GetSize()[1] + 35))
         frame.Show()
 
-        self.metallib_obj: metallib_handler.MetalLibraryObject = None
-        def _metallib_thread_spawn():
-            self.metallib_obj = metallib_handler.MetalLibraryObject(self.constants, self.constants.detected_os_build, self.constants.detected_os_version)
+        try:
+            self.metallib_obj: metallib_handler.MetalLibraryObject = None
+            def _metallib_thread_spawn():
+                self.metallib_obj = metallib_handler.MetalLibraryObject(self.constants, self.constants.detected_os_build, self.constants.detected_os_version)
 
-        metallib_thread = threading.Thread(target=_metallib_thread_spawn)
-        metallib_thread.start()
+            metallib_thread = threading.Thread(target=_metallib_thread_spawn)
+            metallib_thread.start()
 
-        gui_support.wait_for_thread(metallib_thread)
+            gui_support.wait_for_thread(metallib_thread)
 
-        if self.metallib_obj.success is False:
+            if self.metallib_obj.success is False:
+                progress_bar_animation.stop_pulse()
+                progress_bar.SetValue(0)
+                wx.MessageBox(
+                    f"Metallib download failed: {self.metallib_obj.error_msg}\n\nNo changes were made to your system.",
+                    "Error",
+                    wx.OK | wx.ICON_ERROR,
+                )
+                return False
+
+            self.metallib_download_obj = self.metallib_obj.retrieve_download()
+            if not self.metallib_download_obj:
+                # Metallib is already downloaded
+                return True
+
+            gui_download.DownloadFrame(
+                self,
+                title=self.title,
+                global_constants=self.constants,
+                download_obj=self.metallib_download_obj,
+                item_name=f"Metallib Build {self.metallib_obj.metallib_url_build}"
+            )
+            if self.metallib_download_obj.download_complete is False:
+                return False
+
+            logging.info("Metallib download complete, installing Metallib PKG")
+
+            header.SetLabel(f"Installing Metallib: {self.metallib_obj.metallib_url_build}")
+            header.Centre(wx.HORIZONTAL)
+
+            subheader.SetLabel("Installing MetallibSupportPkg PKG...")
+            subheader.Centre(wx.HORIZONTAL)
+
+            self.result = False
+            def _install_metallib():
+                self.result = self.metallib_obj.install_metallib()
+
+            install_thread = threading.Thread(target=_install_metallib)
+            install_thread.start()
+
+            gui_support.wait_for_thread(install_thread)
+
+            if self.result is False:
+                progress_bar_animation.stop_pulse()
+                progress_bar.SetValue(0)
+                detail = self.metallib_obj.error_msg or "Installer exited with an error."
+                wx.MessageBox(
+                    f"Metallib installation failed: {detail}\n\nNo changes were made to your system.",
+                    "Error",
+                    wx.OK | wx.ICON_ERROR,
+                )
+                return False
+
             progress_bar_animation.stop_pulse()
-            progress_bar.SetValue(0)
-            wx.MessageBox(f"Metallib download failed: {self.metallib_obj.error_msg}", "Error", wx.OK | wx.ICON_ERROR)
-            return False
+            progress_bar.SetValue(100)
 
-        self.metallib_download_obj = self.metallib_obj.retrieve_download()
-        if not self.metallib_download_obj:
-            # Metallib is already downloaded
+            logging.info("Metallib installation complete")
+
+            for child in frame.GetChildren():
+                child.Destroy()
+
             return True
-
-        gui_download.DownloadFrame(
-            self,
-            title=self.title,
-            global_constants=self.constants,
-            download_obj=self.metallib_download_obj,
-            item_name=f"Metallib Build {self.metallib_obj.metallib_url_build}"
-        )
-        if self.metallib_download_obj.download_complete is False:
-            return False
-
-        logging.info("Metallib download complete, installing Metallib PKG")
-
-        header.SetLabel(f"Installing Metallib: {self.metallib_obj.metallib_url_build}")
-        header.Centre(wx.HORIZONTAL)
-
-        subheader.SetLabel("Installing MetallibSupportPkg PKG...")
-        subheader.Centre(wx.HORIZONTAL)
-
-        self.result = False
-        def _install_metallib():
-            self.result = self.metallib_obj.install_metallib()
-
-        install_thread = threading.Thread(target=_install_metallib)
-        install_thread.start()
-
-        gui_support.wait_for_thread(install_thread)
-
-        if self.result is False:
+        finally:
             progress_bar_animation.stop_pulse()
-            progress_bar.SetValue(0)
-            wx.MessageBox(f"Metallib installation failed: {self.metallib_obj.error_msg}", "Error", wx.OK | wx.ICON_ERROR)
-            return False
-
-        progress_bar_animation.stop_pulse()
-        progress_bar.SetValue(100)
-
-        logging.info("Metallib installation complete")
-
-        for child in frame.GetChildren():
-            child.Destroy()
-
-        return True
 
 
     def _generate_modal(self, patches: dict = {}, variant: str = "Root Patching"):
@@ -243,6 +272,7 @@ class SysPatchStartFrame(wx.Frame):
         title = wx.StaticText(dialog, label=variant, pos=(-1, 10))
         title.SetFont(gui_support.font_factory(19, wx.FONTWEIGHT_BOLD))
         title.Centre(wx.HORIZONTAL)
+        self.modal_title = title
 
         if variant == "Root Patching":
             # Label
@@ -293,11 +323,17 @@ class SysPatchStartFrame(wx.Frame):
         text_box.Centre(wx.HORIZONTAL)
         self.text_box = text_box
 
-        # Button: Return to Main Menu
-        return_button = wx.Button(dialog, label="Return to Main Menu", pos=(10, text_box.GetPosition()[1] + text_box.GetSize()[1] + 5), size=(150, 30))
+        # Buttons: Reveal Log File + Return to Main Menu
+        button_y = text_box.GetPosition()[1] + text_box.GetSize()[1] + 5
+
+        reveal_log_button = wx.Button(dialog, label="Reveal Log File", pos=(50, button_y), size=(140, 30))
+        reveal_log_button.Bind(wx.EVT_BUTTON, self.on_reveal_log_file)
+        reveal_log_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+        self.reveal_log_button = reveal_log_button
+
+        return_button = wx.Button(dialog, label="Return to Main Menu", pos=(200, button_y), size=(150, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
-        return_button.Centre(wx.HORIZONTAL)
         self.return_button = return_button
 
         # Set frame size
@@ -317,38 +353,52 @@ class SysPatchStartFrame(wx.Frame):
                 "Root Patching Disabled on T2 Mac",
                 wx.OK | wx.ICON_INFORMATION,
             )
+            self._return_to_main_menu()
             return
 
         while gui_support.PayloadMount(self.constants, self).is_unpack_finished() is False:
             wx.Yield()
             time.sleep(self.constants.thread_sleep_interval)
 
-        if self.patches[HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED] is True:
+        if self.patches.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED) is True:
             if self._kdk_download(self) is False:
-                sys.exit(1)
+                self._return_to_main_menu()
+                return
 
-        if self.patches[HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED] is True:
+        if self.patches.get(HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED) is True:
             if self._metallib_download(self) is False:
-                sys.exit(1)
+                self._return_to_main_menu()
+                return
 
         self._generate_modal(self.patches, "Root Patching")
         self.return_button.Disable()
+        self.reveal_log_button.Disable()
 
+        self._last_patcher = None
+        self._internal_error = ""
         thread = threading.Thread(target=self._start_root_patching, args=(self.patches,))
         thread.start()
 
         gui_support.wait_for_thread(thread)
+        if gui_support.is_app_exiting():
+            return
 
-        self._post_patch()
-        self.return_button.Enable()
+        self._post_patch(variant="Root Patching")
+        if self.return_button:
+            self.return_button.Enable()
+        if self.reveal_log_button:
+            self.reveal_log_button.Enable()
 
 
     def _start_root_patching(self, patches: dict):
         logger = logging.getLogger()
         logger.addHandler(gui_support.ThreadHandler(self.text_box))
         try:
-            sys_patch.PatchSysVolume(self.constants.computer.real_model, self.constants, patches).start_patch()
-        except:
+            patcher = sys_patch.PatchSysVolume(self.constants.computer.real_model, self.constants, patches)
+            self._last_patcher = patcher
+            patcher.start_patch()
+        except BaseException as e:
+            self._internal_error = str(e).strip() or type(e).__name__
             logging.error("An internal error occurred while running the Root Patcher:\n")
             logging.error(traceback.format_exc())
         finally:
@@ -365,22 +415,33 @@ class SysPatchStartFrame(wx.Frame):
 
         self._generate_modal(self.patches, "Revert Root Patches")
         self.return_button.Disable()
+        self.reveal_log_button.Disable()
 
+        self._last_patcher = None
+        self._internal_error = ""
         thread = threading.Thread(target=self._revert_root_patching, args=(self.patches,))
         thread.start()
 
         gui_support.wait_for_thread(thread)
+        if gui_support.is_app_exiting():
+            return
 
-        self._post_patch()
-        self.return_button.Enable()
+        self._post_patch(variant="Revert Root Patches")
+        if self.return_button:
+            self.return_button.Enable()
+        if self.reveal_log_button:
+            self.reveal_log_button.Enable()
 
 
     def _revert_root_patching(self, patches: dict):
         logger = logging.getLogger()
         logger.addHandler(gui_support.ThreadHandler(self.text_box))
         try:
-            sys_patch.PatchSysVolume(self.constants.computer.real_model, self.constants, patches).start_unpatch()
-        except:
+            patcher = sys_patch.PatchSysVolume(self.constants.computer.real_model, self.constants, patches)
+            self._last_patcher = patcher
+            patcher.start_unpatch()
+        except BaseException as e:
+            self._internal_error = str(e).strip() or type(e).__name__
             logging.error("An internal error occurred while running the Root Patcher:\n")
             logging.error(traceback.format_exc())
         finally:
@@ -392,12 +453,28 @@ class SysPatchStartFrame(wx.Frame):
                     logger.removeHandler(handler)
 
 
-    def on_return_to_main_menu(self, event: wx.Event = None):
-        # Get frame from event
-        frame_modal: wx.Dialog = event.GetEventObject().GetParent()
-        frame: wx.Frame = frame_modal.Parent
-        frame_modal.Hide()
-        frame.Hide()
+    def _reveal_log_file(self) -> None:
+        log_path = getattr(self.constants, "log_filepath", None)
+        if not log_path:
+            logging.warning("No log file path configured")
+            return
+        try:
+            subprocess.run(["/usr/bin/open", "--reveal", str(log_path)], check=False)
+        except Exception as e:
+            logging.error(f"Failed to reveal log file {log_path}: {e}")
+
+
+    def on_reveal_log_file(self, event: wx.Event = None):
+        self._reveal_log_file()
+
+
+    def _return_to_main_menu(self) -> None:
+        if gui_support.is_app_exiting():
+            return
+        if self.frame_modal:
+            gui_support.end_window_modal(self.frame_modal)
+            self.frame_modal.Hide()
+        self.Hide()
 
         main_menu_frame = gui_main_menu.MainFrame(
             None,
@@ -405,16 +482,95 @@ class SysPatchStartFrame(wx.Frame):
             global_constants=self.constants,
         )
         main_menu_frame.Show()
-        frame.Destroy()
+        wx.CallAfter(self.Destroy)
+
+
+    def on_return_to_main_menu(self, event: wx.Event = None):
+        self._return_to_main_menu()
 
 
     def on_return_dismiss(self, event: wx.Event = None):
-        self.frame_modal.Hide()
-        self.frame_modal.Destroy()
+        if self.frame_modal:
+            gui_support.end_window_modal(self.frame_modal)
+            self.frame_modal.Hide()
+            wx.CallAfter(self.frame_modal.Destroy)
+            self.frame_modal = None
 
 
-    def _post_patch(self):
+    def _build_failure_dialog_content(self, variant: str = "Root Patching") -> tuple:
+        """
+        Build user-facing status header, dialog title, message, and icon for a
+        failed root-patching or revert run.
+        """
+        patcher = self._last_patcher
+        reason = ""
+        restart_unsafe = False
+        rollback_performed = False
+        if patcher is not None:
+            reason = (getattr(patcher, "failure_reason", "") or "").strip()
+            restart_unsafe = bool(getattr(patcher, "restart_unsafe", False))
+            rollback_performed = bool(getattr(patcher, "rollback_performed", False))
+        if not reason:
+            reason = self._internal_error or "Check the log for details."
+
+        if restart_unsafe:
+            header_label = f"{variant} Failed - Do Not Restart"
+            dialog_title = f"{variant} Failed - Do Not Restart Yet"
+            dialog_message = (
+                f"{variant} failed and cleanup could not finish.\n\n"
+                f"Reason: {reason}\n\n"
+                "Do NOT restart your Mac yet. Your system volume and Auxiliary Kernel Collection "
+                "may be out of sync, and restarting right now could prevent macOS from booting.\n\n"
+                "Reveal and save the log file, then resolve this issue before restarting."
+            )
+            return header_label, dialog_title, dialog_message, wx.ICON_ERROR
+
+        header_label = f"{variant} Failed"
+        dialog_title = f"{variant} Failed"
+        if variant == "Revert Root Patches":
+            status_line = (
+                "No snapshot change was finalized, so your current system is unchanged. "
+                "You do not need to restart; check the log for details before trying again."
+            )
+            lead = "Reverting root patches did not complete."
+        elif rollback_performed:
+            status_line = (
+                "No new snapshot was created and temporary kext changes were rolled back, "
+                "so your current system is unchanged. You do not need to restart; check the log for details before trying again."
+            )
+            lead = "Root patching failed and was rolled back."
+        else:
+            status_line = (
+                "No new snapshot was created, so your current system is unchanged. "
+                "You do not need to restart; check the log for details before trying again."
+            )
+            lead = "Root patching did not complete."
+
+        dialog_message = f"{lead}\n\nReason: {reason}\n\n{status_line}"
+        return header_label, dialog_title, dialog_message, wx.ICON_ERROR
+
+
+    def _post_patch(self, variant: str = "Root Patching"):
         if self.constants.root_patcher_succeeded is False:
+            header_label, dialog_title, dialog_message, icon_style = self._build_failure_dialog_content(variant)
+            if self.modal_title:
+                self.modal_title.SetLabel(header_label)
+                self.modal_title.Centre(wx.HORIZONTAL)
+
+            already_prompted = bool(getattr(self._last_patcher, "user_already_prompted", False))
+            if not already_prompted and not gui_support.is_app_exiting():
+                popup = wx.MessageDialog(
+                    self.frame_modal,
+                    dialog_message,
+                    dialog_title,
+                    wx.YES_NO | wx.NO_DEFAULT | icon_style,
+                )
+                popup.SetYesNoLabels("Reveal Log File", "OK")
+                try:
+                    if popup.ShowModal() == wx.ID_YES:
+                        self._reveal_log_file()
+                finally:
+                    popup.Destroy()
             return
 
         if self.constants.needs_to_open_preferences is False:
