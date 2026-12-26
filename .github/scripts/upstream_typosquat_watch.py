@@ -904,7 +904,7 @@ def scan_sites(watch):
             "title": cell((f"{ts.redirect_note(r)} · " if r.get("redirect") else "") + html.unescape(r["title"])
                           + (f" · ⛔ {'; '.join(r['threats'])}" if r.get("threats") else ""), 320 if r.get("redirect") else 160),
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
-            "status": checked_status(r),
+            "status": checked_status(r) + ts.site_notes(r),
             "ips": r.get("ips") or [],
             "login": ts.github_owner(r["host"]),  # mentioned in the table (see to_mention())
         }
