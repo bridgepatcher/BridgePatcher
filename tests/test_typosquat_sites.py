@@ -1,7 +1,10 @@
+import hashlib
 import http.server
 import importlib.util
+import io
 import os
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -199,6 +202,73 @@ class TestBotCheckPage(unittest.TestCase):
         status, note = self._status("<title>Example Patcher</title><p>One moment, please...</p>")
         self.assertNotIn("not checked", status)
         self.assertIn("listed for its name", note)
+
+
+class TestHostedBuilds(unittest.TestCase):
+    GOOD = b"xar!" + b"official" * 50
+    BAD = b"xar!" + b"tampered" * 40
+    HOME = '<a href="/download/">Download</a><a href="/about/">About</a>'
+    FILE = "https://files.lookalike.example/2.5.1/OpenCore-Patcher.pkg"
+
+    def setUp(self) -> None:
+        self.ts = _load_typosquat_sites()
+
+    def _threats(self, content, official=None, clamav=(), url=FILE, lookalike=True):
+        """site_threats() of a site whose download page links url, serving content there."""
+        pages = {"https://lookalike.example/download/": f'<a href="{url}">Download 2.5.1</a>'}
+
+        def download(link, folder, n):
+            path = Path(folder) / f"{n}-file.pkg"
+            path.write_bytes(content)
+            return str(path)
+
+        if official is None:
+            official = {"opencore-patcher.pkg": [(len(self.GOOD), hashlib.sha256(self.GOOD).hexdigest())]}
+        scan = mock.Mock(ScanError=RuntimeError, clamav_findings=mock.Mock(return_value=list(clamav)))
+        with (
+            mock.patch.object(self.ts, "fetch", side_effect=lambda u, **_kw: (200, u, pages.get(u, ""))),
+            mock.patch.object(self.ts, "_download_for_scan", side_effect=download),
+            mock.patch.object(self.ts, "official_files", return_value=official),
+            mock.patch.dict(sys.modules, {"lookalike_malware": scan}),
+        ):
+            return self.ts.site_threats(self.HOME, "https://lookalike.example/", lookalike=lookalike)
+
+    def test_altered_installer_on_the_download_page_is_found(self) -> None:
+        threats = self._threats(self.BAD)
+        self.assertEqual(self.ts.attack_names(threats), ["Altered installer (not an official build)"])
+        self.assertIn(hashlib.sha256(self.BAD).hexdigest(), threats[0])
+
+    def test_malware_on_the_download_page_is_found(self) -> None:
+        threats = self._threats(self.GOOD, clamav=["0-file.pkg: Osx.Trojan.Amos-1234-0"])
+        self.assertEqual(self.ts.attack_names(threats), ["Malware distribution"])
+        self.assertIn("infostealer (Amos, macOS)", threats[0])
+
+    def test_unmodified_copy_is_not_flagged(self) -> None:
+        self.assertEqual(self._threats(self.GOOD), [])
+
+    def test_nothing_is_judged_without_a_reliable_comparison(self) -> None:
+        self.assertEqual(self._threats(self.BAD, official={}), [])
+        self.assertEqual(self._threats(self.BAD, official={"opencore-patcher.pkg": [(len(self.BAD), None)]}), [])
+        self.assertEqual(self._threats(b"<html>One moment, please...</html>"), [])
+
+    def test_builds_on_github_and_of_other_sites_are_not_compared(self) -> None:
+        own = "https://github.com/someone/fork/releases/download/1/OpenCore-Patcher.pkg"
+        self.assertEqual(self._threats(self.BAD, url=own), [])
+        self.assertEqual(self._threats(self.BAD, lookalike=False), [])
+
+    def test_unreadable_release_list_judges_nothing(self) -> None:
+        with mock.patch.object(self.ts, "get", return_value=None):
+            self.assertIsNone(self.ts.official_files())
+
+    def test_cut_off_download_is_dropped(self) -> None:
+        class Reply(io.BytesIO):
+            headers = mock.Mock(get=mock.Mock(return_value="9999"))
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(self.ts.urllib.request, "urlopen", return_value=Reply(self.GOOD)),
+        ):
+            self.assertIsNone(self.ts._download_for_scan(self.FILE, folder, 0))
 
 
 if __name__ == "__main__":

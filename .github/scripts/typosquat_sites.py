@@ -6,6 +6,8 @@ import base64
 import concurrent.futures as cf
 import datetime
 import email.utils
+import functools
+import hashlib
 import html
 import http.client
 import io
@@ -18,6 +20,7 @@ import socket
 import ssl
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -1141,6 +1144,7 @@ ATTACKS = {
     "exfiltration": ("Data theft over a web service", "T1567"),
     "malicious_file": ("Malware distribution", "T1204.002"),
     "malware": ("Malware distribution", "T1204.002"),
+    "altered_build": ("Altered installer (not an official build)", "T1036.005"),
     "evasion": ("Scanner evasion (encrypted download)", "T1027"),
     "fake_update": ("Fake browser update (drive-by)", "T1189"),
     "malvertising": ("Malvertising (popunder / click-hijack ads)", "T1189"),
@@ -1167,11 +1171,20 @@ def attack_names(threats):
 # ------------------------------------------------- what malware a site hosts --
 # Files a harmful site offers (its installer and executable links, and the script a ClickFix command
 # downloads) are downloaded into a private temp folder and scanned with ClamAV, which names the malware.
-# They're only read, never opened or run. At most SITE_MALWARE_SCANS sites per run, SITE_MALWARE_FILES
+# They're only read, never opened or run. A lookalike's copy of an official installer is also compared with
+# the official releases (altered_build()), as ClamAV doesn't know every tampered build. At most SITE_MALWARE_SCANS sites per run, SITE_MALWARE_FILES
 # files per site, each up to SITE_MALWARE_MAX_MB; the rest of the run goes on without them.
 SITE_MALWARE_SCANS = [int(os.environ.get("SITE_MALWARE_SCANS", "5"))]
 SITE_MALWARE_FILES = int(os.environ.get("SITE_MALWARE_FILES", "3"))
-SITE_MALWARE_MAX = int(os.environ.get("SITE_MALWARE_MAX_MB", "300")) * 1024 * 1024
+SITE_MALWARE_MAX = int(os.environ.get("SITE_MALWARE_MAX_MB", "1200")) * 1024 * 1024
+# The official installers are up to about 1 GB, so one site at a time: the runner's disk couldn't hold several
+SITE_MALWARE_LOCK = threading.Lock()
+# How many pages behind a lookalike's download links are searched for the files it hosts
+SITE_DOWNLOAD_PAGES = 3
+# The projects whose release files lookalikes copy
+OFFICIAL_BUILDS = ("dortania/OpenCore-Legacy-Patcher", "bridgepatcher/BridgePatcher")
+# How a real installer of each type starts: anything else (e.g. an error page) isn't compared
+INSTALLER_MAGIC = {".pkg": b"xar!", ".zip": b"PK\x03\x04"}
 URL_IN_COMMAND = re.compile(r"https://[^\s'\"`|;)]+", re.I)
 # ClamAV names malware Platform.Category.Family-ID-Revision (Osx.Trojan.Amos-1234-0): the category says
 # what kind it is, and well-known families say more
@@ -1213,23 +1226,93 @@ def _download_for_scan(url, folder, n):
     req = urllib.request.Request(url, headers={"User-Agent": HOST_UA.get(host, UA)})
     try:
         with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
-            size = 0
+            size, expected = 0, r.headers.get("Content-Length")
             while chunk := r.read(1024 * 1024):
                 size += len(chunk)
                 if size > SITE_MALWARE_MAX:
                     print(f"  {url}: bigger than {SITE_MALWARE_MAX // (1024 * 1024)} MB, not scanned")
                     return None
                 f.write(chunk)
+            if expected and int(expected) != size:  # urllib doesn't report a download that was cut off
+                raise ValueError(f"only {size} of {expected} bytes")
     except (OSError, http.client.HTTPException, ValueError) as e:
         print(f"  {url}: couldn't download it for the malware scan ({e})")
         return None
     return path
 
 
-def hosted_malware(page, base, scripts):
+@functools.lru_cache(maxsize=1)
+def official_files():
+    """The files of every official release (OFFICIAL_BUILDS): name -> [(size, SHA-256 or None)], as GitHub
+    lists them. None if they can't all be read: then no file is judged by them."""
+    files = {}
+    for repo in OFFICIAL_BUILDS:
+        page = 1
+        while True:
+            rels = get(f"/repos/{repo}/releases?per_page=100&page={page}")
+            if rels is None or (page == 1 and not rels):
+                print(f"::warning::Couldn't read the releases of {repo}; installers aren't compared with them")
+                return None
+            for asset in (a for rel in rels for a in rel.get("assets") or []):
+                digest = (asset.get("digest") or "").lower()
+                files.setdefault(asset["name"].lower(), []).append(
+                    (asset["size"], digest[len("sha256:"):] if digest.startswith("sha256:") else None))
+            if len(rels) < 100:
+                break
+            page += 1
+    return files
+
+
+def altered_build(path, url):
+    """Is the file at path, which a lookalike offers at url, named like an official installer without being
+    one? Returns the reason or "". Not judged: files on GitHub (a fork's own builds), ones that aren't an
+    installer, and ones as big as an official file GitHub has no checksum for (releases before mid-2025)."""
+    parts = urllib.parse.urlsplit(url)
+    name = os.path.basename(urllib.parse.unquote(parts.path))
+    magic = INSTALLER_MAGIC.get(os.path.splitext(name)[1].lower())
+    if not magic or host_in((parts.hostname or "").lower(), ("github.com", "githubusercontent.com")):
+        return ""
+    with open(path, "rb") as f:
+        if f.read(len(magic)) != magic:
+            return ""
+        f.seek(0)
+        sha256 = hashlib.file_digest(f, "sha256").hexdigest()
+    official = (official_files() or {}).get(name.lower())
+    if not official:
+        return ""
+    if any(sha256 == known for _size, known in official):
+        print(f"  {url} is identical to an official release file")
+        return ""
+    if any(known is None and size == os.path.getsize(path) for size, known in official):
+        print(f"  {url} can't be compared: GitHub has no checksum for an official file of the same size")
+        return ""
+    return f"its {name} matches no official release (SHA-256 {sha256})"
+
+
+def offered_downloads(page, base, follow=False):
+    """The download_links() of a page. With follow, also those of up to SITE_DOWNLOAD_PAGES pages of the same
+    website they lead to: many sites only link the file itself on a separate download page."""
+    links = download_links(page, base)
+    if not follow:
+        return links
+    here = urllib.parse.urldefrag(base)[0]
+    host = (urllib.parse.urlsplit(base).hostname or "").lower()
+    pages = sorted({urllib.parse.urldefrag(u)[0] for u in links
+                    if (urllib.parse.urlsplit(u).hostname or "").lower() == host
+                    and not BIN_EXT.search(urllib.parse.urlsplit(u).path)
+                    and not RISKY_EXT.search(urllib.parse.urlsplit(u).path)} - {here})
+    for url in pages[:SITE_DOWNLOAD_PAGES]:
+        _status, final, text = fetch(url)
+        if text:
+            links = links | download_links(text, final)
+    return links
+
+
+def hosted_malware(offered, base, scripts, lookalike=False):
     """The malware a harmful site hosts, as site_threats() findings: ClamAV's verdict on the files it offers
-    and the script its ClickFix command downloads. Empty when nothing is found or nothing could be scanned."""
-    urls = [u for u in download_links(page, base)
+    (offered: its download links) and the script its ClickFix command downloads, and for a lookalike, copies of
+    official installers that were altered. Empty when nothing is found or nothing could be scanned."""
+    urls = [u for u in sorted(offered)
             if (DOWNLOAD_EXT.search(u) or RISKY_EXT.search(urllib.parse.urlsplit(u).path) or BIN_EXT.search(urllib.parse.urlsplit(u).path))
             and describe_host(u).lower() not in OFFICIAL_DOWNLOADS]
     for text in scripts:
@@ -1238,10 +1321,20 @@ def hosted_malware(page, base, scripts):
             near += "\n" + _decoded_atob(near)
             urls += [u for c in SHELL_PAYLOAD.finditer(near) for u in URL_IN_COMMAND.findall(near[c.start():c.start() + 400])]
     urls = list(dict.fromkeys(urls))[:SITE_MALWARE_FILES]
-    if not urls or SITE_MALWARE_SCANS[0] <= 0:
+    if not urls:
         return []
-    SITE_MALWARE_SCANS[0] -= 1
+    with SITE_MALWARE_LOCK:
+        if SITE_MALWARE_SCANS[0] <= 0:
+            print(f"  the files of {base} weren't scanned: SITE_MALWARE_SCANS is used up")
+            return []
+        SITE_MALWARE_SCANS[0] -= 1
+        return _scan_files(urls, base, lookalike)
+
+
+def _scan_files(urls, base, lookalike):
+    """hosted_malware()'s findings in the files at urls."""
     import lookalike_malware  # only needed here; it imports release_assets
+    found, hits = [], []
     folder = tempfile.mkdtemp(prefix="site-malware-")
     try:
         names = {}
@@ -1249,16 +1342,17 @@ def hosted_malware(page, base, scripts):
             path = _download_for_scan(url, folder, n)
             if path:
                 names[os.path.basename(path)] = url
+                altered = altered_build(path, url) if lookalike else ""
+                if altered:
+                    found.append(attack("altered_build", f"{altered}, downloaded from {describe_host(url)}"))
         if not names:
             return []
         try:
             hits = lookalike_malware.clamav_findings(folder)
         except lookalike_malware.ScanError as e:
             print(f"::warning::Couldn't scan the files of {base} for malware: {e}")
-            return []
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    found = []
     for hit in hits:
         file, _sep, signature = hit.rpartition(": ")
         source = names.get(file.split("/")[0], file)
@@ -1361,11 +1455,13 @@ def _malvertising_finding(page, base, scripts):
     return attack("malvertising", "; ".join(reasons)) if reasons else None
 
 
-def site_threats(page, base):
+def site_threats(page, base, lookalike=False):
     """What a website (page, at base) does to its visitors: ClickFix, phishing or malware, as a list of
     findings that each name the kind of attack and its MITRE ATT&CK technique (see attack()), and, for
     the malware a harmful site hosts, its kind and ClamAV's name for it (see hosted_malware()). Empty when
-    nothing is found. Nothing on the page is run: its HTML and scripts are only read."""
+    nothing is found. Nothing on the page is run: its HTML and scripts are only read. With lookalike (a site
+    that imitates the project by its address), the files on its download pages are checked too, and compared
+    with the official ones."""
     found = []
     scripts = site_scripts(page, base)
     text = page_text(page)
@@ -1402,10 +1498,11 @@ def site_threats(page, base):
         found.append(attack("obfuscation", "a script that hides what it runs (eval of encoded code)"))
     if any(CRYPTOMINER.search(t) for t in scripts + [page]):
         found.append(attack("cryptojacking", "an in-browser cryptominer"))
+    offered = offered_downloads(page, base, follow=lookalike)
     if found or any(not host_in((urllib.parse.urlsplit(u).hostname or "").lower(), ("github.com",))
-                    for u in download_links(page, base) if DOWNLOAD_EXT.search(u)):
+                    for u in offered if DOWNLOAD_EXT.search(u)):
         # What malware it hosts: only for a site that's already harmful or offers installers off GitHub
-        found += hosted_malware(page, base, scripts)
+        found += hosted_malware(offered, base, scripts, lookalike)
     return found
 
 
@@ -1519,7 +1616,7 @@ def inspect(host, path):
         hits = [f"former project name in the address ({', '.join(former)})"]
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     dl_hosts = sorted({describe_host(u) for u in download_links(page, final)})
-    threats = site_threats(page, final) + [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
+    threats = site_threats(page, final, lookalike=True) + [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
     if cloaked:
         threats.insert(0, attack("cloaking", "shows bots a fake 404 page and real visitors another page"))
     if fake404:
