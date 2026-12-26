@@ -25,7 +25,8 @@ from ..detections import device_probe
 from ..datasets import (
     model_array,
     os_data,
-    smbios_data
+    patcher_support_pkg_data,
+    smbios_data,
 )
 
 from ..support import utilities, network_handler, reroute_payloads
@@ -424,6 +425,8 @@ class GaugePulseCallback:
         """
         properties = CheckProperties(global_constants)
         if properties.host_is_non_metal():
+            if properties.host_psp_is_patchcraft():
+                return False
             return properties.host_psp_version() < packaging.version.Version("1.1.2")
 
         if global_constants.detected_os < os_data.os_data.monterey:
@@ -696,6 +699,28 @@ class CheckProperties:
             if smbios_data.smbios_dictionary[model]["CPU Generation"] >= gen:
                 return True
         return False
+
+
+    def host_psp_is_patchcraft(self) -> bool:
+        """
+        Return True when the root-volume manifest came from PatchCraft's
+        PatcherSupportPkg fork (0.0.x releases forked from Dortania 2.0.14+,
+        so non-Metal SkyLight stubs already animate wx.Gauge.Pulse() natively).
+        """
+        manifest_path = utilities.root_patch_manifest_path()
+        if manifest_path is None:
+            return False
+        try:
+            with manifest_path.open("rb") as f:
+                manifest = plistlib.load(f)
+        except Exception:
+            return False
+        if not isinstance(manifest, dict):
+            return False
+        return patcher_support_pkg_data.is_patchcraft_psp_manifest(
+            manifest.get("PatcherSupportPkg"),
+            manifest.get("PatcherSupportPkgSource"),
+        )
 
 
     def host_psp_version(self) -> packaging.version.Version:

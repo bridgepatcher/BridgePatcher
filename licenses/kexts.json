@@ -35,6 +35,14 @@
             "source_for_version": "https://github.com/acidanthera/BrcmPatchRAM/tree/{version}"
         },
         {
+            "name": "CoreTrustAnchor",
+            "kext": "CoreTrustAnchor.kext",
+            "archives": ["payloads/Kexts/Misc/CoreTrustAnchor-v*.zip"],
+            "license": "BSD-3-Clause",
+            "license_file": "licenses/CoreTrustAnchor.txt",
+            "source": "https://github.com/cook0001/LegacyMacKexts"
+        },
+        {
             "name": "CPUFriend",
             "kext": "CPUFriend.kext",
             "archives": ["payloads/Kexts/Acidanthera/CPUFriend-v*.zip"],
@@ -89,6 +97,14 @@
             "license": "BSD-3-Clause",
             "license_file": "licenses/NVMeFix.txt",
             "source": "https://github.com/acidanthera/NVMeFix"
+        },
+        {
+            "name": "PatchCraftAnchor",
+            "kext": "PatchCraftAnchor.kext",
+            "archives": ["payloads/Kexts/Misc/PatchCraftAnchor-v*.zip"],
+            "license": "BSD-3-Clause",
+            "license_file": "licenses/CoreTrustAnchor.txt",
+            "source": "https://github.com/cook0001/LegacyMacKexts"
         },
         {
             "name": "RestrictEvents",

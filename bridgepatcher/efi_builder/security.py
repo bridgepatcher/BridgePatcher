@@ -12,7 +12,8 @@ from ..support import utilities
 from ..datasets import (
     model_array,
     smbios_data,
-    os_data
+    os_data,
+    patcher_support_pkg_data,
 )
 
 def is_unsupported_t2_mac(model: str) -> bool:
@@ -142,8 +143,8 @@ class BuildSecurity:
 
         if self._is_t2_mac():
             # T2 Macs do not receive root patches on Tahoe (all 16 models use native GPU/CPU
-            # drivers and EFI-only Wi-Fi kexts where needed), and the bundled AMFIPass.kext
-            # only trusts Dortania's CA rather than BridgePatcher's.
+            # drivers and EFI-only Wi-Fi kexts where needed), so they do not inject
+            # CoreTrustAnchor, PatchCraftAnchor, or AMFIPass.
             needs_amfipass = False
         else:
             if self.model in model_array.T2Macs:
@@ -186,8 +187,8 @@ class BuildSecurity:
                 #  - agdpmod=vit9696: authentic-SMBIOS T2 Macs keep native AppleGraphicsDevicePolicy
                 #    (Config4 on iMacPro1,1, Config3 on iMac20,1/20,2, Default on all others);
                 #    misc.py only adds agdpmod when SMBIOS spoofing is explicitly enabled.
-                #  - -amfipassbeta / AMFIPass.kext: omitted on T2 Macs because T2 models do not
-                #    receive root patches on Tahoe and AMFIPass only trusts Dortania's CA.
+                #  - -amfipassbeta / AMFIPass.kext / CoreTrustAnchor.kext: omitted on T2 Macs
+                #    because T2 models do not receive root patches on Tahoe.
 
                 if self.is_tahoe_target:
                     logging.info("- Injecting T2TahoeFixup for macOS Tahoe bypass on T2")
@@ -283,12 +284,15 @@ class BuildSecurity:
                         "RSRHelper.kext", self.constants.rsrhelper_version, self.constants.rsrhelper_path
                     )
 
-                # Non-T2 Macs rely on AMFIPass.kext when defaults._check_amfipass_supported()
-                # confirms Dortania's PatcherSupportPkg and no legacy/ad-hoc root patches,
-                # omitting amfi=0x80 so third-party binaries are not marked as platform binaries
-                # (#1154). When amfi=0x80 or Library Validation bypass is still requested (e.g.
-                # cross-model builds, legacy BridgePatcher PSP / ad-hoc volumes, or explicit
-                # Settings > Security override), apply the corresponding boot-arg and patches.
+                # Non-T2 Macs rely on CoreTrustAnchor.kext + PatchCraftAnchor.kext (for
+                # PatchCraft PatcherSupportPkg) and AMFIPass.kext (for Dortania
+                # PatcherSupportPkg and dual-CA migration) when
+                # defaults._check_amfipass_supported() confirms no legacy/ad-hoc root
+                # patches, omitting amfi=0x80 so third-party binaries are not marked as
+                # platform binaries (#1154). When amfi=0x80 or Library Validation bypass
+                # is still requested (e.g. cross-model builds, legacy BridgePatcher PSP /
+                # ad-hoc volumes, or explicit Settings > Security override), apply the
+                # corresponding boot-arg and patches.
                 if self.constants.disable_cs_lv is True or self.constants.disable_amfi is True:
                     if self.constants.disable_amfi is True:
                         logging.info("- Disabling AMFI (non-T2)")
@@ -320,10 +324,19 @@ class BuildSecurity:
                     self.config["Misc"]["Security"]["ApECID"]          = 0
 
         # ==============================================================
-        # AMFIPass injection (evaluation happens at the top of _build())
+        # Code-signing trust kext injection (evaluation happens at the top of _build())
         # ==============================================================
         if needs_amfipass:
+            build_support = support.BuildSupport(self.model, self.constants, self.config)
+            if patcher_support_pkg_data.is_patchcraft_patcher_support_pkg(self.constants.url_patcher_support_pkg):
+                logging.info("- Enabling CoreTrustAnchor and PatchCraftAnchor for PatchCraft PatcherSupportPkg")
+                build_support.enable_kext(
+                    "CoreTrustAnchor.kext", self.constants.coretrust_anchor_version, self.constants.coretrust_anchor_path
+                )
+                build_support.enable_kext(
+                    "PatchCraftAnchor.kext", self.constants.patchcraft_anchor_version, self.constants.patchcraft_anchor_path
+                )
             logging.info("- Enabling AMFIPass Framework Kext injection context natively.")
-            support.BuildSupport(self.model, self.constants, self.config).enable_kext(
+            build_support.enable_kext(
                 "AMFIPass.kext", self.constants.amfipass_version, self.constants.amfipass_path
             )
