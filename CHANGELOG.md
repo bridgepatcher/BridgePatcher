@@ -7198,10 +7198,3 @@ When building the EFI, an attacker could write invalid synthax to crash the proj
 
 ## 3.0.0 alpha 1
 - Add partial support for unsupported T2 Macs
-
-## 3.0.0 (initial release of the official OpenCore Legacy Patcher 3.0.0)
-- Restore support for FileVault 2 on macOS 26
-- Add USB mappings for macOS 26
-- Adopt Liquid Glass-conformant app icon
-- Increment Binaries:
-  - OpenCorePkg 1.0.5 - rolling (f03819e)
