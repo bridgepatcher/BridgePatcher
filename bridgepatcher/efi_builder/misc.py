@@ -39,27 +39,31 @@ class BuildMiscellaneous:
         "iMacPro":    (1, 1),
     }
 
-    _ANGLE_MAC1_GPU_ARCHS = (
-        device_probe.Intel.Archs.Ivy_Bridge,
-        device_probe.Intel.Archs.Haswell,
-        device_probe.Intel.Archs.Broadwell,
-        device_probe.NVIDIA.Archs.Kepler,
-    )
+    @staticmethod
+    def _angle_mac1_gpu_archs() -> tuple:
+        return (
+            device_probe.Intel.Archs.Ivy_Bridge,
+            device_probe.Intel.Archs.Haswell,
+            device_probe.Intel.Archs.Broadwell,
+            device_probe.NVIDIA.Archs.Kepler,
+        )
 
-    _ANGLE_METAL_GPU_ARCHS = _ANGLE_MAC1_GPU_ARCHS + (
-        device_probe.Intel.Archs.Skylake,
-        device_probe.Intel.Archs.Kaby_Lake,
-        device_probe.Intel.Archs.Coffee_Lake,
-        device_probe.Intel.Archs.Comet_Lake,
-        device_probe.Intel.Archs.Ice_Lake,
-        device_probe.AMD.Archs.Legacy_GCN_7000,
-        device_probe.AMD.Archs.Legacy_GCN_8000,
-        device_probe.AMD.Archs.Legacy_GCN_9000,
-        device_probe.AMD.Archs.Polaris,
-        device_probe.AMD.Archs.Polaris_Spoof,
-        device_probe.AMD.Archs.Vega,
-        device_probe.AMD.Archs.Navi,
-    )
+    @classmethod
+    def _angle_metal_gpu_archs(cls) -> tuple:
+        return cls._angle_mac1_gpu_archs() + (
+            device_probe.Intel.Archs.Skylake,
+            device_probe.Intel.Archs.Kaby_Lake,
+            device_probe.Intel.Archs.Coffee_Lake,
+            device_probe.Intel.Archs.Comet_Lake,
+            device_probe.Intel.Archs.Ice_Lake,
+            device_probe.AMD.Archs.Legacy_GCN_7000,
+            device_probe.AMD.Archs.Legacy_GCN_8000,
+            device_probe.AMD.Archs.Legacy_GCN_9000,
+            device_probe.AMD.Archs.Polaris,
+            device_probe.AMD.Archs.Polaris_Spoof,
+            device_probe.AMD.Archs.Vega,
+            device_probe.AMD.Archs.Navi,
+        )
 
     def __init__(self, model: str, global_constants: constants.Constants, config: dict) -> None:
         self.model: str = model
@@ -264,27 +268,29 @@ class BuildMiscellaneous:
         if self.constants.metal_build is True:
             return True
 
+        metal_archs = self._angle_metal_gpu_archs()
         if not self.constants.custom_model and self.computer and getattr(self.computer, "gpus", None):
-            return any(gpu.arch in self._ANGLE_METAL_GPU_ARCHS for gpu in self.computer.gpus)
+            return any(gpu.arch in metal_archs for gpu in self.computer.gpus)
 
         model_info = smbios_data.smbios_dictionary.get(self.model, {})
         stock_gpus = model_info.get("Stock GPUs", [])
-        return any(arch in self._ANGLE_METAL_GPU_ARCHS for arch in stock_gpus)
+        return any(arch in metal_archs for arch in stock_gpus)
 
     def _requires_angle_mac1_patch(self) -> bool:
         """Check whether the target hardware includes an MTLGPUFamilyMac1 GPU."""
         if self.constants.metal_build is True and self.constants.imac_vendor == "Nvidia":
             return True
 
+        mac1_archs = self._angle_mac1_gpu_archs()
         if not self.constants.custom_model and self.computer and getattr(self.computer, "gpus", None):
-            return any(gpu.arch in self._ANGLE_MAC1_GPU_ARCHS for gpu in self.computer.gpus)
+            return any(gpu.arch in mac1_archs for gpu in self.computer.gpus)
 
         if self.model in ["MacPro3,1", "MacPro4,1", "MacPro5,1"]:
             return True
 
         model_info = smbios_data.smbios_dictionary.get(self.model, {})
         stock_gpus = model_info.get("Stock GPUs", [])
-        return any(arch in self._ANGLE_MAC1_GPU_ARCHS for arch in stock_gpus)
+        return any(arch in mac1_archs for arch in stock_gpus)
 
     def _cpu_friend_handling(self) -> None:
         """CPUFriend Handler."""
