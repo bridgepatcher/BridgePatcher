@@ -186,6 +186,14 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Windows NT 6.2; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR, Windows 8 32-bit
     "Mozilla/5.0 (Windows NT 6.3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109, Windows 8.1 32-bit
     "Mozilla/5.0 (Windows NT 6.3; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 8.1 32-bit
+    # Windows Phone 7 (IE 7), 7.5 and 7.8 (IE 9; 7.8 calls itself 7.5), 8 (IE 10), 8.1 (IE 11, and since its Update
+    # one that also names Android and iPhone to get mobile pages) and Windows 10 Mobile (Edge 15, its last)
+    "Mozilla/4.0 (compatible; MSIE 7.0; Windows Phone OS 7.0; Trident/3.1; IEMobile/7.0; LG; GW910)",  # frozen: IE 7, Windows Phone 7
+    "Mozilla/5.0 (compatible; MSIE 9.0; Windows Phone OS 7.5; Trident/5.0; IEMobile/9.0; NOKIA; Lumia 800)",  # frozen: IE 9, Windows Phone 7.5
+    "Mozilla/5.0 (compatible; MSIE 10.0; Windows Phone 8.0; Trident/6.0; IEMobile/10.0; ARM; Touch; NOKIA; Lumia 920)",  # frozen: IE 10, Windows Phone 8
+    "Mozilla/5.0 (Windows Phone 8.1; ARM; Trident/7.0; Touch; rv:11.0; IEMobile/11.0; NOKIA; Lumia 520) like Gecko",  # frozen: IE 11, Windows Phone 8.1
+    "Mozilla/5.0 (Mobile; Windows Phone 8.1; Android 4.0; ARM; Trident/7.0; Touch; rv:11.0; IEMobile/11.0; NOKIA; Lumia 520) like iPhone OS 7_0_3 Mac OS X AppleWebKit/537 (KHTML, like Gecko) Mobile Safari/537",  # frozen: IE 11, Windows Phone 8.1 Update
+    "Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1; Microsoft; Lumia 950) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/52.0.2743.116 Mobile Safari/537.36 Edge/15.15254",  # frozen: Edge 15, Windows 10 Mobile
     # TVs. Apple TV has no browser or web view, only Apple's media player, which sends this when it loads
     # videos; Amazon Fire TV (Android TV based) is its documented Android WebView user agent; Samsung's
     # Tizen TVs, Samsung Internet for TV's documented format. (Apple Vision Pro sends macOS Safari's user
