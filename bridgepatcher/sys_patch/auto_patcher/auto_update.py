@@ -242,6 +242,9 @@ class AutomaticUpdates:
         # Whether that was a failure the user is notified about right away, not a
         # setup where OpenCore isn't updated automatically anyway (custom model, ...)
         self.opencore_failed: bool = False
+        # Set when update_opencore() finds this build's (or a newer) OpenCore already
+        # written on the target EFI partition waiting for a reboot.
+        self._opencore_already_on_disk: bool = False
 
 
     # ------------------------------------------------------------------
@@ -369,7 +372,7 @@ class AutomaticUpdates:
         """
         Whether the next boot uses an OpenCore of this build (or a newer one)
         """
-        if not self.opencore_outdated():
+        if not self.opencore_outdated() or getattr(self, "_opencore_already_on_disk", False):
             return True
         return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version
 
@@ -433,33 +436,27 @@ class AutomaticUpdates:
             return {}
 
 
-    def _partition_has_booted_opencore(self, partition: str) -> bool:
+    def _installed_opencore_version(self, partition: str) -> Optional[str]:
         """
-        Whether an EFI partition holds the OpenCore that is booted right now: its
-        config.plist was built by the build the booted OpenCore reports in NVRAM
-        (efi_builder/build.py _set_revision(): "Build-Version" = "<version> - <date>"),
-        or by a newer one, when OpenCore was updated there since the last restart
+        Read the BridgePatcher version recorded in EFI/OC/config.plist on 'partition',
+        or None if no readable OpenCore config is present.
         """
-        booted_version = self.constants.computer.booted_patcher_version
         mount_point = self._diskutil_info(partition).get("MountPoint")
         mounted_here = False
         if not mount_point:
             result = subprocess_wrapper.run_as_root(["/usr/sbin/diskutil", "mount", partition], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if result.returncode != 0:
                 logging.info(f"  - Could not mount {partition}")
-                return False
+                return None
             mounted_here = True
             mount_point = self._diskutil_info(partition).get("MountPoint")
 
-        found = False
+        built_version = None
         try:
             if mount_point:
                 config = plistlib.loads((Path(mount_point) / "EFI" / "OC" / "config.plist").read_bytes())
                 build_version = str(config.get("#Revision", {}).get("Build-Version", ""))
-                built_version = build_version.split(" - ")[0].strip()
-                built_parsed = _parse_version(built_version)
-                booted_parsed = _parse_version(booted_version)
-                found = built_version == booted_version or (built_parsed is not None and booted_parsed is not None and built_parsed >= booted_parsed)
+                built_version = build_version.split(" - ")[0].strip() or None
                 logging.info(f"  - {partition}: OpenCore built by {build_version or 'an unknown build'}")
             else:
                 logging.info(f"  - {partition}: no mount point after mounting it")
@@ -471,7 +468,32 @@ class AutomaticUpdates:
             # install_opencore() mounts the partition it installs to on its own
             if mounted_here:
                 subprocess_wrapper.run_as_root(["/usr/sbin/diskutil", "umount", partition], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        return found
+        return built_version
+
+
+    @staticmethod
+    def _version_at_least(installed: str, target: str) -> bool:
+        if not installed or not target:
+            return False
+        if installed == target:
+            return True
+        installed_parsed = _parse_version(installed)
+        target_parsed = _parse_version(target)
+        return installed_parsed is not None and target_parsed is not None and installed_parsed >= target_parsed
+
+
+    def _partition_has_booted_opencore(self, partition: str) -> bool:
+        """
+        Whether an EFI partition holds the OpenCore that is booted right now: its
+        config.plist was built by the build the booted OpenCore reports in NVRAM
+        (efi_builder/build.py _set_revision(): "Build-Version" = "<version> - <date>"),
+        or by a newer one, when OpenCore was updated there since the last restart
+        """
+        booted_version = self.constants.computer.booted_patcher_version
+        built_version = self._installed_opencore_version(partition)
+        if not built_version:
+            return False
+        return self._version_at_least(built_version, booted_version)
 
 
     def _efi_partitions(self, whole_disk: str) -> list:
@@ -624,6 +646,18 @@ class AutomaticUpdates:
 
         if not self._wait_for_payloads():
             return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
+
+        # Do not overwrite an EFI partition that already holds this build's (or a
+        # newer) OpenCore on disk (e.g. a manually installed PR/custom build waiting
+        # for a reboot, while NVRAM still reports the previously booted version).
+        on_disk_version = self._installed_opencore_version(partition)
+        if on_disk_version and self._version_at_least(on_disk_version, self.constants.patcher_version):
+            logging.info(
+                f"- {partition} already has OpenCore {on_disk_version} on disk "
+                f"(running {self.constants.patcher_version}), skipping automatic OpenCore update"
+            )
+            self._opencore_already_on_disk = True
+            return False
 
         logging.info(f"- Updating OpenCore automatically ({self.constants.computer.booted_patcher_version} -> {self.constants.patcher_version}) on {partition}")
         try:
