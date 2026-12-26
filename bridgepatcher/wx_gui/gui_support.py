@@ -113,16 +113,40 @@ class ChatGPTWebView(wx.Frame):
         # hands to wx as a new window request. Without a handler wx drops it and
         # clicking the link does nothing
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self.on_new_window)
+        self.popup_delegate = self._install_popup_delegate()
         self.browser.LoadURL(url)
 
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
         self.Centre()
+
+    def _install_popup_delegate(self):
+        """
+        Keep "Sign in with Google" inside the app, see gui_web_popup.py
+
+        Without it every popup ends up in on_new_window, and so in the default browser.
+        """
+        try:
+            from . import gui_web_popup
+            return gui_web_popup.install(self.browser, self.open_link)
+        except Exception:
+            logging.exception("Failed to set up sign-in windows, they will open in the default browser")
+            return None
+
+    def open_link(self, url: str) -> None:
+        network_handler.open_web_link(url, "ChatGPT window")
 
     def on_new_window(self, event: wx.html2.WebViewEvent) -> None:
         """
         Open links ChatGPT wants in a new window in the default browser
         """
-        network_handler.open_web_link(event.GetURL(), "ChatGPT window")
+        self.open_link(event.GetURL())
+
+    def on_destroy(self, event: wx.Event) -> None:
+        # Sign-in windows are not wx windows, so wx doesn't close them with this one
+        if self.popup_delegate:
+            self.popup_delegate.close_windows()
+        event.Skip()
 
     def on_close(self, event: wx.Event) -> None:
         self.Destroy()
