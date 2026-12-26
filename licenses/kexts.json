@@ -91,12 +91,12 @@
             "source": "https://github.com/acidanthera/NVMeFix"
         },
         {
-            "name": "RestrictEvents",
+            "name": "RestrictEvents (AngleFix fork)",
             "kext": "RestrictEvents.kext",
             "archives": ["payloads/Kexts/Acidanthera/RestrictEvents-*.zip"],
             "license": "BSD-3-Clause",
             "license_file": "licenses/RestrictEvents.txt",
-            "source": "https://github.com/acidanthera/RestrictEvents"
+            "source": "https://github.com/cook0001/RestrictEvents"
         },
         {
             "name": "RSRHelper",
