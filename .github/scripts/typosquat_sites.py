@@ -103,6 +103,10 @@ MALVERTISING = ("propellerads", "propeller-tracking", "popads.net", "popcash.net
                 "monetag", "hilltopads", "clickadu", "exoclick", "juicyads", "onclickads", "onclicka.",
                 "galaksion", "adcash", "admaven", "ad-maven", "richads", "evadav", "rollerads",
                 "pushground", "trafficstars", "zeropark", "clickaine", "realsrv.com", "popunder")
+# Attacks the maintainers saw on a lookalike site themselves, for what the scan can't see: ads are only
+# loaded in a browser and change per visitor. One per line: host | kind (see ATTACKS) | what was seen, and when
+SEEN_THREATS = [[c.strip() for c in line.split("|", 2)] for line in os.environ.get("SEEN_THREATS", "").splitlines()
+                if line.strip() and not line.strip().startswith("#")]
 # Text that an honest page about this fork would contain
 DISCLAIMERS = ("not affiliated", "unofficial", "independent community fork", "nicht mit dortania",
                "nicht offiziell", "inoffiziell")
@@ -1140,6 +1144,8 @@ ATTACKS = {
     "evasion": ("Scanner evasion (encrypted download)", "T1027"),
     "fake_update": ("Fake browser update (drive-by)", "T1189"),
     "malvertising": ("Malvertising (popunder / click-hijack ads)", "T1189"),
+    # Ads on the site that pass for its own download button; ATT&CK only covers buying such ads
+    "fake_download_ad": ("Malvertising (fake download ads)", None),
     "obfuscation": ("Obfuscated script loader", "T1027"),
     "cryptojacking": ("Cryptojacking", "T1496"),
     # Showing scanners and bots something else than visitors; ATT&CK has no technique of its own for it
@@ -1513,7 +1519,7 @@ def inspect(host, path):
         hits = [f"former project name in the address ({', '.join(former)})"]
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     dl_hosts = sorted({describe_host(u) for u in download_links(page, final)})
-    threats = site_threats(page, final)
+    threats = site_threats(page, final) + [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
     if cloaked:
         threats.insert(0, attack("cloaking", "shows bots a fake 404 page and real visitors another page"))
     if fake404:

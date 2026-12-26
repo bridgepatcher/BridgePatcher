@@ -188,6 +188,13 @@ class TestBotCheckPage(unittest.TestCase):
         self.assertIn("content not checked", status)
         self.assertEqual(note, "")
 
+    def test_attack_seen_by_hand_is_shown_even_if_the_scan_is_blocked(self) -> None:
+        seen = [["examplepatcher.example", "fake_download_ad", "fake download button, seen 2026-12-26"]]
+        with mock.patch.object(self.ts, "SEEN_THREATS", seen):
+            status, note = self._status(self.CHECK)
+        self.assertIn("⛔ Malvertising (fake download ads)", status)
+        self.assertEqual(note, "")
+
     def test_page_mentioning_a_bot_check_is_still_checked(self) -> None:
         status, note = self._status("<title>Example Patcher</title><p>One moment, please...</p>")
         self.assertNotIn("not checked", status)
