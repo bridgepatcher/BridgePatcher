@@ -38,7 +38,7 @@ import lookalike_malware  # noqa: E402
 import lookalike_triage as triage  # noqa: E402
 import malicious_forks  # noqa: E402
 import typosquat_sites as ts  # noqa: E402
-from bridgepatcher_tracker import REASONS_LIMIT, name_only, name_rule, status_of  # noqa: E402
+from bridgepatcher_tracker import REASONS_LIMIT, REDIRECTS, UNCHECKED, name_only, name_rule, status_of  # noqa: E402
 from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, looks_like,  # noqa: E402
                              non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
                              says_unofficial, shared_history, shipped_version, summary, variants, version_jump, version_key)
@@ -688,6 +688,10 @@ def checked_status(r):
         return FOR_SALE
     if r.get("fake404"):
         return FAKE_404
+    if r.get("unchecked"):
+        return f"🟢 online, {UNCHECKED}"
+    if r.get("redirect"):
+        return f"🟢 online, {REDIRECTS} {r['redirect']['to']}"
     return "🟢 online" + (f" (HTTP {r['status']})" if r.get("status") not in (None, 200) else "")
 
 
@@ -897,8 +901,8 @@ def scan_sites(watch):
     found = {}
     for r in results:
         found[r["host"]] = {
-            "title": cell(html.unescape(r["title"])
-                          + (f" · ⛔ {'; '.join(r['threats'])}" if r.get("threats") else ""), 160),
+            "title": cell((f"{ts.redirect_note(r)} · " if r.get("redirect") else "") + html.unescape(r["title"])
+                          + (f" · ⛔ {'; '.join(r['threats'])}" if r.get("threats") else ""), 320 if r.get("redirect") else 160),
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
             "status": checked_status(r),
             "ips": r.get("ips") or [],
@@ -956,12 +960,14 @@ def scan_copycat_sites(found_repos):
         title = html.unescape(r["title"]) or "—"
         if r.get("fake404"):
             title = f"fake 404 page, HTTP {r['status']} ({title})"
+        if r.get("redirect"):
+            title = f"{ts.redirect_note(r)} · {title}"
         if repo:
             title = f"{title} · site of `{repo}`"
         if r.get("threats"):
             title = f"{title} · ⛔ {'; '.join(r['threats'])}"
         found[key] = {
-            "title": cell(title, 160),
+            "title": cell(title, 320 if r.get("redirect") else 160),
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
             "status": checked_status(r),
             "owner": site_owner(host, r.get("ips") or None),
