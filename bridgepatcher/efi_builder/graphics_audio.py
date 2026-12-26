@@ -382,7 +382,6 @@ class BuildGraphicsAudio:
                 support.BuildSupport(self.model, self.constants, self.config).enable_kext("AppleALC.kext", self.constants.applealc_version, self.constants.applealc_path)
 
         self._simplehda_handling()
-        self._tahoe_audio_handling()
 
         # Due to regression in AppleALC 1.6.4+, temporarily use 1.6.3 and set override
         # NOTE: Skip adding -lilubetaall for T2 Macs — build.py already injects -liluforce
@@ -446,60 +445,6 @@ class BuildGraphicsAudio:
             if "alcid=" not in boot_args:
                 logging.info(f"- Setting audio layout alcid={layout} for SimpleHDA")
                 self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"] = f"{boot_args} alcid={layout}".strip()
-
-
-    def _tahoe_audio_handling(self) -> None:
-        """
-        macOS Tahoe EFI audio stack injection (non-T2 Macs using Modern Audio)
-
-        Apple dropped AppleHDA.kext in macOS 26 Tahoe. Injecting the audio stack
-        from OpenCore EFI (with AppleHDAResourceProvider.kext reading the .xml.zlib
-        resources from the 26.0 Beta 1-Stub bundle in /S/L/E) removes the KDK
-        requirement for Modern Audio while keeping AppleALC optional and official.
-
-        Gated strictly to match ModernAudio.present() so it never conflicts with:
-          - T2 Macs (native BridgeAudio + SystemKernelExtensions.kc IOAudioFamily)
-          - iMac7,1 / iMac8,1 (Legacy Realtek 10.11.6 root patch)
-          - SimpleHDA-enabled builds (iMac19,1 / iMac19,2 stay SSV-sealed)
-          - Legacy Non-GOP models when AppleALC is disabled (10.13.6 root patch)
-        """
-        model_data = smbios_data.smbios_dictionary.get(self.model)
-        if model_data is None or model_data.get("SecureBootModel", "Default") is not None:
-            return
-        if utilities.is_t2_mac(self.model, self.constants):
-            return
-        if self.model in ["iMac7,1", "iMac8,1"]:
-            return
-
-        build_support = support.BuildSupport(self.model, self.constants, self.config)
-        if build_support.get_kext_by_bundle_path("SimpleHDA.kext")["Enabled"] is True:
-            return
-        if (
-            (self.model in model_array.LegacyAudio or self.model == "MacBook4,1")
-            and build_support.get_kext_by_bundle_path("AppleALC.kext")["Enabled"] is not True
-        ):
-            return
-
-        build_support.enable_kext(
-            "AppleHDAResourceProvider.kext",
-            self.constants.applehda_resource_provider_version,
-            self.constants.applehda_resource_provider_path,
-        )
-        build_support.enable_kext("IOAudioFamily.kext", self.constants.ioaudiofamily_version, self.constants.ioaudiofamily_path)
-        build_support.enable_kext("AppleAudioClockLibs.kext", self.constants.appleaudioclocklibs_version, self.constants.appleaudioclocklibs_path)
-        build_support.enable_kext("AppleUSBAudio.kext", self.constants.appleusbaudio_version, self.constants.appleusbaudio_path)
-        build_support.enable_kext("AudioAUUC.kext", self.constants.audioauuc_version, self.constants.audioauuc_path)
-        build_support.enable_kext("AppleGFXHDA.kext", self.constants.applegfxhda_version, self.constants.applegfxhda_path)
-
-        build_support.enable_kext("AOGraphicsFamily.kext", self.constants.iographicsfamily_version, self.constants.iographicsfamily_path)
-        build_support.enable_kext("AONDRVSupport.kext", self.constants.iondrvsupport_version, self.constants.iondrvsupport_path)
-        build_support.enable_kext("AecLib.kext", self.constants.veclib_version, self.constants.veclib_path)
-
-        build_support.enable_kext("AppleHDA.kext", self.constants.applehda_version, self.constants.applehda_path)
-        build_support.get_kext_by_bundle_path("AppleHDA.kext/Contents/PlugIns/IOHDAFamily.kext")["Enabled"] = True
-        build_support.get_kext_by_bundle_path("AppleHDA.kext/Contents/PlugIns/AppleHDAController.kext")["Enabled"] = True
-        build_support.get_kext_by_bundle_path("AppleHDA.kext/Contents/PlugIns/DspFuncLib.kext")["Enabled"] = True
-        build_support.get_kext_by_bundle_path("AppleHDA.kext/Contents/PlugIns/AppleHDAHardwareConfigDriver.kext")["Enabled"] = True
 
 
     def _firmware_handling(self) -> None:

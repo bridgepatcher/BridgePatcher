@@ -377,45 +377,12 @@ class AutomaticUpdates:
         return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version
 
 
-    def _legacy_modern_audio_installed(self) -> bool:
-        """
-        Whether the booted Tahoe root volume has the pre-stub full AppleHDA.kext
-        (26.0 Beta 1, with CFBundleExecutable) installed by Modern Audio.
-        """
-        if self.constants.detected_os < os_data.os_data.tahoe:
-            return False
-        info_plist = Path("/System/Library/Extensions/AppleHDA.kext/Contents/Info.plist")
-        if not info_plist.is_file():
-            return False
-        try:
-            return "CFBundleExecutable" in plistlib.loads(info_plist.read_bytes())
-        except Exception:
-            return False
-
-
-    def _opencore_required_features(self) -> list:
-        manifest = set(detect.read_root_volume_manifest())
-        features = []
-        if detect.ROOT_MODERN_WIRELESS_KEYS & manifest:
-            features.append("Wi-Fi")
-        if (detect.ROOT_MODERN_AUDIO_KEYS & manifest) and self._legacy_modern_audio_installed():
-            features.append("audio")
-        return features
-
-
-    def _opencore_required_summary(self) -> str:
-        features = self._opencore_required_features()
-        if not features:
-            return "Wi-Fi or audio"
-        return " and ".join(features)
-
-
     def restart_needs_new_opencore(self) -> bool:
         """
-        Whether Wi-Fi or audio stops working after replacing the old root patches,
-        because they now depend on the OpenCore of this build and it isn't installed yet
+        Whether Wi-Fi stops working at the restart after a revert, because it needs the
+        OpenCore of this build and that one isn't installed yet
         """
-        return bool(self._opencore_required_features()) and not self.opencore_ready()
+        return bool(detect.ROOT_MODERN_WIRELESS_KEYS & set(detect.read_root_volume_manifest())) and not self.opencore_ready()
 
 
     def _wait_for_payloads(self) -> bool:
@@ -631,7 +598,7 @@ class AutomaticUpdates:
             return self._opencore_not_updated(
                 "The root patches of the previous BridgePatcher build are still installed, and the new OpenCore "
                 "might not boot with them. Update the root patches first from BridgePatcher's root patching menu"
-                + (f", then install OpenCore before you restart, or {self._opencore_required_summary()} stops working" if self.restart_needs_new_opencore() else ""),
+                + (", then install OpenCore before you restart, or Wi-Fi stops working" if self.restart_needs_new_opencore() else ""),
                 failed=False,
             )
 
@@ -787,9 +754,8 @@ class AutomaticUpdates:
             else:
                 reason = "Automatic OpenCore updates are turned off in Settings"
             if reason:
-                what = self._opencore_required_summary()
                 return None, (
-                    f"{what.capitalize()} now needs the new OpenCore instead of the old root patches, and OpenCore can't be updated "
+                    "Wi-Fi now needs the new OpenCore instead of the old root patches, and OpenCore can't be updated "
                     f"automatically: {reason}. Update OpenCore and the root patches together."
                 )
 
