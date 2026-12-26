@@ -27,7 +27,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bridgepatcher_tracker import Tracker  # noqa: E402
+from bridgepatcher_tracker import UNCHECKED, Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
                              looks_like, paginate, request, skeleton, summary, variants)
 from user_agent import BROWSER_USER_AGENTS, user_agent
@@ -103,6 +103,10 @@ MALVERTISING = ("propellerads", "propeller-tracking", "popads.net", "popcash.net
                 "monetag", "hilltopads", "clickadu", "exoclick", "juicyads", "onclickads", "onclicka.",
                 "galaksion", "adcash", "admaven", "ad-maven", "richads", "evadav", "rollerads",
                 "pushground", "trafficstars", "zeropark", "clickaine", "realsrv.com", "popunder")
+# Attacks the maintainers saw on a lookalike site themselves, for what the scan can't see: ads are only
+# loaded in a browser and change per visitor. One per line: host | kind (see ATTACKS) | what was seen, and when
+SEEN_THREATS = [[c.strip() for c in line.split("|", 2)] for line in os.environ.get("SEEN_THREATS", "").splitlines()
+                if line.strip() and not line.strip().startswith("#")]
 # Text that an honest page about this fork would contain
 DISCLAIMERS = ("not affiliated", "unofficial", "independent community fork", "nicht mit dortania",
                "nicht offiziell", "inoffiziell")
@@ -230,6 +234,9 @@ TLS_BROWSERS = ("safari", "safari_ios", "chrome", "firefox", "edge")
 BLOCK_PAGE = re.compile(
     r"<title>\s*(?:Just a moment\.\.\.|Attention Required! \| Cloudflare)\s*</title>|challenges\.cloudflare\.com"
     r"|errors\.edgesuite\.net|Sucuri WebSite Firewall - Access Denied|Incapsula incident ID", re.I)
+# Bot checks that a host shows with HTTP 200 instead of the website (Imunify360's "One moment, please...", as
+# on Namecheap's hosting). By title alone, so a page that only mentions one isn't taken for it.
+CHALLENGE_PAGE = re.compile(r"<title>\s*(?:One moment, please|Just a moment)(?:\.\.\.|…)\s*</title>", re.IGNORECASE)
 # Statuses a site may answer a user agent it doesn't like with: fetch() tries the other browsers then
 UA_REFUSED = (403, 406, 429, 503)
 
@@ -290,7 +297,10 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
             with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
                 ctype = r.headers.get("Content-Type", "")
                 body = r.read(limit) if (any_type or "html" in ctype or "text" in ctype) else b""
-                return r.status, r.geturl(), body.decode("utf-8", "replace"), None, False
+                text, final = body.decode("utf-8", "replace"), r.geturl()
+                same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
+                why = f"HTTP {r.status} bot check page" if same_host and CHALLENGE_PAGE.search(text) else None
+                return r.status, final, text, why, False
         except urllib.error.HTTPError as e:
             body = ""
             final = e.geturl() or url
@@ -346,7 +356,8 @@ def _fetch_tls(url, host, limit, error_body, any_type):
             print(f"  {host}: {browser} TLS handshake failed ({type(e).__name__}: {str(e)[:80]})")
             continue
         same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
-        if status >= 400 and same_host and (blocked(status, r.headers, body) or status in UA_REFUSED):
+        if same_host and (CHALLENGE_PAGE.search(body) or (
+                status >= 400 and (blocked(status, r.headers, body) or status in UA_REFUSED))):
             continue
         if host not in HOST_TLS:
             print(f"  {host} blocks Python's TLS client, but lets in {browser}'s TLS handshake")
@@ -860,7 +871,7 @@ def inspect_watched(host, path, mark, repo=None, need_marker=False, report_down=
         summary(f"- `{host}{path}` (watched): fake 404 (HTTP {status}, the owner's own page)")
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     return {
-        "fake404": state == "fake404", "threats": threats,
+        "fake404": state == "fake404", "threats": threats, "unchecked": bool(CHALLENGE_PAGE.search(page)),
         "host": host, "url": final, "status": status, "ips": resolve(host),
         "title": re.sub(r"\s+", " ", html.unescape(title.group(1))).strip()[:150] if title else "",
         "markers": [mark] + [m for m in MARKERS if m in low],
@@ -1133,6 +1144,8 @@ ATTACKS = {
     "evasion": ("Scanner evasion (encrypted download)", "T1027"),
     "fake_update": ("Fake browser update (drive-by)", "T1189"),
     "malvertising": ("Malvertising (popunder / click-hijack ads)", "T1189"),
+    # Ads on the site that pass for its own download button; ATT&CK only covers buying such ads
+    "fake_download_ad": ("Malvertising (fake download ads)", None),
     "obfuscation": ("Obfuscated script loader", "T1027"),
     "cryptojacking": ("Cryptojacking", "T1496"),
     # Showing scanners and bots something else than visitors; ATT&CK has no technique of its own for it
@@ -1506,13 +1519,13 @@ def inspect(host, path):
         hits = [f"former project name in the address ({', '.join(former)})"]
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     dl_hosts = sorted({describe_host(u) for u in download_links(page, final)})
-    threats = site_threats(page, final)
+    threats = site_threats(page, final) + [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
     if cloaked:
         threats.insert(0, attack("cloaking", "shows bots a fake 404 page and real visitors another page"))
     if fake404:
         print(f"Lookalike {host}{path} serves a fake 404 (HTTP {status})" + (", hiding a real page" if cloaked else ""))
     return {
-        "fake404": fake404, "threats": threats,
+        "fake404": fake404, "threats": threats, "unchecked": bool(CHALLENGE_PAGE.search(page)),
         "host": host, "url": final, "status": status, "ips": ips,
         "title": re.sub(r"\s+", " ", title.group(1)).strip()[:150] if title else "",
         "markers": hits, "download_hosts": dl_hosts,
@@ -2101,6 +2114,8 @@ def tracker_entry(r, tracker):
         status = f"🟠 fake 404 (HTTP {r['status']})"
     elif r.get("farm"):
         status = "🟢 content farm"
+    elif r.get("unchecked"):
+        status = f"🟢 online, {UNCHECKED}"
     else:
         status = f"🟢 online (HTTP {r['status']})" if r.get("status") else "🟢 registered"
     parts = list(r.get("threats") or [])
