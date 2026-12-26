@@ -696,6 +696,19 @@ def run_as_root_without_prompt(*args, **kwargs) -> Optional[subprocess.Completed
     return _run_via_privileged_helper(_command, **kwargs)
 
 
+# AuthorizationExecuteWithPrivileges (security_authtrampoline) launches tools with
+# euid=0 and the caller's ruid (e.g. 501). On macOS, /bin/sh -p (bash) preserves
+# euid=0 and ignores untrusted $ENV/$BASH_ENV, but restores ruid to the caller's
+# UID via setreuid(). Tools like kmutil that move files into restricted directories
+# (/Library/KernelCollections) fail with error 71 ("You don't have permission")
+# unless ruid is also 0. When euid==0 and ruid!=0, promote via /bin/zsh -f -p
+# (whose GID=0/UID=0 assignments call setgid(0)/setuid(0)) and clear user TMPDIR.
+_AUTH_SERVICES_PROMOTE = (
+    'if [ "$(/usr/bin/id -u)" -eq 0 ] && [ "$(/usr/bin/id -ru)" -ne 0 ] && [ -x /bin/zsh ]; then '
+    '/bin/zsh -f -p -c \'GID=0 2>/dev/null; UID=0; unset TMPDIR; export HOME=/var/root; exec -- "$@"\' bridgepatcher-root "$@"; '
+    'else "$@"; fi'
+)
+
 # Wrapper run as root by _run_via_authorization_services(). Constant script, the real
 # command is passed as positional parameters ("$@"), so no argument is ever re-parsed
 # by the shell. 'set -C' (noclobber) opens the result files with O_EXCL, so a file or
@@ -703,7 +716,7 @@ def run_as_root_without_prompt(*args, **kwargs) -> Optional[subprocess.Completed
 # root write through it.
 _AUTH_SERVICES_WRAPPER = (
     'set -C; out="$1"; err="$2"; st="$3"; shift 3; '
-    '"$@" <"/dev/null" >"$out" 2>"$err"; rc=$?; '
+    f'( {_AUTH_SERVICES_PROMOTE} ) <"/dev/null" >"$out" 2>"$err"; rc=$?; '
     'printf "%s\\n" "$rc" >"$st"'
 )
 
@@ -721,7 +734,7 @@ _AUTH_SERVICES_SEQUENCE_WRAPPER = (
     'i=0; while [ "$i" -lt "$n" ]; do set -- "$@" "$1"; shift; i=$((i + 1)); done; '
     'shift "$drop"; '
     'fi; '
-    '"$@" ) <"/dev/null" >"$dir/stdout.$idx" 2>"$dir/stderr.$idx"; '
+    f'{_AUTH_SERVICES_PROMOTE} ) <"/dev/null" >"$dir/stdout.$idx" 2>"$dir/stderr.$idx"; '
     'rc=$?; '
     'if [ "$rc" -ne 0 ]; then break; fi; '
     'shift "$n"; idx=$((idx + 1)); '
@@ -783,9 +796,12 @@ def _run_via_authorization_services(command: list, timeout: Optional[float] = No
     status_path = os.path.join(work_dir, "status")
     try:
         reason = kwargs.get("reason", "BridgePatcher needs your administrative permission")
+        # Pass -p (privileged mode) so macOS /bin/sh preserves euid=0 and ignores
+        # untrusted $ENV/$BASH_ENV; _AUTH_SERVICES_PROMOTE inside the wrapper handles
+        # ruid/rgid promotion via /bin/zsh -f -p.
         launch = utilities.get_admin_permission(
             action="/bin/sh",
-            args=["-c", _AUTH_SERVICES_WRAPPER, "bridgepatcher-elevated", out_path, err_path, status_path] + command,
+            args=["-p", "-c", _AUTH_SERVICES_WRAPPER, "bridgepatcher-elevated", out_path, err_path, status_path] + command,
             reason=reason,
         )
         if launch.returncode != 0:
@@ -846,7 +862,9 @@ def _run_sequence_via_authorization_services(commands: list, timeout: Optional[f
     status_path = os.path.join(work_dir, "status")
     try:
         reason = kwargs.get("reason", "BridgePatcher needs your administrative permission")
-        wrapper_args = ["-c", _AUTH_SERVICES_SEQUENCE_WRAPPER, "bridgepatcher-elevated", work_dir, status_path]
+        # Pass -p (privileged mode) to preserve euid=0 and ignore $ENV/$BASH_ENV;
+        # _AUTH_SERVICES_PROMOTE inside the wrapper promotes ruid/rgid to 0.
+        wrapper_args = ["-p", "-c", _AUTH_SERVICES_SEQUENCE_WRAPPER, "bridgepatcher-elevated", work_dir, status_path]
         for cmd in normalized_commands:
             wrapper_args.append(str(len(cmd)))
             wrapper_args.extend(cmd)
