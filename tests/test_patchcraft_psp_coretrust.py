@@ -74,11 +74,22 @@ class TestPatcherSupportPkgData(unittest.TestCase):
 
 class TestCheckCoreTrustAnchorLoaded(unittest.TestCase):
     def test_anchor_present(self) -> None:
-        payload = plistlib.dumps([{"LoadedAnchors": ["dev.patchcraft.root-ca"]}])
+        payload = plistlib.dumps([{"CoreTrustHooked": True, "LoadedAnchors": ["dev.patchcraft.root-ca"]}])
         proc = types.SimpleNamespace(returncode=0, stdout=payload)
         with mock.patch.object(utilities.subprocess, "run", return_value=proc):
             self.assertTrue(utilities.check_coretrust_anchor_loaded("dev.patchcraft.root-ca"))
             self.assertFalse(utilities.check_coretrust_anchor_loaded("other.anchor"))
+
+    def test_anchor_requires_coretrust_hooked(self) -> None:
+        for entry in (
+            {"CoreTrustHooked": False, "LoadedAnchors": ["dev.patchcraft.root-ca"]},
+            {"LoadedAnchors": ["dev.patchcraft.root-ca"]},
+            {"CoreTrustHooked": 1, "LoadedAnchors": ["dev.patchcraft.root-ca"]},
+            {"CoreTrustHooked": "true", "LoadedAnchors": ["dev.patchcraft.root-ca"]},
+        ):
+            proc = types.SimpleNamespace(returncode=0, stdout=plistlib.dumps([entry]))
+            with mock.patch.object(utilities.subprocess, "run", return_value=proc):
+                self.assertFalse(utilities.check_coretrust_anchor_loaded("dev.patchcraft.root-ca"))
 
     def test_anchor_missing_or_errors(self) -> None:
         self.assertFalse(utilities.check_coretrust_anchor_loaded(""))
@@ -86,7 +97,10 @@ class TestCheckCoreTrustAnchorLoaded(unittest.TestCase):
             types.SimpleNamespace(returncode=1, stdout=b""),
             types.SimpleNamespace(returncode=0, stdout=b""),
             types.SimpleNamespace(returncode=0, stdout=b"not-a-plist"),
-            types.SimpleNamespace(returncode=0, stdout=plistlib.dumps([{"LoadedAnchors": []}])),
+            types.SimpleNamespace(
+                returncode=0,
+                stdout=plistlib.dumps([{"CoreTrustHooked": True, "LoadedAnchors": []}]),
+            ),
         ):
             with mock.patch.object(utilities.subprocess, "run", return_value=proc):
                 self.assertFalse(utilities.check_coretrust_anchor_loaded("dev.patchcraft.root-ca"))

@@ -559,7 +559,7 @@ def check_kext_loaded(bundle_id: str) -> str:
 
 def check_coretrust_anchor_loaded(anchor_id: str) -> bool:
     """
-    Check if CoreTrustAnchor.kext has registered the given anchor ID in IORegistry.
+    Check if CoreTrustAnchor.kext hooked CoreTrust and registered the given anchor ID in IORegistry.
     """
     if not anchor_id:
         return False
@@ -583,7 +583,7 @@ def check_coretrust_anchor_loaded(anchor_id: str) -> bool:
         if not isinstance(entry, dict):
             continue
         loaded = entry.get("LoadedAnchors")
-        if isinstance(loaded, list) and anchor_id in loaded:
+        if entry.get("CoreTrustHooked") is True and isinstance(loaded, list) and anchor_id in loaded:
             return True
     return False
 
