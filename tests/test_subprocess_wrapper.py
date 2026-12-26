@@ -15,6 +15,7 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_WRAPPER_FILE = REPO_ROOT / "bridgepatcher" / "support" / "subprocess_wrapper.py"
+UTILITIES_FILE = REPO_ROOT / "bridgepatcher" / "support" / "utilities.py"
 
 # Keep anonymous XPC test server blocks alive for the lifetime of the test process:
 # _NSConcreteGlobalBlock literals passed to libxpc must never be freed while peer or
@@ -52,6 +53,64 @@ def _load_subprocess_wrapper_standalone():
     sys.modules[mod_name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _load_utilities_standalone():
+    """Load utilities.py without requiring macOS-only or third-party packages."""
+    pkg_name = "_bp_test_util_pkg"
+    sup_name = f"{pkg_name}.support"
+    mod_name = f"{sup_name}.utilities"
+
+    stub_names = (
+        pkg_name,
+        sup_name,
+        f"{pkg_name}.constants",
+        f"{pkg_name}.detections",
+        f"{pkg_name}.detections.ioreg",
+        f"{pkg_name}.datasets",
+        f"{pkg_name}.datasets.sip_data",
+        f"{pkg_name}.datasets.model_array",
+    )
+    saved = {name: sys.modules.get(name) for name in stub_names + ("py_sip_xnu",)}
+
+    pkg_mod = types.ModuleType(pkg_name)
+    pkg_mod.__path__ = [str(REPO_ROOT / "bridgepatcher")]
+    sup_mod = types.ModuleType(sup_name)
+    sup_mod.__path__ = [str(REPO_ROOT / "bridgepatcher" / "support")]
+    constants_mod = types.ModuleType(f"{pkg_name}.constants")
+    detections_mod = types.ModuleType(f"{pkg_name}.detections")
+    ioreg_mod = types.ModuleType(f"{pkg_name}.detections.ioreg")
+    datasets_mod = types.ModuleType(f"{pkg_name}.datasets")
+    sip_data_mod = types.ModuleType(f"{pkg_name}.datasets.sip_data")
+    model_array_mod = types.ModuleType(f"{pkg_name}.datasets.model_array")
+
+    pkg_mod.constants = constants_mod
+    pkg_mod.detections = detections_mod
+    detections_mod.ioreg = ioreg_mod
+    pkg_mod.datasets = datasets_mod
+    datasets_mod.sip_data = sip_data_mod
+    datasets_mod.model_array = model_array_mod
+
+    sys.modules[pkg_name] = pkg_mod
+    sys.modules[sup_name] = sup_mod
+    sys.modules[f"{pkg_name}.constants"] = constants_mod
+    sys.modules[f"{pkg_name}.detections"] = detections_mod
+    sys.modules[f"{pkg_name}.detections.ioreg"] = ioreg_mod
+    sys.modules[f"{pkg_name}.datasets"] = datasets_mod
+    sys.modules[f"{pkg_name}.datasets.sip_data"] = sip_data_mod
+    sys.modules[f"{pkg_name}.datasets.model_array"] = model_array_mod
+    if "py_sip_xnu" not in sys.modules:
+        sys.modules["py_sip_xnu"] = types.ModuleType("py_sip_xnu")
+
+    try:
+        spec = importlib.util.spec_from_file_location(mod_name, UTILITIES_FILE)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        if saved["py_sip_xnu"] is None:
+            sys.modules.pop("py_sip_xnu", None)
 
 
 class _BytesPathLike(os.PathLike):
@@ -366,6 +425,146 @@ class TestRunSequenceAsRootWithAppTcc(unittest.TestCase):
                 self.sw.run_sequence_as_root_with_app_tcc([["/bin/echo", "hi"]], timeout=float("nan"))
             with self.assertRaises(subprocess.TimeoutExpired):
                 self.sw.run_sequence_as_root_with_app_tcc([["/bin/echo", "hi"]], timeout=0)
+
+    def test_auth_services_wrappers_pass_privileged_sh_flag_and_promote_ruid(self) -> None:
+        captured_calls = []
+
+        def _capture_and_exec(action, args=None, reason=None):
+            captured_calls.append((action, list(args or []), reason))
+            return self._exec_as_local_shell(action, args=args, reason=reason)
+
+        with (
+            mock.patch.object(self.sw.os, "geteuid", return_value=501),
+            mock.patch.object(self.sw.utilities, "get_admin_permission", side_effect=_capture_and_exec),
+        ):
+            single = self.sw._run_via_authorization_services(
+                ["/usr/bin/printf", "%s|%s", "-n", "$HOME `id`"],
+                capture_output=True,
+                text=True,
+            )
+            seq = self.sw._run_sequence_via_authorization_services(
+                [["/usr/bin/printf", "step1"], ["/usr/bin/printf", "step2:%s", "-n"]],
+                capture_output=True,
+                text=True,
+            )
+
+        self.assertEqual(single.returncode, 0)
+        self.assertEqual(single.stdout, "-n|$HOME `id`")
+        self.assertEqual(seq.returncode, 0)
+        self.assertEqual(seq.stdout, "step2:-n")
+
+        self.assertEqual(len(captured_calls), 2)
+        for action, sh_args, _reason in captured_calls:
+            self.assertEqual(action, "/bin/sh")
+            self.assertEqual(sh_args[:2], ["-p", "-c"])
+            self.assertIn("/bin/zsh -f -p -c", sh_args[2])
+            self.assertIn("GID=0", sh_args[2])
+            self.assertIn("UID=0", sh_args[2])
+            self.assertIn("unset TMPDIR", sh_args[2])
+
+
+class TestAuthorizationRefReuse(unittest.TestCase):
+    def setUp(self) -> None:
+        self.util = _load_utilities_standalone()
+
+    def tearDown(self) -> None:
+        self.util._cached_auth_ref = None
+        self.util._auth_ref_atexit_registered = False
+
+    def _make_fake_security(self, *, copy_statuses=None, exec_statuses=None):
+        copy_iter = iter(copy_statuses if copy_statuses is not None else [0, 0, 0, 0])
+        exec_iter = iter(exec_statuses if exec_statuses is not None else [0, 0, 0, 0])
+        next_handle = [0x1000]
+        events = []
+
+        class FakeSecurity:
+            def AuthorizationCreate(self, _rights, _env, _flags, ref_ptr):
+                handle = next_handle[0]
+                next_handle[0] += 0x10
+                ref_ptr._obj.value = handle
+                events.append(("create", handle))
+                return 0
+
+            def AuthorizationCopyRights(self, ref, _rights, _env, _flags, _out):
+                status = next(copy_iter, 0)
+                events.append(("copy", ref.value, status))
+                return status
+
+            def AuthorizationExecuteWithPrivileges(self, ref, action, _flags, _argv, _pipe):
+                status = next(exec_iter, 0)
+                events.append(("exec", ref.value, action, status))
+                return status
+
+            def AuthorizationFree(self, ref, flags):
+                events.append(("free", ref.value, flags))
+                return 0
+
+        return FakeSecurity(), events
+
+    def test_reuses_single_auth_ref_and_releases_on_atexit(self) -> None:
+        fake_sec, events = self._make_fake_security()
+        with (
+            mock.patch.object(self.util, "_authorization_services", return_value=fake_sec),
+            mock.patch.object(self.util.atexit, "register") as m_atexit,
+        ):
+            r1 = self.util.get_admin_permission("/bin/echo", ["one"], reason="Test 1")
+            r2 = self.util.get_admin_permission("/bin/echo", ["two"], reason="Test 2")
+            self.assertEqual(r1.returncode, 0)
+            self.assertEqual(r2.returncode, 0)
+            m_atexit.assert_called_once_with(self.util.release_admin_permission)
+
+            creates = [e for e in events if e[0] == "create"]
+            frees = [e for e in events if e[0] == "free"]
+            copies = [e for e in events if e[0] == "copy"]
+            execs = [e for e in events if e[0] == "exec"]
+            self.assertEqual(len(creates), 1)
+            self.assertEqual(len(frees), 0)
+            self.assertEqual([e[1] for e in copies], [0x1000, 0x1000])
+            self.assertEqual([e[1] for e in execs], [0x1000, 0x1000])
+
+            self.util.release_admin_permission()
+            self.assertIsNone(self.util._cached_auth_ref)
+            self.assertEqual(
+                [e for e in events if e[0] == "free"],
+                [("free", 0x1000, self.util._kAuthorizationFlagDestroyRights)],
+            )
+
+    def test_recovers_from_invalid_ref_on_copy_rights(self) -> None:
+        fake_sec, events = self._make_fake_security(
+            copy_statuses=[0, self.util._errAuthorizationInvalidRef, 0],
+            exec_statuses=[0, 0],
+        )
+        with (
+            mock.patch.object(self.util, "_authorization_services", return_value=fake_sec),
+            mock.patch.object(self.util.atexit, "register"),
+        ):
+            r1 = self.util.get_admin_permission("/bin/echo", ["first"])
+            r2 = self.util.get_admin_permission("/bin/echo", ["second"])
+
+        self.assertEqual(r1.returncode, 0)
+        self.assertEqual(r2.returncode, 0)
+        self.assertEqual([e for e in events if e[0] == "create"], [("create", 0x1000), ("create", 0x1010)])
+        self.assertEqual([e for e in events if e[0] == "free"], [("free", 0x1000, 0)])
+        self.assertEqual([e[1] for e in events if e[0] == "exec"], [0x1000, 0x1010])
+
+    def test_cancel_keeps_clean_result_and_non_cancel_error_drops_ref(self) -> None:
+        fake_sec, events = self._make_fake_security(
+            copy_statuses=[self.util._errAuthorizationCanceled, -60005],
+        )
+        with (
+            mock.patch.object(self.util, "_authorization_services", return_value=fake_sec),
+            mock.patch.object(self.util.atexit, "register"),
+        ):
+            r_cancel = self.util.get_admin_permission("/bin/echo", ["cancel"])
+            self.assertEqual(r_cancel.returncode, 1)
+            self.assertEqual(r_cancel.stdout, "User canceled the request")
+            self.assertIsNotNone(self.util._cached_auth_ref)
+
+            r_denied = self.util.get_admin_permission("/bin/echo", ["denied"])
+            self.assertEqual(r_denied.returncode, 2)
+            self.assertIn("-60005", r_denied.stderr)
+            self.assertIsNone(self.util._cached_auth_ref)
+            self.assertEqual([e for e in events if e[0] == "free"], [("free", 0x1000, 0)])
 
 
 class TestPrivilegedHelperRefusalAndTimeoutSemantics(unittest.TestCase):

@@ -648,6 +648,137 @@ class TestPayloadMountGuards(unittest.TestCase):
             mock_mount.assert_not_called()
 
 
+class TestAutoOpenCoreOnDiskGuard(unittest.TestCase):
+    def _make_constants(self, tmp: Path, *, booted="4.0.0.2018000", running="4.0.0.2021000"):
+        mount_root = tmp / "mounted"
+        (mount_root / "payloads" / "Kexts").mkdir(parents=True, exist_ok=True)
+        return types.SimpleNamespace(
+            wxpython_variant=True,
+            launcher_script=None,
+            original_path=tmp / "BridgePatcher.app" / "Contents" / "Frameworks",
+            current_path=mount_root,
+            payload_path=mount_root / "payloads",
+            payload_kexts_path=mount_root / "payloads" / "Kexts",
+            opencore_release_folder=tmp / "oc_release",
+            app_icon_path=tmp / "icon.icns",
+            computer=types.SimpleNamespace(real_model="MacBookPro11,3", booted_patcher_version=booted),
+            booted_oc_disk="disk0s1",
+            patcher_version=running,
+            special_build=False,
+            custom_model=None,
+            host_is_hackintosh=False,
+            detected_os=25,
+        )
+
+    def test_installed_opencore_version_parses_config_and_unmounts_only_when_mounted_here(self):
+        au = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.auto_update")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            efi_mnt = root / "efi"
+            (efi_mnt / "EFI" / "OC").mkdir(parents=True)
+            (efi_mnt / "EFI" / "OC" / "config.plist").write_bytes(
+                plistlib.dumps({"#Revision": {"Build-Version": "4.0.0.2021000 - 2026-12-25"}})
+            )
+            updater = au.AutomaticUpdates.__new__(au.AutomaticUpdates)
+            updater.constants = self._make_constants(root)
+
+            # Case 1: unmounted initially -> mounts and unmounts cleanly
+            ok = subprocess.CompletedProcess(args=["diskutil"], returncode=0, stdout=b"", stderr=b"")
+            with mock.patch.object(updater, "_diskutil_info", side_effect=[{}, {"MountPoint": str(efi_mnt)}]), \
+                 mock.patch.object(au.subprocess_wrapper, "run_as_root", return_value=ok) as mock_root:
+                ver = updater._installed_opencore_version("disk0s1")
+            self.assertEqual(ver, "4.0.0.2021000")
+            self.assertEqual(mock_root.call_count, 2)
+            self.assertEqual(mock_root.call_args_list[0].args[0], ["/usr/sbin/diskutil", "mount", "disk0s1"])
+            self.assertEqual(mock_root.call_args_list[1].args[0], ["/usr/sbin/diskutil", "umount", "disk0s1"])
+
+            # Case 2: already mounted -> does not mount or unmount
+            with mock.patch.object(updater, "_diskutil_info", return_value={"MountPoint": str(efi_mnt)}), \
+                 mock.patch.object(au.subprocess_wrapper, "run_as_root") as mock_root_already:
+                ver_already = updater._installed_opencore_version("disk0s1")
+            self.assertEqual(ver_already, "4.0.0.2021000")
+            mock_root_already.assert_not_called()
+
+    def test_update_opencore_skips_when_same_or_newer_version_already_on_disk(self):
+        au = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.auto_update")
+        for on_disk in ("4.0.0.2021000", "4.0.0.2022000"):
+            with tempfile.TemporaryDirectory() as tmp:
+                c = self._make_constants(Path(tmp), booted="4.0.0.2018000", running="4.0.0.2021000")
+                updater = au.AutomaticUpdates.__new__(au.AutomaticUpdates)
+                updater.constants = c
+                updater.opencore_error = ""
+                updater.opencore_failed = False
+                updater._opencore_already_on_disk = False
+
+                done_thread = mock.MagicMock()
+                done_thread.is_alive.return_value = False
+
+                with mock.patch.object(au, "auto_opencore_updates_enabled", return_value=True), \
+                     mock.patch.object(au.global_settings, "GlobalEnviromentSettings") as mock_settings, \
+                     mock.patch("bridgepatcher.wx_gui.gui_support.CheckProperties") as mock_props, \
+                     mock.patch.object(au.reroute_payloads, "ensure_payloads_mounted", return_value=done_thread), \
+                     mock.patch.object(updater, "_installed_opencore_version", return_value=on_disk), \
+                     mock.patch("bridgepatcher.efi_builder.build.BuildOpenCore") as mock_build, \
+                     mock.patch("bridgepatcher.support.install.tui_disk_installation") as mock_install:
+                    mock_settings.return_value.read_property.return_value = None
+                    mock_props.return_value.host_can_build.return_value = True
+                    result = updater.update_opencore()
+
+                self.assertFalse(result)
+                self.assertFalse(updater.opencore_failed)
+                self.assertEqual(updater.opencore_error, "")
+                self.assertTrue(updater.opencore_ready())
+                mock_build.assert_not_called()
+                mock_install.assert_not_called()
+
+    def test_update_opencore_proceeds_when_on_disk_version_is_older(self):
+        au = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.auto_update")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            c = self._make_constants(root, booted="4.0.0.2018000", running="4.0.0.2021000")
+            (c.opencore_release_folder / "EFI" / "OC").mkdir(parents=True)
+            updater = au.AutomaticUpdates.__new__(au.AutomaticUpdates)
+            updater.constants = c
+            updater.opencore_error = ""
+            updater.opencore_failed = False
+            updater._opencore_already_on_disk = False
+
+            done_thread = mock.MagicMock()
+            done_thread.is_alive.return_value = False
+
+            with mock.patch.object(au, "auto_opencore_updates_enabled", return_value=True), \
+                 mock.patch.object(au.global_settings, "GlobalEnviromentSettings") as mock_settings, \
+                 mock.patch("bridgepatcher.wx_gui.gui_support.CheckProperties") as mock_props, \
+                 mock.patch.object(au.reroute_payloads, "ensure_payloads_mounted", return_value=done_thread), \
+                 mock.patch.object(updater, "_installed_opencore_version", return_value="4.0.0.2018000"), \
+                 mock.patch("bridgepatcher.efi_builder.build.BuildOpenCore") as mock_build, \
+                 mock.patch("bridgepatcher.support.install.tui_disk_installation") as mock_install, \
+                 mock.patch.object(au.threading, "Thread") as mock_thread:
+                mock_settings.return_value.read_property.return_value = None
+                mock_props.return_value.host_can_build.return_value = True
+                mock_install.return_value.install_opencore.return_value = True
+                result = updater.update_opencore()
+
+            self.assertTrue(result)
+            mock_build.assert_called_once_with("MacBookPro11,3", c)
+            mock_install.return_value.install_opencore.assert_called_once_with("disk0s1")
+            mock_thread.return_value.start.assert_called_once()
+
+    def test_start_auto_patch_suppresses_outdated_prompt_when_opencore_already_on_disk(self):
+        start_mod = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.start")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = self._make_constants(Path(tmp), booted="4.0.0.2018000", running="4.0.0.2021000")
+            auto_patch = start_mod.StartAutomaticPatching(c)
+            auto_patch._opencore_ready = True
+
+            with mock.patch.object(start_mod.global_settings, "GlobalEnviromentSettings") as mock_settings, \
+                 mock.patch.object(auto_patch, "_show_confirm_dialog") as mock_dialog:
+                mock_settings.return_value.read_property.return_value = None
+                self.assertTrue(auto_patch._determine_if_versions_match())
+
+            mock_dialog.assert_not_called()
+
+
 class TestLauncherNonInteractiveCrashExit(unittest.TestCase):
     def test_launcher_exits_3_without_eof_error_when_stdin_closed(self):
         # Execute the entry script with a stubbed bridgepatcher.main that raises

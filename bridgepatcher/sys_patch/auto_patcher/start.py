@@ -60,6 +60,9 @@ class StartAutomaticPatching:
         # The old root patches are already reverted and the next boot needs the new OpenCore:
         # the outdated OpenCore prompt must be shown
         self._opencore_required: bool = False
+        # Whether AutomaticUpdates confirmed this build's (or a newer) OpenCore is
+        # already installed on the target EFI waiting for a reboot
+        self._opencore_ready: bool = False
 
 
     def start_auto_patch(self):
@@ -127,6 +130,7 @@ class StartAutomaticPatching:
                     f"OpenCore could not be updated automatically: {automatic.opencore_error}. See the log for details."
                 )
         self._opencore_error = automatic.opencore_error
+        self._opencore_ready = automatic.opencore_ready()
 
         if root_patch_update == RootPatchUpdate.STAGED:
             # After the OpenCore update: "Restart Now" restarts right away
@@ -471,9 +475,10 @@ class StartAutomaticPatching:
             logging.info("- Versions match")
             return True
 
-        # Installed automatically already (auto_update.py), the restart that boots it is pending
-        if global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version:
-            logging.info("- OpenCore of this build was installed automatically, waiting for a restart")
+        # Installed automatically already (auto_update.py) or already on the target EFI
+        # waiting for a reboot (e.g. a manually installed build of the same or newer version)
+        if getattr(self, "_opencore_ready", False) or global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version:
+            logging.info("- OpenCore of this build (or newer) is already installed, waiting for a restart")
             return True
 
         if self.constants.special_build is True and self._opencore_required is False:
