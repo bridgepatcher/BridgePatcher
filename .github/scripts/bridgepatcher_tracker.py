@@ -98,12 +98,16 @@ def name_rule(project, way_off):
 # In the Status column of a website that only showed the scan a bot check (typosquat_sites.CHALLENGE_PAGE)
 UNCHECKED = "❔ content not checked (it shows scanners a bot check)"
 
+# In the Status column of a website that leads to another one (typosquat_sites.about_target())
+REDIRECTS = "↪️ redirects to"
+
 
 def name_only(entry):
     """What the Status column of a repository or website adds when only its name is the problem: it's online and
-    isn't malicious. Not for one whose content couldn't be checked: nobody knows whether its name is all."""
+    isn't malicious. Not for one whose content couldn't be checked: nobody knows whether its name is all.
+    Nor for one that redirects: where it leads is what's to know about it."""
     status = status_of(entry)
-    if not status.startswith("🟢") or "⛔" in status or UNCHECKED in status:
+    if not status.startswith("🟢") or "⛔" in status or UNCHECKED in status or REDIRECTS in status:
         return ""
     scan = entry.get("malware_scan")
     return " · " + ("no malware found, " if scan and not scan.get("reason") else "") + "listed for its name"
