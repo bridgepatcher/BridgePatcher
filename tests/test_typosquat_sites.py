@@ -1,6 +1,8 @@
+import http.server
 import importlib.util
 import os
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -129,6 +131,67 @@ class TestMalvertisingDetection(unittest.TestCase):
         ):
             threats = self.ts.site_threats(page, "https://app.example.com/")
         self.assertEqual(threats, [])
+
+
+class TestBotCheckPage(unittest.TestCase):
+    CHECK = "<html><head><title>One moment, please...</title></head><body>example patcher</body></html>"
+
+    def setUp(self) -> None:
+        self.ts = _load_typosquat_sites()
+
+    def _serve(self, body):
+        """A real HTTP answer (status 200) from a local server; returns its URL."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(body(self.headers.get("User-Agent", "")).encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/"
+
+    def test_bot_check_with_http_200_counts_as_blocked(self) -> None:
+        with mock.patch.object(self.ts, "_fetch_tls", return_value=None) as tls:
+            status, _final, page = self.ts.fetch(self._serve(lambda agent: self.CHECK))
+        self.assertEqual((status, page), (200, self.CHECK))
+        self.assertIn("bot check", self.ts.NO_ANSWER["127.0.0.1"])
+        tls.assert_called_once()
+
+    def test_another_user_agent_gets_past_the_bot_check(self) -> None:
+        real = "<title>The real site</title>"
+        page = self.ts.fetch(self._serve(lambda agent: self.CHECK if agent == self.ts.UA else real))[2]
+        self.assertEqual(page, real)
+        self.assertNotIn("127.0.0.1", self.ts.NO_ANSWER)
+
+    def _status(self, page):
+        import bridgepatcher_tracker
+        host = "examplepatcher.example"
+        with (
+            mock.patch.object(self.ts, "resolve", return_value=["192.0.2.1"]),
+            mock.patch.object(self.ts, "MARKERS", ["example patcher"]),
+            mock.patch.object(self.ts, "nameservers", return_value=()),
+            mock.patch.object(self.ts, "fetch", return_value=(200, f"https://{host}/", page)),
+        ):
+            result = self.ts.inspect(host, "/")
+        entry = self.ts.tracker_entry(result, mock.Mock(entry=mock.Mock(return_value={"report": "x"})))[2]
+        return entry["status"], bridgepatcher_tracker.name_only(entry)
+
+    def test_unchecked_site_is_not_listed_for_its_name_only(self) -> None:
+        status, note = self._status(self.CHECK)
+        self.assertIn("content not checked", status)
+        self.assertEqual(note, "")
+
+    def test_page_mentioning_a_bot_check_is_still_checked(self) -> None:
+        status, note = self._status("<title>Example Patcher</title><p>One moment, please...</p>")
+        self.assertNotIn("not checked", status)
+        self.assertIn("listed for its name", note)
 
 
 if __name__ == "__main__":

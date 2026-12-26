@@ -39,6 +39,19 @@ def _load_modules():
 ts, watch = _load_modules()
 
 
+class TestCheckedStatus(unittest.TestCase):
+    def test_bot_check_page_is_shown_as_not_checked(self):
+        entry = {"status": watch.checked_status({"status": 200, "unchecked": True})}
+        self.assertIn("content not checked", entry["status"])
+        self.assertEqual(watch.name_only(entry), "")
+
+    def test_checked_site_and_malvertising_keep_their_status(self):
+        entry = {"status": watch.checked_status({"status": 200, "unchecked": False})}
+        self.assertIn("listed for its name", watch.name_only(entry))
+        threats = [ts.attack("malvertising", "risky ad network (popads.net)")]
+        self.assertIn("⛔ Malvertising", watch.checked_status({"status": 200, "threats": threats}))
+
+
 class TestParkingDetection(unittest.TestCase):
     def test_detects_sedo_inline_parking_assets(self):
         html = (
