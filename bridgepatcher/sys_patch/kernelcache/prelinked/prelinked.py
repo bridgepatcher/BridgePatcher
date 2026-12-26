@@ -32,14 +32,14 @@ class PrelinkedKernel(BaseKernelCache):
         subprocess_wrapper.run_as_root_and_verify(["/usr/sbin/kcditto"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
-    def rebuild(self) -> None:
+    def rebuild(self) -> bool:
         logging.info("- Rebuilding Prelinked Kernel")
         result = subprocess_wrapper.run_as_root(self._kextcache_arguments(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         # kextcache notes:
         # - kextcache always returns 0, even if it fails
         # - Check the output for 'KernelCache ID' to see if the cache was successfully rebuilt
-        if "KernelCache ID" not in result.stdout.decode():
+        if "KernelCache ID" not in (result.stdout or b"").decode("utf-8", errors="replace"):
             subprocess_wrapper.log(result)
             return False
 

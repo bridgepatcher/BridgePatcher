@@ -32,13 +32,14 @@ class KernelDebugKitMerge:
             return False
 
         try:
-            manifest = plistlib.load(open(manifest_path, "rb"))
+            with open(manifest_path, "rb") as f:
+                manifest = plistlib.load(f)
             if "Kernel Debug Kit Used" not in manifest:
                 return False
             if manifest["Kernel Debug Kit Used"] == str(kdk_path):
                 logging.info("- Matching KDK determined to already be merged, skipping")
                 return True
-        except:
+        except Exception:
             pass
 
         return False
@@ -53,24 +54,31 @@ class KernelDebugKitMerge:
             return
 
         logging.info("- Backing up IOHIDEventDriver CodeSignature")
-        subprocess_wrapper.run_as_root(generate_copy_arguments(cs_path, f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        backup_path = Path(f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak")
+        if backup_path.exists() or backup_path.is_symlink():
+            subprocess_wrapper.run_as_root_and_verify(["/bin/rm", "-rf", str(backup_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess_wrapper.run_as_root_and_verify(generate_copy_arguments(str(cs_path), str(backup_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
     def _restore_hid_cs(self) -> None:
         """
         Restore IOHIDEventDriver CodeSignature
         """
-        if not Path(f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak").exists():
+        backup_path = Path(f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak")
+        if not backup_path.exists():
             return
 
         logging.info("- Restoring IOHIDEventDriver CodeSignature")
         cs_path = Path(self.mount_location) / Path("System/Library/Extensions/IOHIDFamily.kext/Contents/PlugIns/IOHIDEventDriver.kext/Contents/_CodeSignature")
-        if not cs_path.exists():
-            logging.info("  - CodeSignature folder missing, creating")
-            subprocess_wrapper.run_as_root(["/bin/mkdir", "-p", cs_path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # Remove any existing _CodeSignature before copying: BSD cp -R copies the
+        # backup directory inside an existing target instead of replacing it.
+        if cs_path.exists() or cs_path.is_symlink():
+            subprocess_wrapper.run_as_root_and_verify(["/bin/rm", "-rf", str(cs_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if not cs_path.parent.exists():
+            subprocess_wrapper.run_as_root_and_verify(["/bin/mkdir", "-p", str(cs_path.parent)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-        subprocess_wrapper.run_as_root(generate_copy_arguments(f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak", cs_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        subprocess_wrapper.run_as_root(["/bin/rm", "-rf", f"{self.constants.payload_path}/IOHIDEventDriver_CodeSignature.bak"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess_wrapper.run_as_root_and_verify(generate_copy_arguments(str(backup_path), str(cs_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess_wrapper.run_as_root(["/bin/rm", "-rf", str(backup_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
     def _merge_kdk(self, kdk_path: str) -> None:
@@ -78,12 +86,17 @@ class KernelDebugKitMerge:
         Merge Kernel Debug Kit (KDK) with the root volume
         """
         logging.info(f"- Merging KDK with Root Volume: {Path(kdk_path).name}")
-        subprocess_wrapper.run_as_root(
+        result = subprocess_wrapper.run_as_root(
             # Only merge '/System/Library/Extensions'
             # 'Kernels' and 'KernelSupport' is wasted space for root patching (we don't care above dev kernels)
             ["/usr/bin/rsync", "-r", "-i", "-a", f"{kdk_path}/System/Library/Extensions/", f"{self.mount_location}/System/Library/Extensions"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT
         )
+
+        if result.returncode != 0:
+            logging.error(f"- Failed to merge KDK with Root Volume (rsync exit {result.returncode})")
+            subprocess_wrapper.log(result)
+            raise Exception(f"Failed to merge KDK with Root Volume (rsync exit {result.returncode})")
 
         if not (Path(self.mount_location) / Path("System/Library/Extensions/System.kext/PlugIns/Libkern.kext/Libkern")).exists():
             logging.info("- Failed to merge KDK with Root Volume")
@@ -133,7 +146,9 @@ class KernelDebugKitMerge:
                 logging.info(f"KDK checksum validation failed: {kdk_obj.error_msg}")
                 raise Exception(f"KDK checksum validation failed: {kdk_obj.error_msg}")
 
-            kdk_handler.KernelDebugKitUtilities().install_kdk_dmg(self.constants.kdk_download_path)
+            if kdk_handler.KernelDebugKitUtilities().install_kdk_dmg(self.constants.kdk_download_path) is False:
+                logging.info("Failed to install KDK")
+                raise Exception("Failed to install KDK")
             # re-init kdk_obj to get the new kdk_installed_path
             kdk_obj = kdk_handler.KernelDebugKitObject(self.constants, self.constants.detected_os_build, self.constants.detected_os_version)
             if kdk_obj.success is False:
