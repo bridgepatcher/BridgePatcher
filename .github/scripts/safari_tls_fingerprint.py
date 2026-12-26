@@ -48,6 +48,7 @@ DATASET = ROOT / "bridgepatcher" / "datasets" / "safari_tls_data.py"
 SAFARI_APP = "/Applications/Safari.app"
 CAPTURE_PATH = "/bridgepatcher-tls-capture"
 CAPTURE_TIMEOUT = 120
+COMMAND_TIMEOUT = 60
 
 # IANA TLS registries (names as BoringSSL / curl-impersonate expect them)
 CIPHER_SUITES = {
@@ -277,6 +278,27 @@ def _safari_version() -> str:
     return output
 
 
+def _run(step: str, command: list, required: bool = True) -> None:
+    """
+    Run a macOS command that may wait for a dialog nobody can answer on a runner
+
+    Not subprocess.run(timeout=...): it kills the command and waits for it, but sudo runs as
+    root and can't be killed from here, so it would wait forever.
+    """
+    print(f"{step}...", flush=True)
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
+    try:
+        code = process.wait(COMMAND_TIMEOUT)
+        problem = f"exit code {code}" if code else ""
+    except subprocess.TimeoutExpired:
+        problem = f"no answer within {COMMAND_TIMEOUT} seconds, probably waiting for a dialog"
+    if not problem:
+        return
+    if required:
+        raise RuntimeError(f"{step} failed: {problem}")
+    print(f"::warning::{step} failed: {problem}", flush=True)
+
+
 def capture(browser: str) -> dict:
     workdir = Path(tempfile.mkdtemp(prefix="safari-tls-"))
     ca_cert, cert, key = _make_certificates(workdir)
@@ -299,10 +321,11 @@ def capture(browser: str) -> dict:
     try:
         if browser == "safari":
             version = _safari_version()
-            subprocess.run(["/usr/bin/sudo", "/usr/bin/security", "add-trusted-cert", "-d", "-r", "trustRoot",
-                            "-k", "/Library/Keychains/System.keychain", str(ca_cert)], check=True)
+            _run("Trusting the capture's certificate authority",
+                 ["/usr/bin/sudo", "/usr/bin/security", "add-trusted-cert", "-d", "-r", "trustRoot",
+                  "-k", "/Library/Keychains/System.keychain", str(ca_cert)])
             trusted = True
-            subprocess.run(["/usr/bin/open", "-a", SAFARI_APP, url], check=True)
+            _run(f"Opening Safari {version}", ["/usr/bin/open", "-a", SAFARI_APP, url])
             os_version = platform.mac_ver()[0]
         else:
             from curl_cffi import requests as browser_tls
@@ -313,9 +336,11 @@ def capture(browser: str) -> dict:
     finally:
         listener.close()
         if browser == "safari":
-            subprocess.run(["/usr/bin/osascript", "-e", 'quit app "Safari"'], check=False)
+            # Only warnings: a cleanup problem must not lose a finished capture
+            _run("Quitting Safari", ["/usr/bin/osascript", "-e", 'quit app "Safari"'], required=False)
             if trusted:
-                subprocess.run(["/usr/bin/sudo", "/usr/bin/security", "remove-trusted-cert", "-d", str(ca_cert)], check=False)
+                _run("Removing the capture's certificate authority",
+                     ["/usr/bin/sudo", "/usr/bin/security", "remove-trusted-cert", "-d", str(ca_cert)], required=False)
         shutil.rmtree(workdir, ignore_errors=True)
 
     if "http2" not in result:
