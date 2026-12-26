@@ -271,5 +271,86 @@ class TestHostedBuilds(unittest.TestCase):
             self.assertIsNone(self.ts._download_for_scan(self.FILE, folder, 0))
 
 
+class TestRedirects(unittest.TestCase):
+    HOST = "examplepatcher.com"
+    PROJECT = "<title>Example Patcher</title><p>example patcher</p>"
+    OTHER = "<title>Shop</title><p>" + "We sell shoes. " * 60 + "</p>"
+
+    def setUp(self) -> None:
+        self.ts = _load_typosquat_sites()
+
+    def _inspect(self, answers, host=HOST, ip="8.8.8.8", registered="2026-01-01"):
+        """inspect()'s and cybersquats()'s result for host; answers: address -> (status, final address, page)."""
+        ts = self.ts
+        with (
+            mock.patch.multiple(ts, KEYWORDS=["example-patcher", "expt"], FORMER_NAMES=[], PLATFORMS=["pages.dev"],
+                                MARKERS=["example patcher"]),
+            mock.patch.object(ts, "resolve", return_value=[ip]),
+            mock.patch.object(ts, "nameservers", return_value=()),
+            mock.patch.object(ts, "rdap", return_value={"registered": registered}),
+            mock.patch.object(ts, "fetch", side_effect=lambda u, **_kw: answers.get(u, (None, u, ""))),
+            mock.patch.object(ts, "hosted_malware", return_value=[]),
+        ):
+            result = ts.inspect(host, "/")
+            return next(iter(ts.cybersquats([], [result], "2020-01-01")), None) if result else None
+
+    def _does(self, final, page, status=200):
+        result = self._inspect({f"https://{self.HOST}/": (status, final, page)})
+        return result["redirect"]["to"], result["redirect"]["does"], result["threats"]
+
+    def test_target_and_what_it_does(self) -> None:
+        self.assertEqual(self._does("https://www.shop.example/", self.OTHER)[:2],
+                         ("shop.example", "a website that doesn't name the project"))
+        self.assertEqual(self._does("https://github.com/dortania/x", self.PROJECT)[:2],
+                         ("github.com/dortania", "an official page"))
+        self.assertIn("a page about the project", self._does("https://other.example/", self.PROJECT)[1])
+        self.assertIn("couldn't be checked (HTTP 403)", self._does("https://other.example/", "no", 403)[1])
+        self.assertIn("starts a download (x.dmg)", self._does("https://other.example/x.dmg", "")[1])
+
+    def test_harmful_target_is_marked(self) -> None:
+        page = self.OTHER + '<script src="https://cdn.popads.net/a.js"></script>'
+        _to, does, threats = self._does("https://bad.example/", page)
+        self.assertIn("attacks visitors: Malvertising", does)
+        self.assertTrue(threats)
+
+    def test_ordinary_sign_in_page_is_not_called_phishing(self) -> None:
+        _to, does, threats = self._does("https://shop.example/", self.OTHER + '<input type="password">')
+        self.assertEqual(threats, [])
+        self.assertIn("asks for a password", does)
+
+    def test_redirects_done_by_the_page_itself(self) -> None:
+        for page in ('<meta http-equiv="refresh" content="0; url=https://shop.example/">',
+                     "<META content='3;URL=https://shop.example/' http-equiv=refresh>",
+                     '<script>window.location.replace("https://shop.example/")</script>'):
+            with self.subTest(page=page):
+                result = self._inspect({f"https://{self.HOST}/": (200, f"https://{self.HOST}/", page),
+                                        "https://shop.example/": (200, "https://shop.example/", self.OTHER)})
+                self.assertEqual(result["redirect"]["to"], "shop.example")
+
+    def test_no_redirect_after_a_click_into_a_private_network_or_to_a_broken_page(self) -> None:
+        home = f"https://{self.HOST}/"
+        click = self.PROJECT + "<p>" + "text " * 200 + '</p><script>b.onclick=()=>{location.href="https://shop.example/"}</script>'
+        broken = self.PROJECT + '<script>location.href="/gone"</script>'
+        private = '<meta http-equiv="refresh" content="0; url=http://intranet.example/">'
+        self.assertIsNone(self._inspect({home: (200, home, click)})["redirect"])
+        self.assertIsNone(self._inspect({home: (200, home, broken), home + "gone": (404, home + "gone", "x")})["redirect"])
+        with mock.patch.object(self.ts, "resolve", return_value=["10.0.0.1"]):
+            self.assertIsNone(self.ts.page_redirect(private, home))
+
+    def test_not_reported(self) -> None:
+        moved = (200, "https://shop.example/", self.OTHER)
+        self.assertIsNone(self._inspect({"https://expt.com/": moved}, host="expt.com"))  # a short, common name
+        self.assertIsNone(self._inspect({"https://examplepatcher.pages.dev/": moved}, host="examplepatcher.pages.dev"))
+        self.assertIsNone(self._inspect({f"https://{self.HOST}/": moved}, registered="2010-01-01"))
+        same = self._inspect({f"https://{self.HOST}/": (200, f"https://www.{self.HOST}/", self.PROJECT)})
+        self.assertIsNone(same["redirect"])
+
+    def test_tracker_shows_the_target(self) -> None:
+        result = self._inspect({f"https://{self.HOST}/": (200, "https://shop.example/", self.OTHER)})
+        entry = self.ts.tracker_entry(result, mock.Mock(entry=mock.Mock(return_value={"report": "x"})))[2]
+        self.assertIn("redirects to shop.example", entry["status"])
+        self.assertIn("redirects to shop.example: a website that doesn't name the project", entry["what"])
+
+
 if __name__ == "__main__":
     unittest.main()
