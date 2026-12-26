@@ -163,6 +163,29 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Windows NT 6.0; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows Vista 32-bit
     "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows XP
     "Mozilla/5.0 (Windows NT 5.1; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows XP
+    # The browsers still missing on Windows 8.1 back to Vista: the last version of each for that Windows
+    # Opera 36 and Yandex Browser 17.4, the last for Windows Vista
+    "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36 OPR/36.0.2130.80",  # frozen: Opera 36, Windows Vista
+    "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/57.0.2987.137 YaBrowser/17.4.1.1026 Yowser/2.5 Safari/537.36",  # frozen: Yandex Browser 17.4, Windows Vista
+    # Windows 7: IE 10
+    "Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.1; WOW64; Trident/6.0)",  # frozen: IE 10, Windows 7
+    # Edge 109 and Opera 95, the last for Windows 7, 8 and 8.1, and Yandex Browser 24.6 (from its last year
+    # on them; it dropped them at the end of 2024)
+    "Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 Edg/109.0.1518.140",  # frozen: Edge 109, Windows 7
+    "Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 OPR/95.0.0.0",  # frozen: Opera 95, Windows 7
+    "Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 YaBrowser/24.6.0.0 Safari/537.36",  # frozen: Yandex Browser 24.6, Windows 7
+    "Mozilla/5.0 (Windows NT 6.2; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 Edg/109.0.1518.140",  # frozen: Edge 109, Windows 8
+    "Mozilla/5.0 (Windows NT 6.2; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 OPR/95.0.0.0",  # frozen: Opera 95, Windows 8
+    "Mozilla/5.0 (Windows NT 6.2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 YaBrowser/24.6.0.0 Safari/537.36",  # frozen: Yandex Browser 24.6, Windows 8
+    "Mozilla/5.0 (Windows NT 6.3; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 Edg/109.0.1518.140",  # frozen: Edge 109, Windows 8.1
+    "Mozilla/5.0 (Windows NT 6.3; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 OPR/95.0.0.0",  # frozen: Opera 95, Windows 8.1
+    "Mozilla/5.0 (Windows NT 6.3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 YaBrowser/24.6.0.0 Safari/537.36",  # frozen: Yandex Browser 24.6, Windows 8.1
+    # Firefox 115 ESR on Windows 8.1, and the 32-bit browsers of Windows 8 and 8.1 not listed above
+    "Mozilla/5.0 (Windows NT 6.3; Win64; x64; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR, Windows 8.1
+    "Mozilla/5.0 (Windows NT 6.3; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR, Windows 8.1 32-bit
+    "Mozilla/5.0 (Windows NT 6.2; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR, Windows 8 32-bit
+    "Mozilla/5.0 (Windows NT 6.3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109, Windows 8.1 32-bit
+    "Mozilla/5.0 (Windows NT 6.3; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 8.1 32-bit
     # TVs. Apple TV has no browser or web view, only Apple's media player, which sends this when it loads
     # videos; Amazon Fire TV (Android TV based) is its documented Android WebView user agent; Samsung's
     # Tizen TVs, Samsung Internet for TV's documented format. (Apple Vision Pro sends macOS Safari's user
