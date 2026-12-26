@@ -200,10 +200,10 @@ class Constants:
         self.bcm570_version:           str = "1.0.2"  # CatalinaBCM5701Ethernet
         self.i210_version:             str = "1.0.0"  # CatalinaIntelI210Ethernet
         self.corecaptureelcap_version: str = "1.0.2"  # corecaptureElCap
-        self.io80211elcap_version:     str = "2.0.1"  # IO80211ElCap
+        self.io80211elcap_version:     str = "2.0.2"  # IO80211ElCap
         self.io80211legacy_version:    str = "1.0.1"  # IO80211FamilyLegacy (Ventura)
         self.ioskywalk_version:        str = "1.2.1"  # IOSkywalkFamily (Ventura)
-        self.airport_atheros_tahoe_version: str = "1.0.2"  # AirPortAtheros40-Tahoe
+        self.airport_atheros_tahoe_version: str = "1.0.3"  # AirPortAtheros40-Tahoe
         self.airport_brcmnic_tahoe_version: str = "1.0.1"  # AirPortBrcmNIC-Tahoe
         self.bigsursdxc_version:       str = "1.0.0"  # BigSurSDXC
         self.monterey_ahci_version:    str = "1.0.0"  # CatalinaAHCI
