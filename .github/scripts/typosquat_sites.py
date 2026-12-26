@@ -6,9 +6,12 @@ import base64
 import concurrent.futures as cf
 import datetime
 import email.utils
+import functools
+import hashlib
 import html
 import http.client
 import io
+import ipaddress
 import itertools
 import json
 import os
@@ -18,6 +21,7 @@ import socket
 import ssl
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -27,7 +31,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bridgepatcher_tracker import UNCHECKED, Tracker  # noqa: E402
+from bridgepatcher_tracker import REDIRECTS, UNCHECKED, Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
                              looks_like, paginate, request, skeleton, summary, variants)
 from user_agent import BROWSER_USER_AGENTS, user_agent
@@ -699,6 +703,118 @@ def unrelated_site(host):
     return not (any(SPIDER_CHECK.search(s) for s in site_scripts(page, final)) or site_threats(page, final))
 
 
+# ------------------------------------------------------------- redirects --
+# A page can also send visitors on by itself, which fetch() doesn't see: with a meta refresh, or with a
+# script. A script's only counts if it's short and on a page with hardly any text: others mostly do it after
+# a click, or only in some cases.
+MAX_REDIRECT_SCRIPT = 1500
+META_REFRESH = re.compile(r"""<meta\b(?=[^>]*\bhttp-equiv\s*=\s*["']?refresh\b)[^>]*\bcontent\s*=\s*"""
+                          r"""(?:"\s*(\d+)[^"]*?url\s*=\s*([^"]+)"|'\s*(\d+)[^']*?url\s*=\s*([^']+)')""", re.IGNORECASE)
+MAX_PAGE_REDIRECTS = 3
+MAX_REFRESH_SECONDS = 15
+
+
+def page_redirect(page, base):
+    """The address a page sends its visitors to by itself (see META_REFRESH), or None."""
+    m = META_REFRESH.search(page)
+    if m and int(m.group(1) or m.group(3)) <= MAX_REFRESH_SECONDS:
+        target = link_target((m.group(2) or m.group(4)).strip(" '\""), base)
+    elif len(page_text(page)) < SITE_MIN_TEXT and not CHALLENGE_PAGE.search(page):
+        scripts = "\n".join(s for s in re.findall(r"<script\b[^>]*>(.*?)</script\s*>", page, re.IGNORECASE | re.DOTALL)
+                            if len(s) <= MAX_REDIRECT_SCRIPT)
+        # window.open() needs a click, so it isn't a redirect
+        found = next((j for j in JS_URL.finditer(scripts) if not j.group(0).startswith("window.open")), None)
+        target = link_target(found.group(1), base) if found else None
+    else:
+        target = None
+    if not target or urllib.parse.urldefrag(target)[0] == urllib.parse.urldefrag(base)[0]:
+        return None
+    parts = urllib.parse.urlsplit(target)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    # The page chooses the address, so it must not lead into the runner's own network
+    ips = resolve(parts.hostname)
+    return target if ips and all(ipaddress.ip_address(ip).is_global for ip in ips) else None
+
+
+def follow_page_redirects(status, final, page):
+    """fetch()'s result after the redirects its page does by itself (see page_redirect())."""
+    for _ in range(MAX_PAGE_REDIRECTS):
+        target = page_redirect(page, final) if status and status < 400 else None
+        if not target:
+            break
+        there = fetch(target, error_body=True)
+        here = (urllib.parse.urlsplit(final).hostname or "").lower()
+        if not there[0] or (there[0] >= 400 and not leads_elsewhere(here, there[1])):
+            break  # a broken address on the same website: probably no redirect after all
+        status, final, page = there
+    return status, final, page
+
+
+def leads_elsewhere(host, final):
+    """Did the address host lead to another website (final: where it ended up)?"""
+    there = (urllib.parse.urlsplit(final).hostname or "").lower()
+    if platform_of(host):
+        return there != host
+    return registrable(there) != registrable(host)
+
+
+def is_official(url):
+    return describe_host(url) in OFFICIAL_DOWNLOADS and describe_host(url) != "github.com"
+
+
+def visitor_threats(host, final, page, names_project, lookalike=False):
+    """site_threats() of the page that the address host shows or leads to (final)."""
+    if not leads_elsewhere(host, final):
+        return site_threats(page, final, lookalike)
+    if is_official(final):
+        return []
+    if not page and BIN_EXT.search(urllib.parse.urlsplit(final).path):  # it leads straight to a file
+        return hosted_malware({final}, final, [], lookalike)
+    threats = site_threats(page, final, lookalike and names_project)
+    if names_project:
+        return threats
+    # Somebody else's ordinary sign-in or checkout page isn't phishing: about_target() says what it asks for
+    ordinary = tuple(ATTACKS[kind][0] for kind in ("credentials", "card"))
+    return [t for t in threats if not t.startswith(ordinary)]
+
+
+def about_target(status, final, page, names_project, threats, sale):
+    """What the website a lookalike redirects to does, in a few words for the tracker issue."""
+    path = urllib.parse.urlsplit(final).path
+    if threats:
+        does = f"attacks visitors: {', '.join(attack_names(threats))}"
+    elif is_official(final):
+        does = "an official page"
+    elif sale:
+        does = "a page that offers domains for sale or parks them"
+    elif CHALLENGE_PAGE.search(page) or (status and status >= 400):
+        does = f"couldn't be checked (HTTP {status})"
+    elif not page and BIN_EXT.search(path):
+        does = f"starts a download ({os.path.basename(path)[:60]})"
+    elif not page:
+        does = "a file or an empty page, which couldn't be checked"
+    elif names_project:
+        downloads = sorted({describe_host(u) for u in download_links(page, final)})
+        does = "a page about the project" + (f" with downloads from {', '.join(downloads[:3])}" if downloads else "")
+    else:
+        asks = [what for field, what in ((PASSWORD_FIELD, "a password"), (CARD_FIELD, "card details")) if field.search(page)]
+        does = "a website that doesn't name the project" + (f" and asks for {' and '.join(asks)}" if asks else "")
+    # Without www., which GitHub would turn into a link
+    return {"to": describe_host(final).removeprefix("www."), "does": does}
+
+
+def redirect_note(r):
+    """"redirects to <site>: <what it does>" for a checked website that leads elsewhere, else ""."""
+    redirect = r.get("redirect")
+    return f"redirects to {redirect['to']}: {redirect['does']}" if redirect else ""
+
+
+def long_name(host):
+    """Is host a domain whose name is long enough to be aimed at the project, not a short name like oclp?"""
+    return not platform_of(host) and registrable(host) == host and len(_flat(host.rpartition(".")[0])) >= SQUAT_MIN_LENGTH
+
+
 def cybersquats(hosts, results, since):
     """results (inspect()'s, for hosts), plus the domains among hosts that somebody registered under the
     project's exact name without a page about it: parked or for sale, or without any website. Domains with
@@ -711,10 +827,10 @@ def cybersquats(hosts, results, since):
             return True
         return False
 
-    results = [r for r in results if not (r.get("for_sale") and predates(r["host"]))]
+    results = [r for r in results
+               if not ((r.get("for_sale") or (r.get("redirect") and not r["markers"])) and predates(r["host"]))]
     found = {r["host"] for r in results}
-    domains = sorted(h for h in hosts if h not in found and not platform_of(h) and registrable(h) == h
-                     and len(_flat(h.rpartition(".")[0])) >= SQUAT_MIN_LENGTH and squat_type(h) == "Cybersquatting")
+    domains = sorted(h for h in hosts if h not in found and long_name(h) and squat_type(h) == "Cybersquatting")
     with cf.ThreadPoolExecutor(max_workers=16) as ex:
         servers = dict(zip(domains, ex.map(nameservers, domains)))
     failed = sum(v is None for v in servers.values())
@@ -837,7 +953,7 @@ def inspect_watched(host, path, mark, repo=None, need_marker=False, report_down=
     a page (with need_marker, only if the page names the project). While it's down (an error
     status or no response) it's only reported with report_down, once, as an offline site
     (key <address>#down); it gets its own issue (<address>#live) when it goes live."""
-    status, final, page = fetch(f"https://{host}{path}", error_body=True)
+    status, final, page = follow_page_redirects(*fetch(f"https://{host}{path}", error_body=True))
     state = watched_state(host, status, page)
     cloaked = uncloak(f"https://{host}{path}", host) if state == "fake404" else None
     if cloaked:
@@ -857,13 +973,14 @@ def inspect_watched(host, path, mark, repo=None, need_marker=False, report_down=
             "key": watch_key(host, path).replace("#live", "#down"), "label": f"{host}{path.rstrip('/')}",
         }
     low = fold(page)
-    threats = site_threats(page, final) if page else []
+    names_project = any(m in low for m in MARKERS)
+    threats = visitor_threats(host, final, page, names_project) if page else []
     if cloaked:
         threats.insert(0, attack("cloaking", "shows bots a fake 404 page and real visitors another page"))
     if threats:
         print(f"::warning::{host}{path}" + (f" ({repo})" if repo else "") + f" attacks its visitors: {'; '.join(threats)}")
         summary(f"- `{host}{path}` (watched): ⛔ {'; '.join(threats)}")
-    elif need_marker and state == "live" and not any(m in low for m in MARKERS):
+    elif need_marker and state == "live" and not names_project:
         print(f"  {host}{path} ({repo}) is up but doesn't name the project; not reported")
         return None
     if state == "fake404":
@@ -877,6 +994,7 @@ def inspect_watched(host, path, mark, repo=None, need_marker=False, report_down=
         "markers": [mark] + [m for m in MARKERS if m in low],
         "download_hosts": sorted({describe_host(u) for u in download_links(page, final)}),
         "links_official": f"github.com/{ORIGINAL}".lower() in low,
+        "redirect": about_target(status, final, page, names_project, threats, False) if leads_elsewhere(host, final) else None,
         "new_registration": False, "key": watch_key(host, path),
         "label": f"{host}{path.rstrip('/')}", "repo": repo,
     }
@@ -1141,6 +1259,7 @@ ATTACKS = {
     "exfiltration": ("Data theft over a web service", "T1567"),
     "malicious_file": ("Malware distribution", "T1204.002"),
     "malware": ("Malware distribution", "T1204.002"),
+    "altered_build": ("Altered installer (not an official build)", "T1036.005"),
     "evasion": ("Scanner evasion (encrypted download)", "T1027"),
     "fake_update": ("Fake browser update (drive-by)", "T1189"),
     "malvertising": ("Malvertising (popunder / click-hijack ads)", "T1189"),
@@ -1167,11 +1286,20 @@ def attack_names(threats):
 # ------------------------------------------------- what malware a site hosts --
 # Files a harmful site offers (its installer and executable links, and the script a ClickFix command
 # downloads) are downloaded into a private temp folder and scanned with ClamAV, which names the malware.
-# They're only read, never opened or run. At most SITE_MALWARE_SCANS sites per run, SITE_MALWARE_FILES
+# They're only read, never opened or run. A lookalike's copy of an official installer is also compared with
+# the official releases (altered_build()), as ClamAV doesn't know every tampered build. At most SITE_MALWARE_SCANS sites per run, SITE_MALWARE_FILES
 # files per site, each up to SITE_MALWARE_MAX_MB; the rest of the run goes on without them.
 SITE_MALWARE_SCANS = [int(os.environ.get("SITE_MALWARE_SCANS", "5"))]
 SITE_MALWARE_FILES = int(os.environ.get("SITE_MALWARE_FILES", "3"))
-SITE_MALWARE_MAX = int(os.environ.get("SITE_MALWARE_MAX_MB", "300")) * 1024 * 1024
+SITE_MALWARE_MAX = int(os.environ.get("SITE_MALWARE_MAX_MB", "1200")) * 1024 * 1024
+# The official installers are up to about 1 GB, so one site at a time: the runner's disk couldn't hold several
+SITE_MALWARE_LOCK = threading.Lock()
+# How many pages behind a lookalike's download links are searched for the files it hosts
+SITE_DOWNLOAD_PAGES = 3
+# The projects whose release files lookalikes copy
+OFFICIAL_BUILDS = ("dortania/OpenCore-Legacy-Patcher", "bridgepatcher/BridgePatcher")
+# How a real installer of each type starts: anything else (e.g. an error page) isn't compared
+INSTALLER_MAGIC = {".pkg": b"xar!", ".zip": b"PK\x03\x04"}
 URL_IN_COMMAND = re.compile(r"https://[^\s'\"`|;)]+", re.I)
 # ClamAV names malware Platform.Category.Family-ID-Revision (Osx.Trojan.Amos-1234-0): the category says
 # what kind it is, and well-known families say more
@@ -1213,23 +1341,93 @@ def _download_for_scan(url, folder, n):
     req = urllib.request.Request(url, headers={"User-Agent": HOST_UA.get(host, UA)})
     try:
         with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
-            size = 0
+            size, expected = 0, r.headers.get("Content-Length")
             while chunk := r.read(1024 * 1024):
                 size += len(chunk)
                 if size > SITE_MALWARE_MAX:
                     print(f"  {url}: bigger than {SITE_MALWARE_MAX // (1024 * 1024)} MB, not scanned")
                     return None
                 f.write(chunk)
+            if expected and int(expected) != size:  # urllib doesn't report a download that was cut off
+                raise ValueError(f"only {size} of {expected} bytes")
     except (OSError, http.client.HTTPException, ValueError) as e:
         print(f"  {url}: couldn't download it for the malware scan ({e})")
         return None
     return path
 
 
-def hosted_malware(page, base, scripts):
+@functools.lru_cache(maxsize=1)
+def official_files():
+    """The files of every official release (OFFICIAL_BUILDS): name -> [(size, SHA-256 or None)], as GitHub
+    lists them. None if they can't all be read: then no file is judged by them."""
+    files = {}
+    for repo in OFFICIAL_BUILDS:
+        page = 1
+        while True:
+            rels = get(f"/repos/{repo}/releases?per_page=100&page={page}")
+            if rels is None or (page == 1 and not rels):
+                print(f"::warning::Couldn't read the releases of {repo}; installers aren't compared with them")
+                return None
+            for asset in (a for rel in rels for a in rel.get("assets") or []):
+                digest = (asset.get("digest") or "").lower()
+                files.setdefault(asset["name"].lower(), []).append(
+                    (asset["size"], digest[len("sha256:"):] if digest.startswith("sha256:") else None))
+            if len(rels) < 100:
+                break
+            page += 1
+    return files
+
+
+def altered_build(path, url):
+    """Is the file at path, which a lookalike offers at url, named like an official installer without being
+    one? Returns the reason or "". Not judged: files on GitHub (a fork's own builds), ones that aren't an
+    installer, and ones as big as an official file GitHub has no checksum for (releases before mid-2025)."""
+    parts = urllib.parse.urlsplit(url)
+    name = os.path.basename(urllib.parse.unquote(parts.path))
+    magic = INSTALLER_MAGIC.get(os.path.splitext(name)[1].lower())
+    if not magic or host_in((parts.hostname or "").lower(), ("github.com", "githubusercontent.com")):
+        return ""
+    with open(path, "rb") as f:
+        if f.read(len(magic)) != magic:
+            return ""
+        f.seek(0)
+        sha256 = hashlib.file_digest(f, "sha256").hexdigest()
+    official = (official_files() or {}).get(name.lower())
+    if not official:
+        return ""
+    if any(sha256 == known for _size, known in official):
+        print(f"  {url} is identical to an official release file")
+        return ""
+    if any(known is None and size == os.path.getsize(path) for size, known in official):
+        print(f"  {url} can't be compared: GitHub has no checksum for an official file of the same size")
+        return ""
+    return f"its {name} matches no official release (SHA-256 {sha256})"
+
+
+def offered_downloads(page, base, follow=False):
+    """The download_links() of a page. With follow, also those of up to SITE_DOWNLOAD_PAGES pages of the same
+    website they lead to: many sites only link the file itself on a separate download page."""
+    links = download_links(page, base)
+    if not follow:
+        return links
+    here = urllib.parse.urldefrag(base)[0]
+    host = (urllib.parse.urlsplit(base).hostname or "").lower()
+    pages = sorted({urllib.parse.urldefrag(u)[0] for u in links
+                    if (urllib.parse.urlsplit(u).hostname or "").lower() == host
+                    and not BIN_EXT.search(urllib.parse.urlsplit(u).path)
+                    and not RISKY_EXT.search(urllib.parse.urlsplit(u).path)} - {here})
+    for url in pages[:SITE_DOWNLOAD_PAGES]:
+        _status, final, text = fetch(url)
+        if text:
+            links = links | download_links(text, final)
+    return links
+
+
+def hosted_malware(offered, base, scripts, lookalike=False):
     """The malware a harmful site hosts, as site_threats() findings: ClamAV's verdict on the files it offers
-    and the script its ClickFix command downloads. Empty when nothing is found or nothing could be scanned."""
-    urls = [u for u in download_links(page, base)
+    (offered: its download links) and the script its ClickFix command downloads, and for a lookalike, copies of
+    official installers that were altered. Empty when nothing is found or nothing could be scanned."""
+    urls = [u for u in sorted(offered)
             if (DOWNLOAD_EXT.search(u) or RISKY_EXT.search(urllib.parse.urlsplit(u).path) or BIN_EXT.search(urllib.parse.urlsplit(u).path))
             and describe_host(u).lower() not in OFFICIAL_DOWNLOADS]
     for text in scripts:
@@ -1238,10 +1436,20 @@ def hosted_malware(page, base, scripts):
             near += "\n" + _decoded_atob(near)
             urls += [u for c in SHELL_PAYLOAD.finditer(near) for u in URL_IN_COMMAND.findall(near[c.start():c.start() + 400])]
     urls = list(dict.fromkeys(urls))[:SITE_MALWARE_FILES]
-    if not urls or SITE_MALWARE_SCANS[0] <= 0:
+    if not urls:
         return []
-    SITE_MALWARE_SCANS[0] -= 1
+    with SITE_MALWARE_LOCK:
+        if SITE_MALWARE_SCANS[0] <= 0:
+            print(f"  the files of {base} weren't scanned: SITE_MALWARE_SCANS is used up")
+            return []
+        SITE_MALWARE_SCANS[0] -= 1
+        return _scan_files(urls, base, lookalike)
+
+
+def _scan_files(urls, base, lookalike):
+    """hosted_malware()'s findings in the files at urls."""
     import lookalike_malware  # only needed here; it imports release_assets
+    found, hits = [], []
     folder = tempfile.mkdtemp(prefix="site-malware-")
     try:
         names = {}
@@ -1249,16 +1457,17 @@ def hosted_malware(page, base, scripts):
             path = _download_for_scan(url, folder, n)
             if path:
                 names[os.path.basename(path)] = url
+                altered = altered_build(path, url) if lookalike else ""
+                if altered:
+                    found.append(attack("altered_build", f"{altered}, downloaded from {describe_host(url)}"))
         if not names:
             return []
         try:
             hits = lookalike_malware.clamav_findings(folder)
         except lookalike_malware.ScanError as e:
             print(f"::warning::Couldn't scan the files of {base} for malware: {e}")
-            return []
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-    found = []
     for hit in hits:
         file, _sep, signature = hit.rpartition(": ")
         source = names.get(file.split("/")[0], file)
@@ -1361,11 +1570,13 @@ def _malvertising_finding(page, base, scripts):
     return attack("malvertising", "; ".join(reasons)) if reasons else None
 
 
-def site_threats(page, base):
+def site_threats(page, base, lookalike=False):
     """What a website (page, at base) does to its visitors: ClickFix, phishing or malware, as a list of
     findings that each name the kind of attack and its MITRE ATT&CK technique (see attack()), and, for
     the malware a harmful site hosts, its kind and ClamAV's name for it (see hosted_malware()). Empty when
-    nothing is found. Nothing on the page is run: its HTML and scripts are only read."""
+    nothing is found. Nothing on the page is run: its HTML and scripts are only read. With lookalike (a site
+    that imitates the project by its address), the files on its download pages are checked too, and compared
+    with the official ones."""
     found = []
     scripts = site_scripts(page, base)
     text = page_text(page)
@@ -1402,10 +1613,11 @@ def site_threats(page, base):
         found.append(attack("obfuscation", "a script that hides what it runs (eval of encoded code)"))
     if any(CRYPTOMINER.search(t) for t in scripts + [page]):
         found.append(attack("cryptojacking", "an in-browser cryptominer"))
+    offered = offered_downloads(page, base, follow=lookalike)
     if found or any(not host_in((urllib.parse.urlsplit(u).hostname or "").lower(), ("github.com",))
-                    for u in download_links(page, base) if DOWNLOAD_EXT.search(u)):
+                    for u in offered if DOWNLOAD_EXT.search(u)):
         # What malware it hosts: only for a site that's already harmful or offers installers off GitHub
-        found += hosted_malware(page, base, scripts)
+        found += hosted_malware(offered, base, scripts, lookalike)
     return found
 
 
@@ -1498,7 +1710,10 @@ def inspect(host, path):
         plain = fetch(f"http://{host}{path}", error_body=True)
         if plain[2]:
             status, final, page = plain
-    if not page:
+    status, final, page = follow_page_redirects(status, final, page)
+    # A domain named like the project that leads elsewhere is reported wherever it leads (see about_target())
+    leads_away = bool(status) and leads_elsewhere(host, final) and long_name(host) and bool(squat_type(host))
+    if not page and not leads_away:
         return None
     # A fake 404 (the owner's own "not found" page, see is_fake_404()): the site is set up and can switch
     # to real content at any moment, or shows real visitors something else (see uncloak())
@@ -1506,20 +1721,25 @@ def inspect(host, path):
     cloaked = uncloak(final, host, need_marker=True) if fake404 else None
     if cloaked:
         _real_status, final, page, _agent = cloaked  # status stays the fake 404's, as reported
-    elif status and status >= 400 and not fake404:
+    elif status and status >= 400 and not fake404 and not leads_away:
         return None  # an ordinary error page
     low = fold(page)
     hits = [m for m in MARKERS if m in low]
+    names_project = bool(hits)
     if not hits and fake404:
         hits = ["serves a fake 404 at a lookalike address"]
     if not hits:
         former = former_name_in_host(host)
-        if not former:
+        if not former and not leads_away:
             return None  # resolves, but doesn't present itself as this project
-        hits = [f"former project name in the address ({', '.join(former)})"]
+        hits = [f"former project name in the address ({', '.join(former)})"] if former else []
+    sale = not platform_of(host) and for_sale(final, page, nameservers(registrable(host)) or ())
+    if sale and not hits:
+        return None  # cybersquats() lists it as parked or for sale
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     dl_hosts = sorted({describe_host(u) for u in download_links(page, final)})
-    threats = site_threats(page, final) + [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
+    threats = visitor_threats(host, final, page, names_project, lookalike=True)
+    threats += [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
     if cloaked:
         threats.insert(0, attack("cloaking", "shows bots a fake 404 page and real visitors another page"))
     if fake404:
@@ -1529,8 +1749,8 @@ def inspect(host, path):
         "host": host, "url": final, "status": status, "ips": ips,
         "title": re.sub(r"\s+", " ", title.group(1)).strip()[:150] if title else "",
         "markers": hits, "download_hosts": dl_hosts,
-        "links_official": f"github.com/{ORIGINAL}".lower() in low,
-        "for_sale": not platform_of(host) and for_sale(final, page, nameservers(registrable(host)) or ()),
+        "links_official": f"github.com/{ORIGINAL}".lower() in low, "for_sale": sale,
+        "redirect": about_target(status, final, page, names_project, threats, sale) if leads_elsewhere(host, final) else None,
     }
 
 
@@ -2116,9 +2336,11 @@ def tracker_entry(r, tracker):
         status = "🟢 content farm"
     elif r.get("unchecked"):
         status = f"🟢 online, {UNCHECKED}"
+    elif r.get("redirect"):
+        status = f"🟢 online, {REDIRECTS} {r['redirect']['to']}"
     else:
         status = f"🟢 online (HTTP {r['status']})" if r.get("status") else "🟢 registered"
-    parts = list(r.get("threats") or [])
+    parts = list(r.get("threats") or []) + ([redirect_note(r)] if r.get("redirect") else [])
     if r.get("markers") and r["markers"][0] == FORMER_HOST_MARK:
         parts.append("former official address of this project, no longer ours")
     if r.get("markers") and r["markers"][0] == KNOWN_SITE_MARK:

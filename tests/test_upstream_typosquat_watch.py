@@ -45,6 +45,12 @@ class TestCheckedStatus(unittest.TestCase):
         self.assertIn("content not checked", entry["status"])
         self.assertEqual(watch.name_only(entry), "")
 
+    def test_redirect_is_shown_instead_of_its_name(self):
+        redirect = {"to": "shop.example", "does": "a website that doesn't name the project"}
+        entry = {"status": watch.checked_status({"status": 200, "redirect": redirect})}
+        self.assertIn("redirects to shop.example", entry["status"])
+        self.assertEqual(watch.name_only(entry), "")
+
     def test_checked_site_and_malvertising_keep_their_status(self):
         entry = {"status": watch.checked_status({"status": 200, "unchecked": False})}
         self.assertIn("listed for its name", watch.name_only(entry))
