@@ -125,24 +125,22 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     # iOS 12, the last for iPad Air, iPad mini 2 and 3: Safari 12.1.2 (iPadOS 13 and later send macOS Safari's
     # user agent by default, already above, or the iPad one above when asked for the mobile site)
     "Mozilla/5.0 (iPad; CPU OS 12_5_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1",  # frozen: iOS 12 iPad
-    # Internet Explorer: 11 (Windows 10, 8.1 and 7), 10 (Windows 8), 9 (Windows 7) and 8 (Windows 7, XP)
+    # Internet Explorer: 11 (Windows 10, 8.1 and 7), 10 (Windows 8), 9 and 8 (Windows 7)
     "Mozilla/5.0 (Windows NT 10.0; WOW64; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 10
     "Mozilla/5.0 (Windows NT 6.3; WOW64; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 8.1
     "Mozilla/5.0 (Windows NT 6.1; WOW64; Trident/7.0; rv:11.0) like Gecko",  # frozen: IE 11, Windows 7
     "Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.2; WOW64; Trident/6.0)",  # frozen: IE 10, Windows 8
     "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)",  # frozen: IE 9, Windows 7
     "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1; WOW64; Trident/4.0)",  # frozen: IE 8, Windows 7
-    "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 5.1; Trident/4.0)",  # frozen: IE 8, Windows XP
     # Windows Vista: IE 9 (its last), IE 8 and IE 7 (what it shipped with), Chrome 49 and Firefox 52 ESR (their last)
     "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.0; WOW64; Trident/5.0)",  # frozen: IE 9, Windows Vista
     "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.0; Trident/4.0)",  # frozen: IE 8, Windows Vista
     "Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 6.0)",  # frozen: IE 7, Windows Vista
     "Mozilla/5.0 (Windows NT 6.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows Vista
     "Mozilla/5.0 (Windows NT 6.0; WOW64; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows Vista
-    # Safari for Windows 5.1.7 (2012, the last Apple made) on Windows 7, Vista and XP
+    # Safari for Windows 5.1.7 (2012, the last Apple made) on Windows 7 and Vista
     "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/534.57.2 (KHTML, like Gecko) Version/5.1.7 Safari/534.57.2",  # frozen: Safari for Windows, Windows 7
     "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/534.57.2 (KHTML, like Gecko) Version/5.1.7 Safari/534.57.2",  # frozen: Safari for Windows, Windows Vista
-    "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/534.57.2 (KHTML, like Gecko) Version/5.1.7 Safari/534.57.2",  # frozen: Safari for Windows, Windows XP
     # Windows 8 (8.0; IE 10 above is the IE it shipped with and kept): Chrome 109 and Firefox 115 ESR, the last
     # for it, and IE 10 in 64-bit
     "Mozilla/5.0 (Windows NT 6.2; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36",  # frozen: Chrome 109, Windows 8
@@ -161,8 +159,6 @@ OLD_BROWSER_USER_AGENTS: tuple = (
     "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:115.0) Gecko/20100101 Firefox/115.0",  # frozen: Firefox 115 ESR 32-bit, Windows 7
     "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows Vista 32-bit
     "Mozilla/5.0 (Windows NT 6.0; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows Vista 32-bit
-    "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36",  # frozen: Chrome 49, Windows XP
-    "Mozilla/5.0 (Windows NT 5.1; rv:52.0) Gecko/20100101 Firefox/52.0",  # frozen: Firefox 52 ESR, Windows XP
     # The browsers still missing on Windows 8.1 back to Vista: the last version of each for that Windows
     # Opera 36 and Yandex Browser 17.4, the last for Windows Vista
     "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.112 Safari/537.36 OPR/36.0.2130.80",  # frozen: Opera 36, Windows Vista
