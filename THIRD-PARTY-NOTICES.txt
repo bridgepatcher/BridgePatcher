@@ -13,6 +13,7 @@ Contents:
   - AirportBrcmFixup 2.2.1 (BSD-3-Clause)
   - AppleALC 1.9.5 (BSD-3-Clause)
   - BlueToolFixup (BrcmPatchRAM) 2.7.2 (GPL-2.0)
+  - CoreTrustAnchor 0.1.0 (BSD-3-Clause)
   - CPUFriend 1.3.0 (BSD-3-Clause)
   - CryptexFixup 1.0.5 (BSD-3-Clause)
   - DebugEnhancer 1.1.1 (BSD-3-Clause)
@@ -20,6 +21,7 @@ Contents:
   - Innie 1.3.1 (BSD-3-Clause)
   - Lilu 1.7.2 (BSD-3-Clause)
   - NVMeFix 1.1.3 (BSD-3-Clause)
+  - PatchCraftAnchor 0.1.0 (BSD-3-Clause)
   - RestrictEvents 1.1.7 (BSD-3-Clause)
   - RSRHelper 1.0.2 (BSD-3-Clause)
   - SimpleMSR 1.0 (BSD-2-Clause)
@@ -43,7 +45,7 @@ Other software:
 
 Not open source, listed with their own copyright notice. The rights to these files stay
 with their respective authors, BridgePatcher claims none of them as its own:
-  * PatcherSupportPkg: BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), made and published by Dortania
+  * PatcherSupportPkg: BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), PatchCraft fork of Dortania's PatcherSupportPkg
 
 ------------------------------------------------------------------------------
 AirportBrcmFixup 2.2.1
@@ -430,6 +432,41 @@ proprietary programs.  If your program is a subroutine library, you may
 consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
+
+------------------------------------------------------------------------------
+CoreTrustAnchor 0.1.0
+License: BSD-3-Clause
+Project: https://github.com/cook0001/LegacyMacKexts
+------------------------------------------------------------------------------
+
+BSD 3-Clause License
+
+Copyright (c) 2026, Daniel Cook
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
 CPUFriend 1.3.0
@@ -964,6 +1001,41 @@ proprietary programs.  If your program is a subroutine library, you may
 consider it more useful to permit linking proprietary applications with the
 library.  If this is what you want to do, use the GNU Library General
 Public License instead of this License.
+
+------------------------------------------------------------------------------
+PatchCraftAnchor 0.1.0
+License: BSD-3-Clause
+Project: https://github.com/cook0001/LegacyMacKexts
+------------------------------------------------------------------------------
+
+BSD 3-Clause License
+
+Copyright (c) 2026, Daniel Cook
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
 RestrictEvents 1.1.7
@@ -1715,8 +1787,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
 PatcherSupportPkg
-Project: https://github.com/dortania/PatcherSupportPkg
-Shipped in: BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), made and published by Dortania
+Project: https://github.com/cook0001/PatcherSupportPkg
+Shipped in: BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), PatchCraft fork of Dortania's PatcherSupportPkg
 ------------------------------------------------------------------------------
 
 Copyright (c) 2017-2021, Apple.inc
@@ -1724,3 +1796,47 @@ Copyright (c) 2020-2021, ASentientBot
 Copyright (c) 2019-2021, dosdude1
 Copyright (c) 2021, Khronokernel
 All rights reserved to respective authors.
+
+--------------------------------------------------------------------------------
+
+Fork Modifications and Original Additions
+
+Fork packaging/signing changes and original clean-room compatibility shims
+authored for this fork (including GCN31001Compat.dylib) are:
+
+Copyright (c) 2026 Daniel Cook (cook0001). All Rights Reserved.
+
+Upstream binaries in Universal-Binaries/ (Apple Inc., Dortania /
+PatcherSupportPkg contributors, ASentientBot, dosdude1, Khronokernel,
+Acidanthera, Syncretic, and respective authors) remain subject to their
+original copyrights and licenses and are not relicensed by this fork.
+
+Original fork additions authored by Daniel Cook (cook0001) are licensed under
+the BSD 3-Clause License:
+
+BSD 3-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

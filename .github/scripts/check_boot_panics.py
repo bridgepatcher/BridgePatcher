@@ -123,18 +123,24 @@ WORKER_TIMEOUT = 30 * 60
 
 APPLE_NVRAM_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
 
-# Common names of the CAs AMFIPass may embed. Only the names are compared: the
-# kext stores the CA certificate in DER, whose subject strings are plain text.
+# Common names of the CAs AMFIPass / CoreTrustAnchor may trust.
 DORTANIA_CA = "Dortania Code Signing Certification Authority"
 BRIDGEPATCHER_CA = "BridgePatcher Root CA"
+PATCHCRAFT_CA = "PatchCraft Root CA"
 
 # Root volume states for build:host:
-# (sys_patch_version, sys_patch_signed, sys_patch_psp_version, amfipass_safe)
+# (sys_patch_version, sys_patch_signed, sys_patch_psp_version, sys_patch_psp_source, required_ca)
+# required_ca:
+#   None           -> unpatched volume (safe whenever the active trust kext covers active PSP)
+#   DORTANIA_CA    -> safe when AMFIPass trusts Dortania's CA (also true under PatchCraft dual-CA)
+#   PATCHCRAFT_CA  -> safe only when CoreTrustAnchor + PatchCraftAnchor are injected
+#   "unsupported"  -> legacy BridgePatcher PSP or ad-hoc volume: must always keep amfi=0x80
 ROOT_VOLUME_STATES = {
-    "never patched":                     (None,             True,  None,      True),
-    "patched, Dortania signed payloads": ("v4.0.0.2011000", True,  "v2.0.10", True),
-    "patched, legacy BridgePatcher PSP": ("v4.0.0.2000003", True,  "v2.6",    False),
-    "patched, ad-hoc payloads":          ("v4.0.0.2011000", False, "v2.0.10", False),
+    "never patched":                       (None,             True,  None,      None, None),
+    "patched, Dortania signed payloads":   ("v4.0.0.2011000", True,  "v2.0.10", None, DORTANIA_CA),
+    "patched, PatchCraft signed payloads": ("v4.0.0.2021000", True,  "v0.0.4",  "https://github.com/cook0001/PatcherSupportPkg/releases/download/", PATCHCRAFT_CA),
+    "patched, legacy BridgePatcher PSP":   ("v4.0.0.2000003", True,  "v2.6",    None, "unsupported"),
+    "patched, ad-hoc payloads":            ("v4.0.0.2011000", False, "v2.0.10", None, "unsupported"),
 }
 
 # boot-args / BridgePatcher-Settings combinations for gate:amfipass
@@ -205,6 +211,39 @@ def _amfipass_trusted_cas(root: str, amfipass_zip: Path) -> list:
     return [name for name in (DORTANIA_CA, BRIDGEPATCHER_CA) if name.encode() in data]
 
 
+def _coretrust_anchor_trusted_cas(root: str, coretrust_zip: Path, patchcraft_zip: Path, anchor_id: str) -> list:
+    """Names of the CAs trusted by the bundled CoreTrustAnchor + PatchCraftAnchor pair."""
+    import plistlib
+
+    ct_path = coretrust_zip if coretrust_zip.is_absolute() else Path(root, coretrust_zip)
+    pc_path = patchcraft_zip if patchcraft_zip.is_absolute() else Path(root, patchcraft_zip)
+    if not ct_path.is_file() or not pc_path.is_file():
+        return []
+    with zipfile.ZipFile(ct_path) as archive:
+        if not any(n.endswith("Contents/MacOS/CoreTrustAnchor") for n in archive.namelist()):
+            raise RuntimeError(f"{ct_path.name} has no Contents/MacOS/CoreTrustAnchor")
+    with zipfile.ZipFile(pc_path) as archive:
+        plists = [n for n in archive.namelist() if n.endswith("PatchCraftAnchor.kext/Contents/Info.plist")]
+        if not plists:
+            raise RuntimeError(f"{pc_path.name} has no PatchCraftAnchor.kext/Contents/Info.plist")
+        info = plistlib.loads(archive.read(plists[0]))
+    personalities = info.get("IOKitPersonalities", {})
+    for personality in personalities.values():
+        if not isinstance(personality, dict):
+            continue
+        for anchor in personality.get("CoreTrustAnchors", []) or []:
+            if (
+                isinstance(anchor, dict)
+                and anchor.get("CoreTrustAnchorID") == anchor_id
+                and isinstance(anchor.get("CoreTrustRootSPKI"), bytes)
+                and len(anchor["CoreTrustRootSPKI"]) > 0
+                and isinstance(anchor.get("CoreTrustRootSKID"), bytes)
+                and len(anchor["CoreTrustRootSKID"]) == 20
+            ):
+                return [PATCHCRAFT_CA]
+    return []
+
+
 def _expected_psp_ca(releases_download_url: str):
     """Expected signing CA name for the configured PatcherSupportPkg source."""
     import re
@@ -217,6 +256,8 @@ def _expected_psp_ca(releases_download_url: str):
     owner = match.group(1).lower()
     if owner == "dortania":
         return DORTANIA_CA
+    if owner == "cook0001":
+        return PATCHCRAFT_CA
     if owner == "bridgepatcher":
         return BRIDGEPATCHER_CA
     return None
@@ -257,13 +298,24 @@ def _worker(root: str, case: str, out_path: str) -> None:
 
     try:
         base_constants = constants.Constants()
-        trusted = _amfipass_trusted_cas(root, Path(base_constants.amfipass_path))
+        amfipass_trusted = _amfipass_trusted_cas(root, Path(base_constants.amfipass_path))
+        coretrust_trusted = []
+        if hasattr(base_constants, "coretrust_anchor_path") and hasattr(base_constants, "patchcraft_anchor_path"):
+            coretrust_trusted = _coretrust_anchor_trusted_cas(
+                root,
+                Path(base_constants.coretrust_anchor_path),
+                Path(base_constants.patchcraft_anchor_path),
+                getattr(base_constants, "patchcraft_anchor_id", "dev.patchcraft.root-ca"),
+            )
+        trusted = list(dict.fromkeys([*amfipass_trusted, *coretrust_trusted]))
         expected_ca = _expected_psp_ca(base_constants.url_patcher_support_pkg)
     except Exception as e:
+        amfipass_trusted = None
+        coretrust_trusted = None
         trusted = None
         expected_ca = None
         if case == "payload:amfipass-ca":
-            errors.append({"case": case, "subject": "AMFIPass", "message": f"can't read the bundled AMFIPass: {e}"[:300]})
+            errors.append({"case": case, "subject": "AMFIPass", "message": f"can't read the bundled trust kexts: {e}"[:300]})
 
     amfipass_covers_us = bool(trusted) and expected_ca is not None and expected_ca in trusted
 
@@ -272,9 +324,13 @@ def _worker(root: str, case: str, out_path: str) -> None:
             checked += 1
             if not trusted:
                 problems.append(_problem(case, "AMFIPass",
-                    "the bundled AMFIPass embeds neither Dortania's nor BridgePatcher's CA - "
-                    "update this check to the CA it trusts now"))
-            notes.append(f"AMFIPass trusts: {', '.join(trusted) or 'unknown'}; active PatcherSupportPkg expects: {expected_ca or 'unknown'}")
+                    "the bundled trust kexts embed no recognized CA - "
+                    "update this check to the CA they trust now"))
+            notes.append(
+                f"AMFIPass trusts: {', '.join(amfipass_trusted) or 'none'}; "
+                f"CoreTrustAnchor trusts: {', '.join(coretrust_trusted) or 'none'}; "
+                f"active PatcherSupportPkg expects: {expected_ca or 'unknown'}"
+            )
 
     elif case == "build:host":
         from bridgepatcher.efi_builder import build
@@ -314,7 +370,7 @@ def _worker(root: str, case: str, out_path: str) -> None:
         host_dump = example_data.iMac.iMac201_Stock
         models = [m for m in model_array.SupportedSMBIOS if m in smbios_data.smbios_dictionary]
 
-        def new_constants(model, host_is_target, sys_patch_version=None, signed=True, psp_version=None):
+        def new_constants(model, host_is_target, sys_patch_version=None, signed=True, psp_version=None, psp_source=None):
             c = constants.Constants()
             c.computer = copy.deepcopy(host_dump)
             c.computer.real_model = model
@@ -322,6 +378,8 @@ def _worker(root: str, case: str, out_path: str) -> None:
             c.computer.sys_patch_signed = signed
             if hasattr(c.computer, "sys_patch_psp_version"):
                 c.computer.sys_patch_psp_version = psp_version
+            if hasattr(c.computer, "sys_patch_psp_source"):
+                c.computer.sys_patch_psp_source = psp_source
             c.detected_os = os_data.os_data.tahoe
             c.validate = True
             c.custom_model = "" if host_is_target else model
@@ -337,9 +395,9 @@ def _worker(root: str, case: str, out_path: str) -> None:
             if not (probe.disable_amfi and probe.disable_cs_lv):
                 continue  # root patches don't need AMFI disabled on this model
 
-            for state, (patch_ver, signed, psp_ver, amfipass_safe) in ROOT_VOLUME_STATES.items():
+            for state, (patch_ver, signed, psp_ver, psp_src, required_ca) in ROOT_VOLUME_STATES.items():
                 subject = f"{model} ({state})"
-                c = new_constants(model, host_is_target=True, sys_patch_version=patch_ver, signed=signed, psp_version=psp_ver)
+                c = new_constants(model, host_is_target=True, sys_patch_version=patch_ver, signed=signed, psp_version=psp_ver, psp_source=psp_src)
                 config_path = Path(c.opencore_release_folder) / "EFI" / "OC" / "config.plist"
                 try:
                     defaults.GenerateDefaults(model, True, c)
@@ -357,47 +415,80 @@ def _worker(root: str, case: str, out_path: str) -> None:
                 checked += 1
                 boot_args = config.get("NVRAM", {}).get("Add", {}).get(APPLE_NVRAM_UUID, {}).get("boot-args", "")
                 has_amfi_disable = "amfi=0x80" in boot_args.split()
-                has_amfipass = any(
-                    k.get("Enabled") and k.get("BundlePath") == "AMFIPass.kext"
+                enabled_kexts = {
+                    k.get("BundlePath")
                     for k in config.get("Kernel", {}).get("Add", [])
+                    if k.get("Enabled")
+                }
+                has_amfipass = "AMFIPass.kext" in enabled_kexts
+                has_coretrust = "CoreTrustAnchor.kext" in enabled_kexts and "PatchCraftAnchor.kext" in enabled_kexts
+                volume_covered = (
+                    amfipass_covers_us
+                    and (
+                        required_ca is None
+                        or (required_ca == DORTANIA_CA and DORTANIA_CA in (amfipass_trusted or []))
+                        or (required_ca == PATCHCRAFT_CA and expected_ca == PATCHCRAFT_CA and PATCHCRAFT_CA in (coretrust_trusted or []))
+                    )
                 )
-                if amfipass_covers_us and amfipass_safe:
+                if volume_covered:
                     if not has_amfipass:
                         problems.append(_problem(case, subject,
-                            "AMFIPass covers Dortania's PatcherSupportPkg, but AMFIPass.kext is not enabled in the built EFI"))
+                            "active PatcherSupportPkg relies on AMFIPass.kext (directly or for dual-CA migration), "
+                            "but AMFIPass.kext is not enabled in the built EFI"))
+                    if expected_ca == PATCHCRAFT_CA and not has_coretrust:
+                        problems.append(_problem(case, subject,
+                            "active PatcherSupportPkg is PatchCraft's, but CoreTrustAnchor.kext and PatchCraftAnchor.kext "
+                            "are not both enabled in the built EFI"))
                     if has_amfi_disable:
                         problems.append(_problem(case, subject,
-                            "AMFIPass covers Dortania-signed root patches on this volume, but the EFI still sets amfi=0x80 "
+                            "bundled trust kexts cover this root volume state, but the EFI still sets amfi=0x80 "
                             "(causes EXC_GUARD DEALLOC_GAP kills in Hypervisor.framework on macOS 26.7.3+, Issue #1154)",
                             value=boot_args[:200]))
                 else:
                     if not has_amfi_disable:
                         problems.append(_problem(case, subject,
-                            "the probes say the root patches need AMFI disabled and AMFIPass cannot cover this root volume "
-                            "state, but the EFI built on this Mac has no amfi=0x80 (Issue #788)",
+                            "the probes say the root patches need AMFI disabled and the bundled trust kexts cannot cover "
+                            "this root volume state, but the EFI built on this Mac has no amfi=0x80 (Issue #788)",
                             value=boot_args[:200]))
 
     elif case == "gate:amfipass":
         from bridgepatcher.detections import amfi_detect
         from bridgepatcher.sys_patch.patchsets import detect
 
-        amfipass_version = constants.Constants().amfipass_version
+        c_defaults = constants.Constants()
+        amfipass_version = c_defaults.amfipass_version
+        ct_version = getattr(c_defaults, "coretrust_anchor_version", "")
+        anchor_id = getattr(c_defaults, "patchcraft_anchor_id", "dev.patchcraft.root-ca")
         levels = [lvl for lvl in amfi_detect.AmfiConfigDetectLevel if lvl != amfi_detect.AmfiConfigDetectLevel.NO_CHECK]
 
-        scenarios = [
-            (amfipass_version, constants.Constants().url_patcher_support_pkg, amfipass_covers_us),
-            ("", constants.Constants().url_patcher_support_pkg, False),
-        ]
-        if amfipass_covers_us:
-            scenarios.append((amfipass_version, "https://github.com/bridgepatcher/PatcherSupportPkg/releases/download/", False))
+        # Each scenario: (loaded_kexts_dict, loaded_anchors_set, psp_url, expect_bypass)
+        if expected_ca == PATCHCRAFT_CA and amfipass_covers_us:
+            scenarios = [
+                ({"org.legacymackexts.CoreTrustAnchor": ct_version, "com.dhinakg.AMFIPass": amfipass_version}, {anchor_id}, c_defaults.url_patcher_support_pkg, True),
+                ({"com.dhinakg.AMFIPass": amfipass_version}, set(), c_defaults.url_patcher_support_pkg, False),
+                ({"org.legacymackexts.CoreTrustAnchor": ct_version}, set(), c_defaults.url_patcher_support_pkg, False),
+                ({"org.legacymackexts.CoreTrustAnchor": ct_version, "com.dhinakg.AMFIPass": amfipass_version}, {anchor_id}, "https://github.com/bridgepatcher/PatcherSupportPkg/releases/download/", False),
+                ({"com.dhinakg.AMFIPass": amfipass_version}, set(), "https://github.com/dortania/PatcherSupportPkg/releases/download/", True),
+            ]
+        else:
+            scenarios = [
+                ({"com.dhinakg.AMFIPass": amfipass_version}, set(), c_defaults.url_patcher_support_pkg, amfipass_covers_us),
+                ({}, set(), c_defaults.url_patcher_support_pkg, False),
+            ]
+            if amfipass_covers_us:
+                scenarios.append(({"com.dhinakg.AMFIPass": amfipass_version}, set(), "https://github.com/bridgepatcher/PatcherSupportPkg/releases/download/", False))
 
-        for loaded_ver, psp_url, expect_amfipass_bypass in scenarios:
+        for loaded_kexts, loaded_anchors, psp_url, expect_bypass in scenarios:
             for boot_args, patcher_args in GATE_TABLE:
                 utilities.get_nvram = lambda *args, ba=boot_args, **kwargs: ba or None
                 utilities.get_patcher_nvram = lambda *args, pa=patcher_args, **kwargs: pa or None
-                utilities.check_kext_loaded = lambda identifier, v=loaded_ver: v if identifier == "com.dhinakg.AMFIPass" else ""
+                utilities.check_kext_loaded = lambda identifier, lk=loaded_kexts: lk.get(identifier, "")
+                if hasattr(utilities, "check_coretrust_anchor_loaded"):
+                    utilities.check_coretrust_anchor_loaded = lambda aid, la=loaded_anchors: aid in la
                 for level in levels:
-                    subject = f"AMFIPass {loaded_ver or 'not loaded'}, PSP '{psp_url}', boot-args '{boot_args}', Settings '{patcher_args}', {level.name}"
+                    kext_desc = ", ".join(f"{k}={v}" for k, v in sorted(loaded_kexts.items())) or "none"
+                    anchor_desc = ", ".join(sorted(loaded_anchors)) or "none"
+                    subject = f"kexts [{kext_desc}], anchors [{anchor_desc}], PSP '{psp_url}', boot-args '{boot_args}', Settings '{patcher_args}', {level.name}"
                     gate = object.__new__(detect.HardwarePatchsetDetection)
                     gate._constants = constants.Constants()
                     gate._constants.url_patcher_support_pkg = psp_url
@@ -408,15 +499,15 @@ def _worker(root: str, case: str, out_path: str) -> None:
                         errors.append({"case": case, "subject": subject, "message": f"{e!r}"[:300]})
                         continue
                     checked += 1
-                    if expect_amfipass_bypass:
+                    if expect_bypass:
                         if blocked:
                             problems.append(_problem(case, subject,
-                                "detect.py blocks root patching even though AMFIPass covers Dortania's PatcherSupportPkg "
-                                "and is loaded (forces users to keep amfi=0x80, Issue #1154)"))
+                                "detect.py blocks root patching even though the active signing trust kext "
+                                "covers this PatcherSupportPkg and is loaded (forces users to keep amfi=0x80, Issue #1154)"))
                     else:
                         if not blocked and not allowed_by_boot_args:
                             problems.append(_problem(case, subject,
-                                "detect.py lets root patching run although neither boot-args nor a matching AMFIPass CA "
+                                "detect.py lets root patching run although neither boot-args nor a matching signing CA "
                                 "allow this AMFI level (Issue #788)"))
 
     elif case in ("efi:kernel-patches", "efi:kexts"):
@@ -532,6 +623,15 @@ def _worker(root: str, case: str, out_path: str) -> None:
                             if loaded and not any(j < index for j in loaded):
                                 key = (kexts[index]["BundlePath"], dependency, kexts[loaded[0]]["BundlePath"])
                                 misordered.setdefault(key, []).append(major)
+
+                    # CoreTrustAnchor uses Lilu routeMultipleLong while AMFIPass uses routeMultiple
+                    # (auto/short jump). If AMFIPass hooks CoreTrust before CoreTrustAnchor, Lilu
+                    # panics on prevJump == JumpType::Short. Enforce CoreTrustAnchor before AMFIPass.
+                    ct_idx = next((i for i in active if kexts[i].get("BundlePath") == "CoreTrustAnchor.kext"), None)
+                    ap_idx = next((i for i in active if kexts[i].get("BundlePath") == "AMFIPass.kext"), None)
+                    if ct_idx is not None and ap_idx is not None and ct_idx > ap_idx:
+                        key = ("AMFIPass.kext", "Lilu CoreTrust long-route order", "CoreTrustAnchor.kext")
+                        misordered.setdefault(key, []).append(major)
 
                 for (bundle_id, first, second), majors in duplicates.items():
                     report(f"{model}: {bundle_id}",

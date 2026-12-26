@@ -45,6 +45,7 @@ jobs:
             const headRepo  = pr.head.repo ? pr.head.repo.name : repo;
 
             let version = null;
+            let pspUrl = '';
             for (const path of CONSTANTS_PATHS) {
               try {
                 const { data } = await github.rest.repos.getContent({
@@ -54,6 +55,8 @@ jobs:
                 // Older code pins the version directly, current code lists it per source
                 const m = text.match(/patcher_support_pkg_version\s*(?::\s*str\s*)?=\s*["']([^"']+)["']/)
                        || text.match(/["']bridgepatcher["']\s*:\s*\{[^}]*?["']version["']\s*:\s*["']([^"']+)["']/);
+                const u = text.match(/url_patcher_support_pkg\s*(?::\s*str\s*)?=\s*["']([^"']+)["']/);
+                if (u) pspUrl = u[1].trim();
                 if (m) { version = m[1].trim(); break; }
               } catch (e) {
                 if (e.status !== 404) core.warning(`Could not read ${path}: ${e.message}`);
@@ -64,7 +67,9 @@ jobs:
               core.info('patcher_support_pkg_version not found, skipping.');
               return;
             }
-            core.info(`PR pins PatcherSupportPkg ${version}`);
+            core.info(`PR pins PatcherSupportPkg ${version} (${pspUrl || 'default URL'})`);
+
+            const isPatchCraftSource = /^https:\/\/github\.com\/cook0001\/PatcherSupportPkg\/releases(?:\/download)?\/?$/i.test(pspUrl);
 
             const isAtMost = (a, b) => {
               const pa = a.replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -75,7 +80,7 @@ jobs:
               }
               return true; // equal
             };
-            const legacy = isAtMost(version, LEGACY_MAX);
+            const legacy = !isPatchCraftSource && isAtMost(version, LEGACY_MAX);
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number, per_page: 100,

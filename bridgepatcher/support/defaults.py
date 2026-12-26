@@ -171,7 +171,7 @@ class GenerateDefaults:
         stored_auto_update = global_settings.GlobalEnviromentSettings().read_property("AllowAutoUpdates")
         self.constants.auto_update = bool(stored_auto_update) if stored_auto_update is not None else True
 
-        # Root patching always uses Dortania's PatcherSupportPkg, the source choice
+        # Root patching uses the bundled PatcherSupportPkg source, the source choice
         # in Settings > App is gone. Drop the stored choice from older versions.
         global_settings.GlobalEnviromentSettings().delete_property("PatcherSupportPkgSource")
 
@@ -583,7 +583,7 @@ class GenerateDefaults:
 
     def _check_amfipass_supported(self) -> None:
         """
-        Check if the host root volume supports AMFIPass in place of amfi=0x80.
+        Check if the host root volume supports CoreTrustAnchor / AMFIPass in place of amfi=0x80.
 
         Dropping amfi=0x80 avoids AMFI stamping third-party binaries (such as
         VMware Fusion's vmware-vmx or OrbStack Helper) as platform binaries
@@ -591,10 +591,13 @@ class GenerateDefaults:
         DEALLOC_GAP kills in Hypervisor.framework on macOS 26.7.3+ (#1154).
 
         Requirements before clearing disable_amfi / disable_cs_lv:
-        - Target is a non-T2 model that actually injects AMFIPass.kext
+        - Target is a non-T2 model that actually injects the trust kexts
         - Building on the target Mac itself (host_is_target is True)
-        - BridgePatcher installs Dortania's PatcherSupportPkg (signed by
-          Dortania's CA, which the bundled AMFIPass.kext trusts)
+        - BridgePatcher installs either:
+          * PatchCraft's PatcherSupportPkg (EFI injects CoreTrustAnchor +
+            PatchCraftAnchor for PatchCraft Root CA alongside AMFIPass for
+            dual-CA migration from Dortania-signed root patches), or
+          * Dortania's PatcherSupportPkg (EFI injects AMFIPass for Dortania's CA)
         - The booted root volume does not contain ad-hoc binaries
           (sys_patch_signed is True) or legacy BridgePatcher-signed
           PatcherSupportPkg 2.5/2.6/2.11 binaries (#788)
@@ -607,7 +610,9 @@ class GenerateDefaults:
             # BridgePatcher-signed root patches; rebuild on the target host.
             return
 
-        if not patcher_support_pkg_data.is_dortania_patcher_support_pkg(self.constants.url_patcher_support_pkg):
+        uses_patchcraft = patcher_support_pkg_data.is_patchcraft_patcher_support_pkg(self.constants.url_patcher_support_pkg)
+        uses_dortania = patcher_support_pkg_data.is_dortania_patcher_support_pkg(self.constants.url_patcher_support_pkg)
+        if not (uses_patchcraft or uses_dortania):
             return
 
         if not utilities.model_uses_amfipass(self.model, self.constants):
@@ -617,11 +622,22 @@ class GenerateDefaults:
             # Root volume has ad-hoc signed binaries; keep amfi=0x80 until repatched.
             return
 
-        # If a root patch manifest is already present on disk, verify it came from
-        # Dortania's PatcherSupportPkg (3-part version, e.g. v2.0.10) rather than
-        # BridgePatcher's former self-hosted PSP (v2.5/v2.6/v2.11, #788).
-        if self.constants.computer.sys_patch_version is not None or self.constants.computer.sys_patch_psp_version is not None:
-            if not patcher_support_pkg_data.is_dortania_psp_version(self.constants.computer.sys_patch_psp_version):
+        # If a root patch manifest is already present on disk, verify its signing CA
+        # is trusted by the kexts this EFI actually injects:
+        # - PatchCraft EFI injects CoreTrustAnchor + PatchCraftAnchor AND AMFIPass,
+        #   so both PatchCraft-signed and Dortania-signed root volumes boot cleanly.
+        # - Dortania-only EFI injects only AMFIPass, so only Dortania-signed volumes
+        #   are trusted.
+        # Legacy BridgePatcher-signed volumes (v2.5/v2.6/v2.11, #788) keep amfi=0x80.
+        psp_version = getattr(self.constants.computer, "sys_patch_psp_version", None)
+        psp_source = getattr(self.constants.computer, "sys_patch_psp_source", None)
+        if self.constants.computer.sys_patch_version is not None or psp_version is not None:
+            is_dortania_vol = patcher_support_pkg_data.is_dortania_psp_version(psp_version, psp_source)
+            is_patchcraft_vol = patcher_support_pkg_data.is_patchcraft_psp_manifest(psp_version, psp_source)
+            if uses_patchcraft:
+                if not (is_patchcraft_vol or is_dortania_vol):
+                    return
+            elif not is_dortania_vol:
                 return
 
         self.constants.disable_amfi = False

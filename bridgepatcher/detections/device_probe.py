@@ -600,6 +600,7 @@ class Computer:
     sys_patch_url:         Optional[str]  = None
     sys_patch_signed:      Optional[bool] = False
     sys_patch_psp_version: Optional[str]  = None
+    sys_patch_psp_source:  Optional[str]  = None
     firmware_vendor: Optional[str] = None
     rosetta_active: Optional[bool] = False
 
@@ -982,6 +983,8 @@ class Computer:
                 self.sys_patch_url = sys_plist["Commit URL"]
             if "PatcherSupportPkg" in sys_plist:
                 self.sys_patch_psp_version = sys_plist["PatcherSupportPkg"]
+            if "PatcherSupportPkgSource" in sys_plist:
+                self.sys_patch_psp_source = sys_plist["PatcherSupportPkgSource"]
             if "Custom Signature" in sys_plist:
                 self.sys_patch_signed = sys_plist["Custom Signature"]
 
