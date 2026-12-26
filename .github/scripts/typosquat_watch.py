@@ -39,6 +39,7 @@ comments; ones already posted as commit comments are followed up there once."""
 
 import base64
 import functools
+import http.client
 import json
 import os
 import re
@@ -106,10 +107,14 @@ HEADERS = {
 # --------------------------------------------------------------------- API --
 
 def request(method, url, body=None):
+    """One GitHub API request. Returns (status, data, headers). Waits out rate limits, and tries again
+    when the connection drops or times out. Except for a REST POST: GitHub may have handled it before
+    the connection dropped, and sending it again could open an issue or post a comment twice."""
     if not url.startswith("http"):
         url = API + url
     data = json.dumps(body).encode() if body is not None else None
-    for _ in range(6):
+    repeatable = method != "POST" or url == f"{API}/graphql"
+    for attempt in range(6):
         req = urllib.request.Request(url, data=data, method=method, headers=HEADERS)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -129,6 +134,12 @@ def request(method, url, body=None):
                 time.sleep(wait)
                 continue
             return e.code, None, e.headers
+        except (OSError, http.client.HTTPException) as e:  # no answer, or it broke off while reading it
+            if not repeatable or attempt == 5:
+                raise
+            wait = min(5 * 2 ** attempt, 60)
+            print(f"  no answer from GitHub ({type(e).__name__}: {e}), trying again in {wait}s")
+            time.sleep(wait)
     raise RuntimeError(f"giving up on {method} {url}")
 
 
