@@ -1,5 +1,6 @@
 """Tests for parking detection and tracker deduplication in upstream typosquat watch."""
 
+import http.client
 import importlib
 import os
 import sys
@@ -37,6 +38,43 @@ def _load_modules():
 
 
 ts, watch = _load_modules()
+
+
+class TestRequestRetries(unittest.TestCase):
+    """A dropped connection to GitHub must not end a scan that has been running for hours."""
+
+    def setUp(self):
+        self.tw = importlib.import_module("typosquat_watch")
+        self.sleep = self.enterContext(mock.patch.object(self.tw.time, "sleep"))
+
+    def urlopen(self, *results):
+        return self.enterContext(mock.patch.object(self.tw.urllib.request, "urlopen", side_effect=results))
+
+    @staticmethod
+    def reply():
+        reply = mock.MagicMock(status=200, headers={})
+        reply.__enter__.return_value = reply
+        reply.read.return_value = b'{"items": []}'
+        return reply
+
+    def test_dropped_connections_are_retried(self):
+        for method, path in (("GET", "/search/repositories?q=x"), ("PATCH", "/repos/a/b/issues/1"),
+                             ("POST", "/graphql")):
+            with self.subTest(method=method, path=path):
+                self.urlopen(http.client.RemoteDisconnected("closed"), TimeoutError("timed out"), self.reply())
+                self.assertEqual(self.tw.request(method, path)[:2], (200, {"items": []}))
+
+    def test_posts_are_not_sent_twice(self):
+        opened = self.urlopen(http.client.RemoteDisconnected("closed"), self.reply())
+        with self.assertRaises(http.client.RemoteDisconnected):
+            self.tw.request("POST", "/repos/a/b/issues", {"title": "x"})
+        self.assertEqual(opened.call_count, 1)
+
+    def test_gives_up_with_the_real_error(self):
+        opened = self.urlopen(*[http.client.RemoteDisconnected("closed")] * 6)
+        with self.assertRaises(http.client.RemoteDisconnected):
+            self.tw.request("GET", "/x")
+        self.assertEqual(opened.call_count, 6)
 
 
 class TestCheckedStatus(unittest.TestCase):

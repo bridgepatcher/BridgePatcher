@@ -4,10 +4,11 @@ mount.py: Handling macOS root volume mounting and unmounting
 
 import logging
 import plistlib
+import re
 import subprocess
-import sys
 
 from pathlib import Path
+from typing  import Optional
 
 from .snapshot import APFSSnapshot
 
@@ -24,7 +25,7 @@ class RootVolumeMount:
         self.mount_path = None
 
 
-    def _fetch_root_volume_identifier(self) -> str:
+    def _fetch_root_volume_identifier(self) -> Optional[str]:
         """
         Resolve path to disk identifier
 
@@ -32,26 +33,28 @@ class RootVolumeMount:
         """
         try:
             content = plistlib.loads(subprocess.run(["/usr/sbin/diskutil", "info", "-plist", "/"], capture_output=True).stdout)
-        except plistlib.InvalidFileException:
+        except (plistlib.InvalidFileException, OSError, subprocess.SubprocessError):
             logging.error("Failed to parse diskutil output")
             logging.exception("Stack Trace")
-            sys.exit(3)
+            return None
 
-        disk = content["DeviceIdentifier"]
+        disk = content.get("DeviceIdentifier")
+        if not disk:
+            logging.error("Failed to determine root DeviceIdentifier from diskutil output")
+            return None
 
-        if "APFSSnapshot" in content and content["APFSSnapshot"] is True:
-            # Remove snapshot suffix (last 2 characters)
-            # ex. disk1s1s1 -> disk1s1
-            disk = disk[:-2]
+        if content.get("APFSSnapshot") is True:
+            # Remove snapshot suffix (handles multi-digit suffixes such as disk3s1s10)
+            disk = re.sub(r"^(disk\d+s\d+)s\d+$", r"\1", disk)
 
         return disk
 
 
-    def _mount_root_volume(self) -> str:
+    def _mount_root_volume(self) -> Optional[str]:
         """
         Mount the root volume.
 
-        Returns the path to the root volume.
+        Returns the path to the root volume, or None on failure.
         """
         # Root volume same as data volume
         if self.xnu_major < os_data.os_data.catalina.value:
@@ -63,31 +66,32 @@ class RootVolumeMount:
                 result = subprocess_wrapper.run_as_root(["/sbin/mount", "-uw", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 if result.returncode != 0:
                     logging.error("Failed to mount root volume")
-                    logging.exception("Stack Trace:")
                     subprocess_wrapper.log(result)
-                    sys.exit(3)
+                    return None
                 return "/"
-            except Exception as e:
+            except Exception:
                 logging.error("We face a critical, unexpected error mounting the root volume")
                 logging.exception("Stack Trace:")
-                sys.exit(3)
+                return None
 
         # Big Sur and newer implemented APFS snapshots for the root volume
         if self.xnu_major >= os_data.os_data.big_sur.value:
+            if not self.root_volume_identifier:
+                logging.error("Failed to determine root volume identifier")
+                return None
             try:
                 if Path("/System/Volumes/Update/mnt1/System/Library/CoreServices/SystemVersion.plist").exists():
                     return "/System/Volumes/Update/mnt1"
                 result = subprocess_wrapper.run_as_root(["/sbin/mount", "-o", "nobrowse", "-t", "apfs", f"/dev/{self.root_volume_identifier}", "/System/Volumes/Update/mnt1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 if result.returncode != 0:
                     logging.error("Failed to mount root volume")
-                    logging.exception("Stack Trace:")
                     subprocess_wrapper.log(result)
-                    sys.exit(3)
+                    return None
                 return "/System/Volumes/Update/mnt1"
-            except Exception as e:
+            except Exception:
                 logging.error("We face an unexpected, critical error while trying to mount the root volume.")
                 logging.exception("Stack Trace:")
-                sys.exit(3)
+                return None
 
         return None
 
@@ -97,6 +101,8 @@ class RootVolumeMount:
         Unmount the root volume.
         """
         if self.xnu_major < os_data.os_data.catalina.value:
+            return True
+        if not self.mount_path:
             return True
 
         args = ["/sbin/umount"]
@@ -111,15 +117,13 @@ class RootVolumeMount:
         if result.returncode != 0:
             if ignore_errors is False:
                 logging.error("Failed to unmount root volume")
-                logging.exception("Stack Trace:")
                 subprocess_wrapper.log(result)
-                sys.exit(3)
             return False
 
         return True
 
 
-    def mount(self) -> str:
+    def mount(self) -> Optional[str]:
         """
         Mount the root volume.
 
@@ -130,12 +134,10 @@ class RootVolumeMount:
         result = self._mount_root_volume()
         if result is None:
             logging.error("Failed to mount root volume")
-            logging.exception("Stack Trace:")
-            sys.exit(3)
+            return None
         if not Path(result).exists():
             logging.error(f"Attempted to mount root volume, but failed: {result}")
-            logging.exception("Stack Trace:")
-            sys.exit(3)
+            return None
 
         self.mount_path = result
 

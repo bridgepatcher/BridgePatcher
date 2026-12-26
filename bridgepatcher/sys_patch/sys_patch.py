@@ -138,30 +138,42 @@ class PatchSysVolume:
         self.kdk_path = None
         self.metallib_path = None
         self._metallib_preflight_refresh_attempted = False
+        self._installed_auxkc_kexts: list[str] = []
+        self._auxkc_rebuilt: bool = False
+        self._installed_coexistence_daemon: bool = False
+        self.failure_reason: str = ""
+        self.restart_unsafe: bool = False
+        self.rollback_performed: bool = False
+        self.user_already_prompted: bool = False
 
         # GUI will detect hardware patches before starting PatchSysVolume()
         # However the TUI will not, so allow for data to be passed in manually avoiding multiple calls
         if hardware_details is None:
             hardware_details = HardwarePatchsetDetection(self.constants).device_properties
-        self.hardware_details = hardware_details
         self._init_pathing()
+        self._sync_hardware_details(hardware_details)
 
+        self.mount_obj = RootVolumeMount(self.constants.detected_os)
+
+
+    def _sync_hardware_details(self, hardware_details: dict) -> None:
+        """Keep KDK/metallib/kmutil mode flags in sync with current patchset detection."""
+        self.hardware_details = hardware_details or {}
+        kdk_required = bool(self.hardware_details.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED, False))
+        metallib_required = bool(self.hardware_details.get(HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED, False))
         self.skip_root_kmutil_requirement = (
-            not self.hardware_details[HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED]
+            not kdk_required
             if self.constants.detected_os >= os_data.os_data.ventura
             else False
         )
-
         self.requires_kdk_caching = (
-            self.hardware_details[HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED]
+            kdk_required
             and self.constants.detected_os >= os_data.os_data.ventura
         )
         self.requires_metallib_caching = (
-            self.hardware_details[HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED]
+            metallib_required
             and self.constants.detected_os >= os_data.os_data.sequoia
         )
-
-        self.mount_obj = RootVolumeMount(self.constants.detected_os)
 
 
     def _init_pathing(self) -> None:
@@ -337,6 +349,7 @@ class PatchSysVolume:
                 self.skip_root_kmutil_requirement
             ).merge(save_hid_cs)
         except Exception as e:
+            self.failure_reason = f"Failed to merge the Kernel Debug Kit (KDK) with the root volume: {e}"
             logging.error("Merging KDK with root volume failed")
             logging.exception("Stack Trace:")
             # Fatal: merge() only raises when a KDK is actually required (Ventura+
@@ -351,46 +364,99 @@ class PatchSysVolume:
         Revert APFS snapshot and clean up any changes made to the root and data volume.
         """
         logging.info("- Starting APFS snapshot revert")
-
-        if not APFSSnapshot(self.constants.detected_os, self.mount_location).revert_snapshot():
-            logging.error("- Failed to revert APFS snapshot")
-            return
-
-        self._clean_skylight_plugins()
-        self._clean_coexistence_daemon()
-        self._delete_nonmetal_enforcement()
-        self._delete_nonmetal_defaults()
-
-        # Clean up any lingering root patch manifests across root mount and Data volume
-        for manifest_path in [
-            Path("/Library/Application Support/Dortania/OpenCore-Legacy-Patcher.plist"),
-            Path("/Library/Application Support/Dortania/OpenCore-Legacy-Patcher-Lifecycle.plist"),
-            Path(f"{self.mount_location}{CORE_SERVICES_PATH}/{PATCHSET_FILENAME}"),
-            Path(f"{CORE_SERVICES_PATH}/{PATCHSET_FILENAME}"),
-            Path(f"{self.mount_location}{CORE_SERVICES_PATH}/{LEGACY_PATCHSET_FILENAME}"),
-            Path(f"{CORE_SERVICES_PATH}/{LEGACY_PATCHSET_FILENAME}"),
-        ]:
-            if manifest_path.exists():
-                logging.info(f"- Removing manifest: {manifest_path}")
-                try:
-                    subprocess_wrapper.run_as_root(["/bin/rm", "-f", str(manifest_path)])
-                except Exception as e:
-                    logging.warning(f"- Failed to remove {manifest_path}: {e}")
+        self.failure_reason = ""
+        self.restart_unsafe = False
+        self.rollback_performed = False
+        self.user_already_prompted = False
 
         try:
-            kernelcache.KernelCacheSupport(
-                mount_location_data=self.mount_location_data,
-                detected_os=self.constants.detected_os,
-                skip_root_kmutil_requirement=self.skip_root_kmutil_requirement
-            ).clean_auxiliary_kc()
-        except Exception as e:
-            logging.error(f"- Failed to clean auxiliary kernel cache: {e}")
-            logging.exception("Stack Trace:")
-            return
+            if not APFSSnapshot(self.constants.detected_os, self.mount_location).revert_snapshot():
+                self.failure_reason = "Failed to revert to the last sealed APFS snapshot (bless failed)."
+                logging.error("- Failed to revert APFS snapshot")
+                return
 
-        self.constants.root_patcher_succeeded = True
-        logging.info("- Unpatching complete")
-        logging.info("\nPlease reboot the machine for patches to take effect")
+            self._clean_skylight_plugins()
+            self._clean_coexistence_daemon()
+            self._delete_nonmetal_enforcement()
+            self._delete_nonmetal_defaults()
+
+            # Determine whether the installed patches were KDK-less before deleting
+            # manifests. If a KDK was used, self.mount_location holds the patched
+            # BootKC/SysKC rather than the reverted snapshot's stock collections.
+            rebuild_auxkc = self.skip_root_kmutil_requirement
+            installed_manifest_path = utilities.root_patch_manifest_path()
+            if installed_manifest_path is not None:
+                try:
+                    with installed_manifest_path.open("rb") as f:
+                        installed_manifest = plistlib.load(f)
+                    if isinstance(installed_manifest, dict) and "Kernel Debug Kit Used" in installed_manifest:
+                        kdk_used = installed_manifest.get("Kernel Debug Kit Used")
+                        rebuild_auxkc = kdk_used in (None, "", "Not applicable")
+                except Exception:
+                    pass
+
+            # Clean /Library/Extensions before removing root-patch manifests so
+            # clean_auxiliary_kc() can still read the manifest on disk.
+            try:
+                kernelcache.KernelCacheSupport(
+                    mount_location_data=self.mount_location_data,
+                    detected_os=self.constants.detected_os,
+                    skip_root_kmutil_requirement=self.skip_root_kmutil_requirement
+                ).clean_auxiliary_kc()
+            except Exception as e:
+                self.failure_reason = f"The APFS snapshot was reverted, but cleaning /Library/Extensions failed: {e}"
+                self.restart_unsafe = True
+                logging.error(f"- Failed to clean auxiliary kernel cache: {e}")
+                logging.error("- Do NOT restart your Mac yet: the snapshot was reverted without cleaning /Library/Extensions.")
+                logging.exception("Stack Trace:")
+                return
+
+            # On KDK-less Ventura+ Macs, BootKC and SysKC were never modified, so the
+            # reverted sealed snapshot shares the exact same KC UUIDs. Rebuild AuxKC
+            # against the mounted root's untouched BootKC/SysKC so removed patch kexts
+            # are not still loaded from AuxiliaryKernelExtensions.kc on the next boot.
+            if (
+                self.constants.detected_os >= os_data.os_data.ventura
+                and rebuild_auxkc
+            ):
+                logging.info("- Rebuilding Auxiliary Kernel Collection without reverted patch kexts")
+                try:
+                    rebuilt = kernelcache.RebuildKernelCache(
+                        os_version=self.constants.detected_os,
+                        mount_location=self.mount_location,
+                        auxiliary_cache=False,
+                        auxiliary_cache_only=True,
+                    ).rebuild()
+                except Exception as e:
+                    rebuilt = False
+                    logging.error(f"- Exception while rebuilding Auxiliary Kernel Collection after revert: {e}")
+                    logging.exception("Stack Trace:")
+                if not rebuilt:
+                    self.failure_reason = "The APFS snapshot was reverted, but rebuilding the Auxiliary Kernel Collection failed."
+                    self.restart_unsafe = True
+                    logging.error("- Failed to rebuild Auxiliary Kernel Collection after revert. Do NOT restart your Mac yet.")
+                    return
+
+            # Clean up any lingering root patch manifests across the mounted root
+            # volume (which is '/' on Catalina and older) and Data volume.
+            for manifest_path in [
+                Path("/Library/Application Support/Dortania/OpenCore-Legacy-Patcher.plist"),
+                Path("/Library/Application Support/Dortania/OpenCore-Legacy-Patcher-Lifecycle.plist"),
+                Path(f"{self.mount_location}{CORE_SERVICES_PATH}/{PATCHSET_FILENAME}"),
+                Path(f"{self.mount_location}{CORE_SERVICES_PATH}/{LEGACY_PATCHSET_FILENAME}"),
+            ]:
+                if manifest_path.exists():
+                    logging.info(f"- Removing manifest: {manifest_path}")
+                    try:
+                        subprocess_wrapper.run_as_root(["/bin/rm", "-f", str(manifest_path)])
+                    except Exception as e:
+                        logging.warning(f"- Failed to remove {manifest_path}: {e}")
+
+            self.constants.root_patcher_succeeded = True
+            logging.info("- Unpatching complete")
+            logging.info("\nPlease reboot the machine for patches to take effect")
+        finally:
+            self._unmount_root_vol()
 
 
     def _rebuild_root_volume(self) -> bool:
@@ -413,10 +479,12 @@ class PatchSysVolume:
         # _rebuild_kernel_cache() switches to an AuxKC-only rebuild in that case.
         # Skipping it sealed a snapshot whose KCs didn't match the patched kexts.
         if not self._rebuild_kernel_cache():
+            self.failure_reason = self.failure_reason or "Failed to rebuild the Kernel Cache (kmutil failed)."
             logging.error("- Kernel cache rebuild failed, aborting snapshot")
             return False
 
         if not self._create_new_apfs_snapshot():
+            self.failure_reason = self.failure_reason or "Failed to create the new APFS boot snapshot (bless failed)."
             return False
         try:
             logging.info("Unmounting the root volume")
@@ -446,6 +514,9 @@ class PatchSysVolume:
             bool: True if successful, False otherwise
         """
         logging.debug("Rebuilding kernel cache")
+
+        if self.constants.detected_os >= os_data.os_data.ventura and self.skip_root_kmutil_requirement:
+            self._auxkc_rebuilt = True
 
         try:
             result = kernelcache.RebuildKernelCache(
@@ -516,25 +587,29 @@ class PatchSysVolume:
             logging.exception("Stack Trace:")
 
 
-    def _clean_coexistence_daemon(self) -> None:
+    def _clean_coexistence_daemon(self) -> bool:
         """
         Unload and remove Modern Wireless' coexistence daemon.
 
         It's on the Data volume, so reverting the snapshot leaves it running as root.
         """
         if not any(Path(path).exists() or Path(path).is_symlink() for path in COEXISTENCE_DAEMON_PATHS):
-            return
+            return True
 
         logging.info("- Found Wi-Fi/Bluetooth coexistence daemon, removing")
+        cleaned = True
         try:
             services = InstallAutomaticPatchingServices(self.constants)
             services.unload_launch_daemon(COEXISTENCE_DAEMON_LABEL)
             for path in COEXISTENCE_DAEMON_PATHS:
                 if services.remove_root_owned_file(path) is False:
                     logging.error(f"- Failed to remove {path}")
+                    cleaned = False
         except Exception as e:
             logging.error(f"- Failed to remove the coexistence daemon: {e}")
             logging.exception("Stack Trace:")
+            cleaned = False
+        return cleaned
 
 
     def _delete_nonmetal_enforcement(self) -> None:
@@ -662,7 +737,7 @@ class PatchSysVolume:
                 # A manifest under the legacy name would otherwise be left next to
                 # the new one, describing patches that are no longer what is installed
                 for existing in (destination_path_file, f"{destination_path}/{LEGACY_PATCHSET_FILENAME}"):
-                    if Path(existing).exists():
+                    if Path(existing).exists() or Path(existing).is_symlink():
                         subprocess_wrapper.run_as_root_and_verify(
                             ["/bin/rm", existing],
                             stdout=subprocess.PIPE,
@@ -674,8 +749,78 @@ class PatchSysVolume:
                     stderr=subprocess.STDOUT
                 )
         except Exception as e:
+            self.failure_reason = f"Failed to write the root patch manifest to the system volume: {e}"
             logging.error(f"- Failed to write patchset: {e}")
             logging.exception("Stack Trace:")
+            raise
+
+
+    def _rollback_data_volume_changes(self) -> bool:
+        """
+        Undo live Data-volume changes written during a failed root patch run.
+
+        On KDK-less Ventura+ Macs, root-patch kexts are copied to /Library/Extensions
+        and compiled into AuxiliaryKernelExtensions.kc before the APFS root snapshot
+        is sealed. If kernel-cache finalization or snapshot creation fails, leaving
+        those kexts in /Library/Extensions or AuxKC causes the next boot to load them
+        against the unchanged (unpatched) root snapshot.
+
+        Returns:
+            bool: True if all needed rollback steps succeeded (or none were needed),
+                  False if any cleanup or AuxKC restoration step failed.
+        """
+        rollback_ok = True
+        performed = False
+
+        if self._installed_auxkc_kexts:
+            logging.info("- Rolling back Data-volume kext changes after failed root patch")
+            for kext_name in self._installed_auxkc_kexts:
+                kext_path = Path(f"{self.mount_location_data}/Library/Extensions/{kext_name}")
+                if kext_path.exists() or kext_path.is_symlink():
+                    performed = True
+                    logging.info(f"  - Removing {kext_name} from {kext_path.parent}")
+                    try:
+                        result = subprocess_wrapper.run_as_root(
+                            ["/bin/rm", "-Rf", str(kext_path)],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                        )
+                        if result.returncode != 0:
+                            logging.error(f"  - Failed to remove {kext_path} (exit {result.returncode})")
+                            subprocess_wrapper.log(result)
+                            rollback_ok = False
+                    except Exception as e:
+                        logging.error(f"  - Failed to remove {kext_path}: {e}")
+                        rollback_ok = False
+
+        if (
+            self._auxkc_rebuilt
+            and self.constants.detected_os >= os_data.os_data.ventura
+            and self.skip_root_kmutil_requirement
+        ):
+            performed = True
+            logging.info("- Rebuilding Auxiliary Kernel Collection against the unchanged system volume")
+            try:
+                if not kernelcache.RebuildKernelCache(
+                    os_version=self.constants.detected_os,
+                    mount_location=self.mount_location,
+                    auxiliary_cache=False,
+                    auxiliary_cache_only=True,
+                ).rebuild():
+                    logging.error("- Failed to restore Auxiliary Kernel Collection during rollback")
+                    rollback_ok = False
+            except Exception as e:
+                logging.error(f"- Exception while restoring Auxiliary Kernel Collection: {e}")
+                logging.exception("Stack Trace:")
+                rollback_ok = False
+
+        if self._installed_coexistence_daemon:
+            performed = True
+            if self._clean_coexistence_daemon() is False:
+                rollback_ok = False
+
+        self.rollback_performed = performed
+        return rollback_ok
 
 
     def _patch_root_vol(self):
@@ -685,6 +830,13 @@ class PatchSysVolume:
         Executes patches and triggers kernel cache rebuild.
         """
         logging.info(f"- Running patches for {self.model}")
+        self._installed_auxkc_kexts = []
+        self._auxkc_rebuilt = False
+        self._installed_coexistence_daemon = False
+        self.failure_reason = ""
+        self.restart_unsafe = False
+        self.rollback_performed = False
+        self.user_already_prompted = False
         try:
             patches = self.patch_set_dictionary if self.patch_set_dictionary else HardwarePatchsetDetection(self.constants).patches
             self._execute_patchset(patches)
@@ -697,18 +849,27 @@ class PatchSysVolume:
 
             if not self._rebuild_root_volume():
                 # Kernel cache rebuild or snapshot creation failed: nothing new was sealed,
-                # but the root volume is still mounted at this point.
+                # so roll back any live Data-volume changes before unmounting.
                 logging.error("- Root patching aborted, no new snapshot was created. Your current system snapshot is unchanged.")
+                if not self._rollback_data_volume_changes():
+                    self.restart_unsafe = True
+                    logging.error("- Rollback of live Data-volume changes did not finish cleanly. Do NOT restart your Mac yet.")
                 self._unmount_root_vol()
                 return
         except Exception as e:
+            if not self.failure_reason:
+                detail = str(e).strip()
+                self.failure_reason = detail if detail else f"Unexpected error during patching ({type(e).__name__})."
             logging.error("We have a problem to execute patches and rebuild the Kernel Cache.")
             logging.exception("Stack Trace:")
             # Stop here: no kernel collection rebuild and no new APFS snapshot, so the
             # currently booted snapshot stays the boot target and root_patcher_succeeded
-            # stays False (no "finished successfully" prompt). Previously the root volume
-            # was also left mounted at this point.
+            # stays False (no "finished successfully" prompt). Roll back any live
+            # Data-volume kext/AuxKC changes written before the failure.
             logging.error("- Root patching aborted, no new snapshot was created. Your current system snapshot is unchanged.")
+            if not self._rollback_data_volume_changes():
+                self.restart_unsafe = True
+                logging.error("- Rollback of live Data-volume changes did not finish cleanly. Do NOT restart your Mac yet.")
             try:
                 self._unmount_root_vol()
             except Exception:
@@ -728,14 +889,9 @@ class PatchSysVolume:
         Returns:
             str: Full destination path
         """
-        try:
-            if method_type in [PatchType.OVERWRITE_SYSTEM_VOLUME, PatchType.MERGE_SYSTEM_VOLUME, PatchType.REMOVE_SYSTEM_VOLUME]:
-                return str(self.mount_location) + patch_directory
-            else:
-                return str(self.mount_location_data) + patch_directory
-        except Exception as e:
-            logging.error("We couldn't get the destination path.")
-            logging.exception("Stack Trace:")
+        if method_type in [PatchType.OVERWRITE_SYSTEM_VOLUME, PatchType.MERGE_SYSTEM_VOLUME, PatchType.REMOVE_SYSTEM_VOLUME]:
+            return str(self.mount_location) + patch_directory
+        return str(self.mount_location_data) + patch_directory
 
 
     def _handle_patch_removal(self, required_patches: dict, patch: str, kc_support_obj) -> None:
@@ -824,6 +980,20 @@ class PatchSysVolume:
                         required_patches[patch][method_install][install_patch_directory].pop(install_file)
 
                         destination_folder_path = updated_destination_folder_path
+
+                    if (
+                        install_file.endswith(".kext")
+                        and destination_folder_path == f"{self.mount_location_data}/Library/Extensions"
+                        and install_file not in self._installed_auxkc_kexts
+                    ):
+                        self._installed_auxkc_kexts.append(install_file)
+
+                    if (
+                        method_install in [PatchType.OVERWRITE_DATA_VOLUME, PatchType.MERGE_DATA_VOLUME]
+                        and f"{install_patch_directory}/{install_file}" in COEXISTENCE_DAEMON_PATHS
+                        and not Path(destination_folder_path, install_file).exists()
+                    ):
+                        self._installed_coexistence_daemon = True
 
                     logging.debug(f"Installing file: {install_file} to {destination_folder_path}")
                     install_new_file(source_folder_path, destination_folder_path, install_file, method_install)
@@ -1169,8 +1339,13 @@ class PatchSysVolume:
         GUI, the command line, the automatic root patch update and its boot daemon
         all come through here.
         """
+        self.failure_reason = ""
+        self.restart_unsafe = False
+        self.rollback_performed = False
+        self.user_already_prompted = False
         with system_lock.hold("Root patching") as locked:
             if not locked:
+                self.failure_reason = "Another BridgePatcher operation is already modifying the system. Wait for it to finish and try again."
                 return
             self._start_patch()
 
@@ -1188,44 +1363,68 @@ class PatchSysVolume:
         """
         logging.info("- Starting Patch Process")
         logging.info(f"- Determining Required Patch set for Darwin {self.constants.detected_os}")
+        self.failure_reason = ""
+        self.restart_unsafe = False
+        self.rollback_performed = False
+        self.user_already_prompted = False
 
         patchset_obj = HardwarePatchsetDetection(self.constants)
+        self._sync_hardware_details(patchset_obj.device_properties)
         if patchset_obj.device_properties.get(HardwarePatchsetValidation.T2_SSV_PROTECTED) is True:
+            self.failure_reason = "Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed."
             logging.error("- Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed.")
             if t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None:
                 logging.info("- Use Stage T2 Wi-Fi Firmware (--stage_t2_wifi_firmware) for SSV-safe Wi-Fi on this Mac.")
             return
         self.patch_set_dictionary = patchset_obj.patches
         if not self.patch_set_dictionary:
+            self.failure_reason = "No root patches are required for this Mac."
             logging.info("- No Root Patches required for your machine!")
             return
 
         logging.info("- Verifying whether Root Patching possible")
         if not patchset_obj.can_patch:
+            reasons = [
+                key.replace("Validation: ", "")
+                for key, value in patchset_obj.device_properties.items()
+                if key.startswith("Validation:")
+                and value is True
+                and key not in (
+                    HardwarePatchsetValidation.PATCHING_NOT_POSSIBLE,
+                    HardwarePatchsetValidation.UNPATCHING_NOT_POSSIBLE,
+                )
+            ]
+            self.failure_reason = "; ".join(reasons) if reasons else "Root patching validation failed."
             logging.error("- Cannot continue with patching!!!")
             patchset_obj.detailed_errors()
             return
 
         logging.info("- Patcher is capable of patching")
         if not reroute_payloads.payloads_ready(self.constants):
+            self.failure_reason = "Failed to mount BridgePatcher's internal payloads."
             logging.error("- Internal payloads failed to mount, cannot continue with patching!!!")
             return
         if not PatcherSupportPkgMount(self.constants).mount():
+            self.failure_reason = "Failed to mount PatcherSupportPkg (Universal-Binaries.dmg)."
             logging.error("- Critical resources missing, cannot continue with patching!!!")
             return
 
         if not self._mount_root_vol():
+            self.failure_reason = "Failed to mount the macOS root volume. Check SIP and AMFI settings."
             logging.error("- Failed to mount root volume, cannot continue with patching!!!")
             return
 
         if not self._run_sanity_checks():
             self._unmount_root_vol()
+            self.failure_reason = "A pending macOS update or upgrade was detected on the root volume. Finish or cancel that update before patching."
             logging.error("- Failed sanity checks: Pending updates/upgrades detected.")
             logging.info("It is recommended to install that update/upgrade and only then run the patcher once again.")
 
             # Offer the user a choice. Never sys.exit() here: start_patch() runs on a worker
             # thread, so exiting would surface as an unrelated "internal error" in the GUI
             # instead of returning control to the menu.
+            if self.constants.gui_mode:
+                self.user_already_prompted = True
             if self._prompt_open_software_update():
                 self._open_software_update()
             else:
@@ -1240,6 +1439,9 @@ class PatchSysVolume:
             # No automatic start_unpatch() here: a failed patch run never creates a new
             # snapshot, so there is nothing to undo. Unpatching would revert to Apple's
             # last sealed snapshot and also discard earlier, working root patches.
+            if not self.failure_reason:
+                detail = str(e).strip()
+                self.failure_reason = detail if detail else f"Unexpected error during patching ({type(e).__name__})."
             logging.error("Failed to root patch the volume")
             logging.exception("Stack Trace:")
             logging.error("- No new snapshot was created. Your current system snapshot is unchanged.")
@@ -1255,8 +1457,13 @@ class PatchSysVolume:
 
         Takes the same lock as 'start_patch()'
         """
+        self.failure_reason = ""
+        self.restart_unsafe = False
+        self.rollback_performed = False
+        self.user_already_prompted = False
         with system_lock.hold("Reverting root patches") as locked:
             if not locked:
+                self.failure_reason = "Another BridgePatcher operation is already modifying the system. Wait for it to finish and try again."
                 return
             self._start_unpatch()
 
@@ -1268,15 +1475,22 @@ class PatchSysVolume:
         Reverts APFS snapshot to undo patches.
         """
         logging.info("- Starting Unpatch Process")
+        self.failure_reason = ""
+        self.restart_unsafe = False
+        self.rollback_performed = False
+        self.user_already_prompted = False
         patchset_obj = HardwarePatchsetDetection(self.constants)
+        self._sync_hardware_details(patchset_obj.device_properties)
 
         if not patchset_obj.can_unpatch:
+            self.failure_reason = "Cannot revert root patches while System Integrity Protection (SIP) is enabled."
             logging.error("- Cannot continue with unpatching!!!")
             logging.error("If you continue to encounter this error, consider to start an upgrade in place to fix this error, no data will be lost.")
             patchset_obj.detailed_errors()
             return
 
         if not self._mount_root_vol():
+            self.failure_reason = "Failed to mount the macOS root volume. Check SIP and AMFI settings."
             logging.error("- Failed to mount root volume, cannot continue with unpatching!!!")
             logging.info("This error may appear due to misconfiguration of Apple Mobile File Integrity (AMFI) or/and System Integrity Protection (SIP).")
             logging.info("To check whether that's the issue or not, do the following:")
