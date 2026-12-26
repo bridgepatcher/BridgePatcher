@@ -132,6 +132,12 @@ jobs:
           SPAM_NAMES: "oclp"
           SPAM_TERMS: "彩票|购彩|博彩|时时彩|六合彩|快3|快三|竞彩|体彩|百家乐|棋牌|牛牛|飞艇|大小单双|倍投|下注|赌场|娱乐城"
           SPAM_MIN_FILES: "10"
+          # --- Attacks seen by hand on lookalike sites ---
+          # For what the scan can't see, such as the ads a browser loads. Marked ⛔ in the websites table while
+          # the site is listed; remove the line once it's no longer true. One per line:
+          # host | kind (see ATTACKS in typosquat_sites.py) | what was seen, and when
+          SEEN_THREATS: |
+            opencorelegacypatcher.net | fake_download_ad | "Start Your Download" ad for PC App Store (adware), seen 2026-12-26
           # --- Other sites to avoid (checked by hand) ---
           # Sites that don't imitate the name but mislead visitors about the project or serve
           # malicious ads. One per line: host | what was found | where it's documented

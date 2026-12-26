@@ -38,7 +38,7 @@ import lookalike_malware  # noqa: E402
 import lookalike_triage as triage  # noqa: E402
 import malicious_forks  # noqa: E402
 import typosquat_sites as ts  # noqa: E402
-from bridgepatcher_tracker import REASONS_LIMIT, name_only, name_rule, status_of  # noqa: E402
+from bridgepatcher_tracker import REASONS_LIMIT, UNCHECKED, name_only, name_rule, status_of  # noqa: E402
 from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, looks_like,  # noqa: E402
                              non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
                              says_unofficial, shared_history, shipped_version, summary, variants, version_jump, version_key)
@@ -688,6 +688,8 @@ def checked_status(r):
         return FOR_SALE
     if r.get("fake404"):
         return FAKE_404
+    if r.get("unchecked"):
+        return f"🟢 online, {UNCHECKED}"
     return "🟢 online" + (f" (HTTP {r['status']})" if r.get("status") not in (None, 200) else "")
 
 
