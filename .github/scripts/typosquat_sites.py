@@ -31,7 +31,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bridgepatcher_tracker import REDIRECTS, UNCHECKED, Tracker  # noqa: E402
+from bridgepatcher_tracker import MISLEADS, REDIRECTS, UNCHECKED, Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
                              looks_like, paginate, request, skeleton, summary, variants)
 from user_agent import BROWSER_USER_AGENTS, user_agent
@@ -111,6 +111,10 @@ MALVERTISING = ("propellerads", "propeller-tracking", "popads.net", "popcash.net
 # loaded in a browser and change per visitor. One per line: host | kind (see ATTACKS) | what was seen, and when
 SEEN_THREATS = [[c.strip() for c in line.split("|", 2)] for line in os.environ.get("SEEN_THREATS", "").splitlines()
                 if line.strip() and not line.strip().startswith("#")]
+# What the maintainers saw on a lookalike site that misleads visitors without attacking them (e.g. made-up
+# reviews): marked ⚠️, not ⛔. One per line: host | what was seen, and when
+SEEN_MISLEADING = [[c.strip() for c in line.split("|", 1)] for line in os.environ.get("SEEN_MISLEADING", "").splitlines()
+                   if line.strip() and not line.strip().startswith("#")]
 # Text that an honest page about this fork would contain
 DISCLAIMERS = ("not affiliated", "unofficial", "independent community fork", "nicht mit dortania",
                "nicht offiziell", "inoffiziell")
@@ -1296,6 +1300,13 @@ SITE_MALWARE_MAX = int(os.environ.get("SITE_MALWARE_MAX_MB", "1200")) * 1024 * 1
 SITE_MALWARE_LOCK = threading.Lock()
 # How many pages behind a lookalike's download links are searched for the files it hosts
 SITE_DOWNLOAD_PAGES = 3
+# How many download links that don't name a file are followed to see if they lead to one
+SITE_LINK_PROBES = 6
+# Links without a file name in them that turned out to lead to a file (offered_downloads())
+FILE_LINKS = set()
+# What the scan of the files a website offers showed (hosted_malware()): the page's address -> a note for the
+# tracker issue, and the files' addresses -> (findings, note), as several lookalikes can share the same files
+SCAN_NOTES, SCANNED_FILES = {}, {}
 # The projects whose release files lookalikes copy
 OFFICIAL_BUILDS = ("dortania/OpenCore-Legacy-Patcher", "bridgepatcher/BridgePatcher")
 # How a real installer of each type starts: anything else (e.g. an error page) isn't compared
@@ -1348,6 +1359,8 @@ def _download_for_scan(url, folder, n):
                     print(f"  {url}: bigger than {SITE_MALWARE_MAX // (1024 * 1024)} MB, not scanned")
                     return None
                 f.write(chunk)
+            if not size:
+                raise ValueError("it's empty")
             if expected and int(expected) != size:  # urllib doesn't report a download that was cut off
                 raise ValueError(f"only {size} of {expected} bytes")
     except (OSError, http.client.HTTPException, ValueError) as e:
@@ -1380,33 +1393,34 @@ def official_files():
 
 def altered_build(path, url):
     """Is the file at path, which a lookalike offers at url, named like an official installer without being
-    one? Returns the reason or "". Not judged: files on GitHub (a fork's own builds), ones that aren't an
-    installer, and ones as big as an official file GitHub has no checksum for (releases before mid-2025)."""
+    one? Returns the reason, "" if it's identical to an official one, or None if it isn't judged:
+    files on GitHub (a fork's own builds), ones that aren't an installer, and ones as big as an official file GitHub has no checksum for (releases before mid-2025)."""
     parts = urllib.parse.urlsplit(url)
     name = os.path.basename(urllib.parse.unquote(parts.path))
     magic = INSTALLER_MAGIC.get(os.path.splitext(name)[1].lower())
     if not magic or host_in((parts.hostname or "").lower(), ("github.com", "githubusercontent.com")):
-        return ""
+        return None
     with open(path, "rb") as f:
         if f.read(len(magic)) != magic:
-            return ""
+            return None
         f.seek(0)
         sha256 = hashlib.file_digest(f, "sha256").hexdigest()
     official = (official_files() or {}).get(name.lower())
     if not official:
-        return ""
+        return None
     if any(sha256 == known for _size, known in official):
         print(f"  {url} is identical to an official release file")
         return ""
     if any(known is None and size == os.path.getsize(path) for size, known in official):
         print(f"  {url} can't be compared: GitHub has no checksum for an official file of the same size")
-        return ""
+        return None
     return f"its {name} matches no official release (SHA-256 {sha256})"
 
 
 def offered_downloads(page, base, follow=False):
     """The download_links() of a page. With follow, also those of up to SITE_DOWNLOAD_PAGES pages of the same
-    website they lead to: many sites only link the file itself on a separate download page."""
+    website they lead to: many sites only link the file itself on a separate download page. Links that don't
+    show it (no file name, a redirect to another host) but lead to a file are added too (see FILE_LINKS)."""
     links = download_links(page, base)
     if not follow:
         return links
@@ -1417,19 +1431,37 @@ def offered_downloads(page, base, follow=False):
                     and not BIN_EXT.search(urllib.parse.urlsplit(u).path)
                     and not RISKY_EXT.search(urllib.parse.urlsplit(u).path)} - {here})
     for url in pages[:SITE_DOWNLOAD_PAGES]:
-        _status, final, text = fetch(url)
+        status, final, text = fetch(url)
         if text:
             links = links | download_links(text, final)
+        elif status == 200:
+            FILE_LINKS.add(final)
+            links = links | {final}
+    unclear = sorted(u for u in links if not is_file_link(u) and urllib.parse.urldefrag(u)[0] not in {here, *pages}
+                     and not host_in((urllib.parse.urlsplit(u).hostname or "").lower(), OFFICIAL_DOWNLOADS))
+    for url in unclear[:SITE_LINK_PROBES]:
+        status, final, text = fetch(url)
+        if status == 200 and not text and not host_in((urllib.parse.urlsplit(final).hostname or "").lower(),
+                                                      ("github.com", "githubusercontent.com")):
+            FILE_LINKS.add(final)
+            links = links | {final}
     return links
+
+
+def is_file_link(url):
+    """Does url lead straight to an installer, archive or executable?"""
+    path = urllib.parse.urlsplit(url).path
+    return bool(DOWNLOAD_EXT.search(url) or RISKY_EXT.search(path) or BIN_EXT.search(path) or url in FILE_LINKS)
 
 
 def hosted_malware(offered, base, scripts, lookalike=False):
     """The malware a harmful site hosts, as site_threats() findings: ClamAV's verdict on the files it offers
     (offered: its download links) and the script its ClickFix command downloads, and for a lookalike, copies of
-    official installers that were altered. Empty when nothing is found or nothing could be scanned."""
-    urls = [u for u in sorted(offered)
-            if (DOWNLOAD_EXT.search(u) or RISKY_EXT.search(urllib.parse.urlsplit(u).path) or BIN_EXT.search(urllib.parse.urlsplit(u).path))
-            and describe_host(u).lower() not in OFFICIAL_DOWNLOADS]
+    official installers that were altered. Empty when nothing is found or nothing could be scanned; what was
+    scanned is noted in SCAN_NOTES."""
+    # Links that name their file come first
+    urls = [u for u in sorted(offered, key=lambda u: (u in FILE_LINKS, u))
+            if is_file_link(u) and describe_host(u).lower() not in OFFICIAL_DOWNLOADS]
     for text in scripts:
         for m in CLIPBOARD_WRITE.finditer(text):
             near = text[max(0, m.start() - 1500): m.end() + 1500]
@@ -1439,17 +1471,22 @@ def hosted_malware(offered, base, scripts, lookalike=False):
     if not urls:
         return []
     with SITE_MALWARE_LOCK:
-        if SITE_MALWARE_SCANS[0] <= 0:
-            print(f"  the files of {base} weren't scanned: SITE_MALWARE_SCANS is used up")
-            return []
-        SITE_MALWARE_SCANS[0] -= 1
-        return _scan_files(urls, base, lookalike)
+        key = (tuple(urls), lookalike)
+        if key not in SCANNED_FILES:
+            if SITE_MALWARE_SCANS[0] <= 0:
+                print(f"  the files of {base} weren't scanned: SITE_MALWARE_SCANS is used up")
+                SCAN_NOTES[base] = "not scanned in this run"
+                return []
+            SITE_MALWARE_SCANS[0] -= 1
+            SCANNED_FILES[key] = _scan_files(urls, base, lookalike)
+        found, SCAN_NOTES[base] = SCANNED_FILES[key]
+        return list(found)
 
 
 def _scan_files(urls, base, lookalike):
-    """hosted_malware()'s findings in the files at urls."""
+    """hosted_malware()'s findings in the files at urls, and its note about the scan."""
     import lookalike_malware  # only needed here; it imports release_assets
-    found, hits = [], []
+    found, hits, identical, scanned = [], [], 0, True
     folder = tempfile.mkdtemp(prefix="site-malware-")
     try:
         names = {}
@@ -1457,15 +1494,17 @@ def _scan_files(urls, base, lookalike):
             path = _download_for_scan(url, folder, n)
             if path:
                 names[os.path.basename(path)] = url
-                altered = altered_build(path, url) if lookalike else ""
+                altered = altered_build(path, url) if lookalike else None
+                identical += altered == ""
                 if altered:
                     found.append(attack("altered_build", f"{altered}, downloaded from {describe_host(url)}"))
         if not names:
-            return []
+            return [], "couldn't be downloaded for the malware scan"
         try:
             hits = lookalike_malware.clamav_findings(folder)
         except lookalike_malware.ScanError as e:
             print(f"::warning::Couldn't scan the files of {base} for malware: {e}")
+            scanned = False
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     for hit in hits:
@@ -1473,7 +1512,23 @@ def _scan_files(urls, base, lookalike):
         source = names.get(file.split("/")[0], file)
         found.append(attack("malware", f"hosts {malware_kind(signature)} (ClamAV: {signature}), "
                                        f"downloaded from {describe_host(source)}"))
-    return list(dict.fromkeys(found))
+    note = [f"{len(names)} of {len(urls)} checked"]
+    if identical:
+        note.append(f"{identical} identical to official release files")
+    if not scanned:
+        note.append("malware scan failed")
+    elif not hits:
+        note.append("ClamAV found no malware")
+    return list(dict.fromkeys(found)), ", ".join(note)
+
+
+def site_notes(r):
+    """What a website's Status column adds to its state (r: inspect()'s result): what misleads its visitors
+    (SEEN_MISLEADING), and what the scan of the files it offers showed (SCAN_NOTES)."""
+    notes = [f"{MISLEADS}: {'; '.join(r['misleading'])}"] if r.get("misleading") else []
+    if r.get("scan_note"):
+        notes.append(f"🔍 downloads from unofficial sources: {r['scan_note']}")
+    return "".join(f" · {note}" for note in notes)
 
 
 def _decoded_atob(text):
@@ -1615,7 +1670,7 @@ def site_threats(page, base, lookalike=False):
         found.append(attack("cryptojacking", "an in-browser cryptominer"))
     offered = offered_downloads(page, base, follow=lookalike)
     if found or any(not host_in((urllib.parse.urlsplit(u).hostname or "").lower(), ("github.com",))
-                    for u in offered if DOWNLOAD_EXT.search(u)):
+                    for u in offered if DOWNLOAD_EXT.search(u) or u in FILE_LINKS):
         # What malware it hosts: only for a site that's already harmful or offers installers off GitHub
         found += hosted_malware(offered, base, scripts, lookalike)
     return found
@@ -1742,10 +1797,12 @@ def inspect(host, path):
     threats += [attack(kind, seen) for h, kind, seen in SEEN_THREATS if h.lower() == host]
     if cloaked:
         threats.insert(0, attack("cloaking", "shows bots a fake 404 page and real visitors another page"))
+    misleading = [seen for h, seen in SEEN_MISLEADING if h.lower() == host]
     if fake404:
         print(f"Lookalike {host}{path} serves a fake 404 (HTTP {status})" + (", hiding a real page" if cloaked else ""))
     return {
         "fake404": fake404, "threats": threats, "unchecked": bool(CHALLENGE_PAGE.search(page)),
+        "misleading": misleading, "scan_note": SCAN_NOTES.get(final, ""),
         "host": host, "url": final, "status": status, "ips": ips,
         "title": re.sub(r"\s+", " ", title.group(1)).strip()[:150] if title else "",
         "markers": hits, "download_hosts": dl_hosts,
@@ -2340,6 +2397,7 @@ def tracker_entry(r, tracker):
         status = f"🟢 online, {REDIRECTS} {r['redirect']['to']}"
     else:
         status = f"🟢 online (HTTP {r['status']})" if r.get("status") else "🟢 registered"
+    status += site_notes(r)
     parts = list(r.get("threats") or []) + ([redirect_note(r)] if r.get("redirect") else [])
     if r.get("markers") and r["markers"][0] == FORMER_HOST_MARK:
         parts.append("former official address of this project, no longer ours")

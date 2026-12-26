@@ -198,6 +198,13 @@ class TestBotCheckPage(unittest.TestCase):
         self.assertIn("⛔ Malvertising (fake download ads)", status)
         self.assertEqual(note, "")
 
+    def test_misleading_site_is_marked_without_calling_it_malicious(self) -> None:
+        with mock.patch.object(self.ts, "SEEN_MISLEADING", [["examplepatcher.example", "likely fake reviews, seen 2026-12-26"]]):
+            status, note = self._status("<title>Example Patcher</title><p>Loved by everyone</p>")
+        self.assertIn("⚠️ misleads visitors: likely fake reviews, seen 2026-12-26", status)
+        self.assertNotIn("⛔", status)
+        self.assertEqual(note, "")
+
     def test_page_mentioning_a_bot_check_is_still_checked(self) -> None:
         status, note = self._status("<title>Example Patcher</title><p>One moment, please...</p>")
         self.assertNotIn("not checked", status)
@@ -213,8 +220,8 @@ class TestHostedBuilds(unittest.TestCase):
     def setUp(self) -> None:
         self.ts = _load_typosquat_sites()
 
-    def _threats(self, content, official=None, clamav=(), url=FILE, lookalike=True):
-        """site_threats() of a site whose download page links url, serving content there."""
+    def _threats(self, content, official=None, clamav=(), url=FILE, lookalike=True, leads_to=None):
+        """site_threats() of a site whose download page links url (which redirects to leads_to), serving content there."""
         pages = {"https://lookalike.example/download/": f'<a href="{url}">Download 2.5.1</a>'}
 
         def download(link, folder, n):
@@ -226,7 +233,7 @@ class TestHostedBuilds(unittest.TestCase):
             official = {"opencore-patcher.pkg": [(len(self.GOOD), hashlib.sha256(self.GOOD).hexdigest())]}
         scan = mock.Mock(ScanError=RuntimeError, clamav_findings=mock.Mock(return_value=list(clamav)))
         with (
-            mock.patch.object(self.ts, "fetch", side_effect=lambda u, **_kw: (200, u, pages.get(u, ""))),
+            mock.patch.object(self.ts, "fetch", side_effect=lambda u, **_kw: (200, leads_to if leads_to and u == url else u, pages.get(u, ""))),
             mock.patch.object(self.ts, "_download_for_scan", side_effect=download),
             mock.patch.object(self.ts, "official_files", return_value=official),
             mock.patch.dict(sys.modules, {"lookalike_malware": scan}),
@@ -243,8 +250,31 @@ class TestHostedBuilds(unittest.TestCase):
         self.assertEqual(self.ts.attack_names(threats), ["Malware distribution"])
         self.assertIn("infostealer (Amos, macOS)", threats[0])
 
+    def _note(self):
+        return self.ts.site_notes({"scan_note": self.ts.SCAN_NOTES["https://lookalike.example/"]})
+
     def test_unmodified_copy_is_not_flagged(self) -> None:
         self.assertEqual(self._threats(self.GOOD), [])
+        self.assertIn("1 of 1 checked, 1 identical to official release files, ClamAV found no malware", self._note())
+
+    def test_file_behind_a_link_without_a_file_name_is_checked(self) -> None:
+        for link in ("https://lookalike.example/get?id=1", "https://dl.other.example/get?id=1"):
+            with self.subTest(link=link):
+                self.setUp()
+                threats = self._threats(self.BAD, url=link, leads_to=self.FILE)
+                self.assertEqual(self.ts.attack_names(threats), ["Altered installer (not an official build)"])
+
+    def test_link_that_leads_to_the_official_file_is_not_scanned(self) -> None:
+        official = "https://release-assets.githubusercontent.com/x"
+        self.assertEqual(self._threats(self.BAD, url="https://dl.other.example/get", leads_to=official), [])
+        self.assertEqual(self.ts.SCAN_NOTES, {})
+
+    def test_same_files_are_scanned_once_and_a_skipped_scan_is_shown(self) -> None:
+        self.ts.SITE_MALWARE_SCANS[0] = 1
+        self.assertTrue(self._threats(self.BAD))
+        self.assertTrue(self._threats(self.BAD))  # used up, but these files were scanned already
+        self.assertEqual(self._threats(self.BAD, url="https://files.other.example/OpenCore-Patcher.pkg"), [])
+        self.assertIn("not scanned in this run", self._note())
 
     def test_nothing_is_judged_without_a_reliable_comparison(self) -> None:
         self.assertEqual(self._threats(self.BAD, official={}), [])

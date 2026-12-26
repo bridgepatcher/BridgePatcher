@@ -138,6 +138,10 @@ jobs:
           # host | kind (see ATTACKS in typosquat_sites.py) | what was seen, and when
           SEEN_THREATS: |
             opencorelegacypatcher.net | fake_download_ad | "Start Your Download" ad for PC App Store (adware), seen 2026-12-26
+          # What misleads visitors without attacking them, such as made-up reviews. Marked ⚠️, not ⛔.
+          # One per line: host | what was seen, and when
+          SEEN_MISLEADING: |
+            opencorelegacypatcher.cc | likely fake reviews (4.9 stars "based on 2,417 community ratings", no source given), seen 2026-12-26
           # --- Other sites to avoid (checked by hand) ---
           # Sites that don't imitate the name but mislead visitors about the project or serve
           # malicious ads. One per line: host | what was found | where it's documented

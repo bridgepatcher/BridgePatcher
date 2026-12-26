@@ -102,7 +102,7 @@ class HardwarePatchsetValidation(StrEnum):
     NVDA_DRV_MISSING              = "Validation: nvda_drv(_vrl) variable missing"
     PATCHING_NOT_POSSIBLE         = "Validation: Patching not possible"
     UNPATCHING_NOT_POSSIBLE       = "Validation: Unpatching not possible"
-    REPATCHING_NOT_SUPPORTED      = "Validation: Revert first to update or reinstall BridgePatcher patches"
+    REPATCHING_NOT_SUPPORTED      = "Validation: Older conflicting patches detected, revert patches and reboot first"
     ROOT_VOLUME_DIRTY             = "Validation: The system volume was modified outside of the patcher. Revert the root patches, restart your Mac and patch again."
     T2_SSV_PROTECTED              = "Validation: Root patching disabled on T2 Macs (SSV stays sealed)"
 
@@ -126,13 +126,6 @@ ROOT_MODERN_WIRELESS_KEYS: set = {
     "Modern Wireless Common",
     "Modern Wireless Extended",
     "Modern Wireless", # Written by older fork builds
-}
-
-# Modern Audio before the EFI audio kext stack: full AppleHDA.kext (26.0 Beta 1)
-# on the system volume. Replacing it with 26.0 Beta 1-Stub requires the OpenCore
-# of this build to inject AppleHDA and its dependencies into BootKC.
-ROOT_MODERN_AUDIO_KEYS: set = {
-    "Modern Audio",
 }
 
 # Patchsets installed during the network-only first stage of root patching
