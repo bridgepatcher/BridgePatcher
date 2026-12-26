@@ -69,6 +69,10 @@ class ModernAudio(BaseHardware):
         return HardwareVariant.MISCELLANEOUS
 
 
+    def requires_kernel_debug_kit(self) -> bool:
+        return self._xnu_major >= os_data.tahoe.value
+
+
     def _modern_audio_patches(self) -> dict:
         """
         Patches for Modern Audio
@@ -77,7 +81,7 @@ class ModernAudio(BaseHardware):
             "Modern Audio": {
                 PatchType.OVERWRITE_SYSTEM_VOLUME: {
                     "/System/Library/Extensions": {
-                        "AppleHDA.kext":      "26.0 Beta 1-Stub",  # Stub HDA with HAL plugin, resources, and minimal Info.plist
+                        "AppleHDA.kext":      "26.0 Beta 1",
                     },
                 },
             },

@@ -102,11 +102,6 @@ class KernelCacheSupport:
         with plist_path.open("rb") as f:
             plist_data = plistlib.load(f)
 
-        # The Tahoe AppleHDA stub carries only its HAL plugin and .xml.zlib resources
-        # (no kernel executable) and must stay in /System/Library/Extensions.
-        if install_file == "AppleHDA.kext" and self.detected_os >= os_data.os_data.tahoe and "CFBundleExecutable" not in plist_data:
-            return destination_folder_path
-
         # Check if we need to update the 'OSBundleRequired' entry
         if not plist_data["CFBundleIdentifier"].startswith("com.apple."):
             return updated_install_location
