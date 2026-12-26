@@ -77,7 +77,7 @@ jobs:
     # A release build cancels this job to free the macOS runners (build-release.yml, make-room);
     # the next daily run tries again.
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     permissions: &capture-permissions
       contents: read
     # A failure here isn't final: safari-tls-capture-intel takes over, and the run only
@@ -104,6 +104,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Record Safari's TLS and HTTP/2 handshake
+        timeout-minutes: 10
         run: |
           python3 -m pip install --quiet --disable-pip-version-check hpack==4.1.0
           python3 .github/scripts/safari_tls_fingerprint.py capture --out "$RUNNER_TEMP/safari-tls.json"
@@ -125,7 +126,7 @@ jobs:
     needs: safari-tls-capture
     if: "!cancelled() && needs.safari-tls-capture.result != 'skipped' && needs.safari-tls-capture.outputs.done != 'true'"
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 30
     permissions: *capture-permissions
     outputs: *capture-outputs
     steps: *capture-steps
