@@ -658,8 +658,7 @@ class BuildSupport:
             "AirPortAtheros40.kext",
             "AppleAirPortBrcm43224.kext",
             "AirPortBrcm4360_Injector.kext",
-            "AirPortBrcmNIC_Injector.kext",
-            "AppleMikeyDriver.kext",
+            "AirPortBrcmNIC_Injector.kext"
         ]
 
         kexts_dir = Path(self.constants.opencore_release_folder / "EFI/OC/Kexts")

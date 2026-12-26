@@ -31,7 +31,9 @@ UNIVERSAL_BINARIES_ASSET = "Universal-Binaries.dmg"
 
 # Optional pinned overrides, see module docstring.
 UNIVERSAL_BINARIES_SHA256 = {
-    # dortania/PatcherSupportPkg 2.0.13 (903251456 bytes), bundled with the app
+    # dortania/PatcherSupportPkg 2.0.14 (903526912 bytes), bundled with the app
+    "2.0.14": "27e22873e97628a61b0eccf90bc60b7678df5dccfb46e0e101a90e04e17adbdd",
+    # dortania/PatcherSupportPkg 2.0.13 (903251456 bytes)
     "2.0.13": "e34fa13dbf84e15b527a5df7e838cf194a70375b21651acee7b4185656116988",
     # dortania/PatcherSupportPkg 2.0.12 (902978048 bytes)
     "2.0.12": "3b05c4c04d890bfad2efd5d181f20356ff1011a740de3816364e12ab8c2e837b",
