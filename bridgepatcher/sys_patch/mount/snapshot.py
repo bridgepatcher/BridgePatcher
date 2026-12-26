@@ -5,7 +5,6 @@ snapshot.py: Handling APFS snapshots
 import logging
 import platform
 import subprocess
-import sys
 
 from ...datasets import os_data
 from ...support  import subprocess_wrapper
@@ -48,7 +47,7 @@ class APFSSnapshot:
         if result.returncode != 0:
             logging.error("Failed to create APFS snapshot")
             subprocess_wrapper.log(result)
-            if "Can't use last-sealed-snapshot or create-snapshot on non system volume" in result.stdout.decode():
+            if "Can't use last-sealed-snapshot or create-snapshot on non system volume" in (result.stdout or b"").decode("utf-8", errors="replace"):
                 logging.info("- This is an APFS bug with Monterey and newer! Perform a clean installation to ensure your APFS volume is built correctly")
 
             return False
@@ -68,6 +67,6 @@ class APFSSnapshot:
             logging.error("Failed to revert APFS snapshot")
             subprocess_wrapper.log(result)
             logging.info("Since we cannot revert the APFS snapshot, I highly recommend to either reinstall macOS or perform (repair) upgrade of the existing installation")
-            sys.exit(3)
+            return False
 
         return True

@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import plistlib
+import shutil
 import subprocess
 import tempfile
 
@@ -56,7 +57,8 @@ class InstallAutomaticPatchingServices:
         """
 
         try:
-            info = plistlib.load((bundle_path / "Contents" / "Info.plist").open("rb"))
+            with (bundle_path / "Contents" / "Info.plist").open("rb") as f:
+                info = plistlib.load(f)
         except Exception:
             return False
 
@@ -146,7 +148,7 @@ class InstallAutomaticPatchingServices:
         return plistlib.dumps(service_plist)
 
 
-    def _stage_bytes(self, name: str, content: bytes) -> str:
+    def _stage_bytes(self, name: str, content: bytes, staging_directory: Path = None) -> str:
         """
         Write rendered service bytes to a private (0700) temporary directory
 
@@ -155,9 +157,12 @@ class InstallAutomaticPatchingServices:
         between this write and the copy (TOCTOU), which is why the installed file
         is verified against 'content' afterwards.
         """
-        if self._staging_directory is None:
-            self._staging_directory = Path(tempfile.mkdtemp(prefix="bridgepatcher-launch-services-"))
-        staged_service = self._staging_directory / name
+        target_dir = staging_directory
+        if target_dir is None:
+            if self._staging_directory is None:
+                self._staging_directory = Path(tempfile.mkdtemp(prefix="bridgepatcher-launch-services-"))
+            target_dir = self._staging_directory
+        staged_service = target_dir / name
         if staged_service.exists() or staged_service.is_symlink():
             staged_service.unlink()
         # O_EXCL + O_NOFOLLOW: never write through a planted file or symlink
@@ -218,7 +223,8 @@ class InstallAutomaticPatchingServices:
                 continue
 
             try:
-                service_plist = plistlib.load(Path(service).open("rb"))
+                with Path(service).open("rb") as f:
+                    service_plist = plistlib.load(f)
                 program = service_plist.get("ProgramArguments", [""])[0]
             except Exception as e:
                 logging.info(f"- Failed to read {Path(service).name}, leaving in place: {e}")
@@ -398,13 +404,17 @@ class InstallAutomaticPatchingServices:
             logging.info(f"  - Creating {Path(destination).parent} directory")
             subprocess_wrapper.run_as_root_and_verify(["/bin/mkdir", "-p", Path(destination).parent], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-        source = self._stage_bytes(name, content)
-        subprocess_wrapper.run_as_root_and_verify(generate_copy_arguments(source, destination), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        staging_dir = Path(tempfile.mkdtemp(prefix="bridgepatcher-launch-services-"))
+        try:
+            source = self._stage_bytes(name, content, staging_directory=staging_dir)
+            subprocess_wrapper.run_as_root_and_verify(generate_copy_arguments(source, destination), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-        # Lock the file down first, then check it is really what we rendered
-        subprocess_wrapper.run_as_root_and_verify(["/usr/sbin/chown", "root:wheel", destination], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        subprocess_wrapper.run_as_root_and_verify(["/bin/chmod", "644", destination], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        self._verify_installed_service(destination, content)
+            # Lock the file down first, then check it is really what we rendered
+            subprocess_wrapper.run_as_root_and_verify(["/usr/sbin/chown", "root:wheel", destination], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            subprocess_wrapper.run_as_root_and_verify(["/bin/chmod", "644", destination], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self._verify_installed_service(destination, content)
+        finally:
+            shutil.rmtree(staging_dir, ignore_errors=True)
 
 
     def install_root_owned_file(self, destination: str, content: bytes) -> None:
@@ -513,7 +523,8 @@ class InstallAutomaticPatchingServices:
                 logging.info(f"  - Failed to check if {kext.name} is a directory: {e}")
                 continue
             try:
-                kext_plist = plistlib.load(open(f"{kext}/Contents/Info.plist", "rb"))
+                with open(f"{kext}/Contents/Info.plist", "rb") as f:
+                    kext_plist = plistlib.load(f)
             except Exception as e:
                 logging.info(f"  - Failed to load plist for {kext.name}: {e}")
                 continue

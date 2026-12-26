@@ -100,9 +100,23 @@ class SysPatchHelpers:
             with open(path, 'rb') as f:
                 data = f.read()
                 data = data.replace(board_to_patch_hex, reported_board_hex)
-            with open(path, 'wb') as f:
-                f.write(data)
-        except (OSError, IOError) as e:
+            try:
+                with open(path, 'wb') as f:
+                    f.write(data)
+            except PermissionError:
+                # Universal-Binaries.dmg can attach as root via mount_dmg()'s elevated retry.
+                temp_dir = tempfile.mkdtemp(prefix="bridgepatcher-snb-")
+                try:
+                    staged_path = Path(temp_dir) / path.name
+                    staged_path.write_bytes(data)
+                    subprocess_wrapper.run_as_root_and_verify(
+                        ["/bin/cp", str(staged_path), str(path)],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                    )
+                finally:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+        except Exception as e:
             logging.error(f"Failed to patch binary: {e}")
             logging.exception("Stack Trace:")
             raise Exception(f"Failed to patch AppleIntelSNBGraphicsFB.kext: {e}")
@@ -240,13 +254,39 @@ class SysPatchHelpers:
                 except OSError:
                     pass
 
+        plist_bytes = plistlib.dumps(data, sort_keys=False)
+
         # Write to a temporary file first, then rename (atomic write)
         temp_path = source_path_file.with_suffix(source_path_file.suffix + '.tmp')
         try:
             with temp_path.open("wb") as f:
-                plistlib.dump(data, f, sort_keys=False)
+                f.write(plist_bytes)
             # Atomic rename to target location
             temp_path.replace(source_path_file)
+        except PermissionError:
+            # payloads.dmg can attach as root via mount_dmg()'s elevated retry;
+            # stage the manifest in a private temp dir and copy it in as root.
+            temp_dir = tempfile.mkdtemp(prefix="bridgepatcher-manifest-")
+            try:
+                staged_path = Path(temp_dir) / file_name
+                staged_path.write_bytes(plist_bytes)
+                if source_path_file.exists() or source_path_file.is_symlink():
+                    subprocess_wrapper.run_as_root(
+                        ["/bin/rm", "-f", str(source_path_file)],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                    )
+                subprocess_wrapper.run_as_root_and_verify(
+                    ["/bin/cp", str(staged_path), str(source_path_file)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                )
+            except Exception as e:
+                logging.error(f"Failed to write patchset plist as root: {e}")
+                logging.exception("Stack Trace:")
+                return False
+            finally:
+                shutil.rmtree(temp_dir, ignore_errors=True)
         except (OSError, IOError) as e:
             logging.error(f"Failed to write patchset plist: {e}")
             logging.exception("Stack Trace:")

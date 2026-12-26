@@ -17,6 +17,7 @@ import binascii
 import plistlib
 import contextlib
 import subprocess
+import threading
 import ctypes
 import fcntl
 import py_sip_xnu
@@ -973,10 +974,12 @@ def check_cli_args():
 _SECURITY_FRAMEWORK = "/System/Library/Frameworks/Security.framework/Security"
 
 _errAuthorizationSuccess              = 0
+_errAuthorizationInvalidRef           = -60002
 _errAuthorizationCanceled             = -60006
 _kAuthorizationFlagDefaults           = 0
 _kAuthorizationFlagInteractionAllowed = 1 << 0
 _kAuthorizationFlagExtendRights       = 1 << 1
+_kAuthorizationFlagDestroyRights      = 1 << 3
 _kAuthorizationRightExecute           = b"system.privilege.admin"
 _kAuthorizationEnvironmentPrompt      = b"prompt"
 
@@ -1000,6 +1003,25 @@ class _AuthorizationItemSet(ctypes.Structure):
 
 
 _security_framework = None
+_auth_ref_lock = threading.Lock()
+_cached_auth_ref = None
+_auth_ref_atexit_registered = False
+
+
+def release_admin_permission() -> None:
+    """
+    Free the cached AuthorizationRef and destroy any acquired rights.
+    """
+    global _cached_auth_ref
+    with _auth_ref_lock:
+        if _cached_auth_ref is None:
+            return
+        ref = _cached_auth_ref
+        _cached_auth_ref = None
+        try:
+            _authorization_services().AuthorizationFree(ref, _kAuthorizationFlagDestroyRights)
+        except Exception:
+            pass
 
 
 def _authorization_services() -> ctypes.CDLL:
@@ -1078,62 +1100,103 @@ def get_admin_permission(action: str = "/usr/bin/whoami", args: list =None, reas
     # and the app crashed with "segmentation fault" while installing OpenCore whenever the
     # Privileged Helper Tool was unusable. Every buffer below stays referenced by a local
     # until the call has returned.
+    #
+    # Reuse a single AuthorizationRef across the process so authd's built-in 300s
+    # credential cache on system.privilege.admin (shared=false) avoids prompting for
+    # every single elevated command in unsigned/source builds, without ever handling
+    # plaintext passwords in Python. Rights are destroyed at process exit via atexit.
     security = _authorization_services()
-    auth_ref = _AuthorizationRef()
-    status = security.AuthorizationCreate(None, None, _kAuthorizationFlagDefaults, ctypes.byref(auth_ref))
-    if status != _errAuthorizationSuccess:
-        return subprocess.CompletedProcess(args=return_args, returncode=2, stderr=f"AuthorizationCreate failed with status {status}")
 
-    try:
-        right_items = (_AuthorizationItem * 1)(_AuthorizationItem(_kAuthorizationRightExecute, 0, None, 0))
-        rights = _AuthorizationItemSet(1, right_items)
+    with _auth_ref_lock:
+        def _drop_cached_ref(destroy_rights: bool = False) -> None:
+            global _cached_auth_ref
+            if _cached_auth_ref is not None:
+                flags = _kAuthorizationFlagDestroyRights if destroy_rights else _kAuthorizationFlagDefaults
+                try:
+                    security.AuthorizationFree(_cached_auth_ref, flags)
+                except Exception:
+                    pass
+                _cached_auth_ref = None
 
-        prompt = bytes(reason, encoding="utf-8")
-        prompt_buffer = ctypes.create_string_buffer(prompt, len(prompt) + 1)
-        environment_items = (_AuthorizationItem * 1)(
-            _AuthorizationItem(_kAuthorizationEnvironmentPrompt, len(prompt), ctypes.cast(prompt_buffer, ctypes.c_void_p), 0)
-        )
-        environment = _AuthorizationItemSet(1, environment_items)
+        def _ensure_auth_ref():
+            global _cached_auth_ref, _auth_ref_atexit_registered
+            if _cached_auth_ref is not None:
+                return _cached_auth_ref, _errAuthorizationSuccess
+            new_ref = _AuthorizationRef()
+            create_status = security.AuthorizationCreate(None, None, _kAuthorizationFlagDefaults, ctypes.byref(new_ref))
+            if create_status != _errAuthorizationSuccess:
+                return None, create_status
+            _cached_auth_ref = new_ref
+            if not _auth_ref_atexit_registered:
+                atexit.register(release_admin_permission)
+                _auth_ref_atexit_registered = True
+            return _cached_auth_ref, _errAuthorizationSuccess
 
-        status = security.AuthorizationCopyRights(
-            auth_ref,
-            ctypes.byref(rights),
-            ctypes.byref(environment),
-            _kAuthorizationFlagInteractionAllowed | _kAuthorizationFlagExtendRights,
-            None,
-        )
+        try:
+            right_items = (_AuthorizationItem * 1)(_AuthorizationItem(_kAuthorizationRightExecute, 0, None, 0))
+            rights = _AuthorizationItemSet(1, right_items)
 
-        if status == _errAuthorizationCanceled:
-            return subprocess.CompletedProcess(args=return_args, returncode=1, stdout="User canceled the request")
+            prompt = bytes(reason, encoding="utf-8")
+            prompt_buffer = ctypes.create_string_buffer(prompt, len(prompt) + 1)
+            environment_items = (_AuthorizationItem * 1)(
+                _AuthorizationItem(_kAuthorizationEnvironmentPrompt, len(prompt), ctypes.cast(prompt_buffer, ctypes.c_void_p), 0)
+            )
+            environment = _AuthorizationItemSet(1, environment_items)
 
-        if status != _errAuthorizationSuccess:
-            return subprocess.CompletedProcess(args=return_args, returncode=2, stderr=f"AuthorizationCopyRights failed with status {status}")
+            auth_ref = None
+            status = _errAuthorizationInvalidRef
+            for attempt in range(2):
+                auth_ref, create_status = _ensure_auth_ref()
+                if create_status != _errAuthorizationSuccess:
+                    return subprocess.CompletedProcess(
+                        args=return_args,
+                        returncode=2,
+                        stderr=f"AuthorizationCreate failed with status {create_status}",
+                    )
+                status = security.AuthorizationCopyRights(
+                    auth_ref,
+                    ctypes.byref(rights),
+                    ctypes.byref(environment),
+                    _kAuthorizationFlagInteractionAllowed | _kAuthorizationFlagExtendRights,
+                    None,
+                )
+                if status == _errAuthorizationInvalidRef and attempt == 0:
+                    _drop_cached_ref(destroy_rights=False)
+                    continue
+                break
 
-        # NULL-terminated char* array, as AuthorizationExecuteWithPrivileges() expects
-        argv = (ctypes.c_char_p * (len(byte_args) + 1))(*byte_args, None)
-        status = security.AuthorizationExecuteWithPrivileges(
-            auth_ref,
-            action_bytes,
-            _kAuthorizationFlagDefaults,
-            argv,
-            None,
-        )
+            if status == _errAuthorizationCanceled:
+                return subprocess.CompletedProcess(args=return_args, returncode=1, stdout="User canceled the request")
 
-        if status == _errAuthorizationCanceled:
-            return subprocess.CompletedProcess(args=return_args, returncode=1, stdout="User canceled the request")
+            if status != _errAuthorizationSuccess:
+                _drop_cached_ref(destroy_rights=False)
+                return subprocess.CompletedProcess(args=return_args, returncode=2, stderr=f"AuthorizationCopyRights failed with status {status}")
 
-        if status != _errAuthorizationSuccess:
-            return subprocess.CompletedProcess(args=return_args, returncode=2, stderr=f"AuthorizationExecuteWithPrivileges failed with status {status}")
-# fix the success logic of mount root volume
-        return subprocess.CompletedProcess(args=return_args, returncode=0, stdout="Running as root succeeded")
+            # NULL-terminated char* array, as AuthorizationExecuteWithPrivileges() expects
+            argv = (ctypes.c_char_p * (len(byte_args) + 1))(*byte_args, None)
+            status = security.AuthorizationExecuteWithPrivileges(
+                auth_ref,
+                action_bytes,
+                _kAuthorizationFlagDefaults,
+                argv,
+                None,
+            )
 
-    except Exception:
-        logging.error("Running as root failed")
-        logging.exception("Stack Trace:")
-        return subprocess.CompletedProcess(args=return_args, returncode=2, stderr="Running as root failed")
+            if status == _errAuthorizationCanceled:
+                return subprocess.CompletedProcess(args=return_args, returncode=1, stdout="User canceled the request")
 
-    finally:
-        security.AuthorizationFree(auth_ref, _kAuthorizationFlagDefaults)
+            if status != _errAuthorizationSuccess:
+                if status == _errAuthorizationInvalidRef:
+                    _drop_cached_ref(destroy_rights=False)
+                return subprocess.CompletedProcess(args=return_args, returncode=2, stderr=f"AuthorizationExecuteWithPrivileges failed with status {status}")
+
+            return subprocess.CompletedProcess(args=return_args, returncode=0, stdout="Running as root succeeded")
+
+        except Exception:
+            logging.error("Running as root failed")
+            logging.exception("Stack Trace:")
+            _drop_cached_ref(destroy_rights=False)
+            return subprocess.CompletedProcess(args=return_args, returncode=2, stderr="Running as root failed")
 
 
 # Held (shared) by every running GUI, see hold_gui_lock() and gui_running()
