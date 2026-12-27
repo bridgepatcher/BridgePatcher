@@ -882,9 +882,9 @@ class MainFrame(wx.Frame):
         def on_older_version(event: wx.Event) -> None:
             # Cancelling returns to this dialog
             nonlocal older_release
-            older_release = gui_update.pick_older_version(frame, self.constants, older_releases)
-            if older_release:
-                frame.EndModal(ID_OLDER)
+            install, older_release = gui_update.pick_older_version(frame, self.constants, older_releases)
+            if install:
+                frame.EndModal(ID_OLDER if older_release else ID_UPDATE)
 
         self.view_button = wx.Button(panel, ID_GITHUB, label="View on GitHub")
         self.view_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_GITHUB))

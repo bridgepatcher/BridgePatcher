@@ -31,7 +31,7 @@ from ..support import (
 )
 
 
-def pick_older_version(parent: wx.Window, global_constants: constants.Constants, older_releases: list) -> dict | None:
+def pick_older_version(parent: wx.Window, global_constants: constants.Constants, older_releases: list) -> tuple[bool, dict | None]:
     """
     Let the user pick an older version, and warn about it before it's installed
 
@@ -42,7 +42,8 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
         older_releases: updates.older_versions_offered()
 
     Returns:
-        dict: The picked entry of older_releases, None if the user cancelled
+        (True, entry of older_releases) if the user wants to install that version,
+        (True, None) if they chose the latest version after all, (False, None) if they cancelled
     """
     # The update dialogs stay on top, so these have to as well or they open behind them
     dialog = wx.SingleChoiceDialog(
@@ -55,29 +56,32 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
     )
     try:
         if dialog.ShowModal() != wx.ID_OK:
-            return None
+            return False, None
         release = older_releases[dialog.GetSelection()]
     finally:
         dialog.Destroy()
 
     message = (
         f"{global_constants.patcher_name} {release['Version']} may not have the latest security fixes, so your Mac "
-        "could be vulnerable to problems that newer versions have already fixed. We recommend installing the newest version instead."
+        "could be vulnerable to problems that newer versions have already fixed. We recommend installing the latest version instead."
     )
     warning = wx.MessageDialog(
         parent,
         message,
         "Install an older version?",
-        style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING | wx.STAY_ON_TOP
+        style=wx.YES_NO | wx.CANCEL | wx.YES_DEFAULT | wx.ICON_WARNING | wx.STAY_ON_TOP
     )
-    warning.SetYesNoLabels("Install Older Version", "Cancel")
+    warning.SetYesNoCancelLabels("Install Latest Version (Recommended)", "Install Older Version", "Cancel")
     response = warning.ShowModal()
     warning.Destroy()
-    if response != wx.ID_YES:
-        return None
+    if response == wx.ID_YES:
+        logging.info("User chose to install the latest version instead of an older one")
+        return True, None
+    if response != wx.ID_NO:
+        return False, None
 
     logging.info(f"User chose to install the older version {release['Version']}")
-    return release
+    return True, release
 
 
 class UpdateFrame(wx.Frame):
