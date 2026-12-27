@@ -113,6 +113,25 @@ jobs:
               return entries;
             }
 
+            // Python packages in the venv bring their own licence. An update replaces the package's whole
+            // <name>-<version>.dist-info folder, and with it the licence file, whose text the package's
+            // authors may have changed (e.g. wxPython 4.4.0 dropped the FSF's old postal address).
+            // Only accepted if the same change adds a licence file of another version of the same package:
+            // edits within one version and removals without a replacement are still reported, and so are
+            // lost notices of the upstream authors (NOTICE).
+            const DIST_INFO = /^\.bridgepatcher-venv\/lib\/python[\d.]+\/site-packages\/([^/]+)-([^/-]+)\.dist-info\//;
+            function distInfo(path) {
+              const m = (path || '').match(DIST_INFO);
+              return m && { name: m[1].toLowerCase().replace(/[-_.]+/g, '_'), version: m[2] };
+            }
+            function isPackageUpdate(f, files) {
+              const old = distInfo(f.status === 'renamed' ? f.previous_filename : f.status === 'removed' ? f.filename : '');
+              return !!old && files.some(n => {
+                const now = ['added', 'renamed'].includes(n.status) && LICENSE_FILE.test(n.filename) && distInfo(n.filename);
+                return now && now.name === old.name && now.version !== old.version;
+              });
+            }
+
             async function scan(files, relocated = []) {
               const findings = [];
               for (const f of files) {
@@ -123,7 +142,8 @@ jobs:
                 if (/^\.github\/workflows\//.test(f.filename) || ['.github/scripts/license_guard.py', '.github/license-guard-allow.txt', RELOCATED_FILE].includes(f.filename)) continue;
                 // Deleted on purpose because the file and its notices now live elsewhere
                 if (f.status === 'removed' && relocated.some(r => r.re.test(f.filename))) continue;
-                if (LICENSE_FILE.test(f.filename) && f.status === 'removed') {
+                const packageUpdate = isPackageUpdate(f, files);
+                if (LICENSE_FILE.test(f.filename) && f.status === 'removed' && !packageUpdate) {
                   findings.push({ file: f.filename, reason: 'Licence file deleted', removed: [], added: [] });
                   continue;
                 }
@@ -136,7 +156,7 @@ jobs:
                   if (line.startsWith('+') && NOTICE.test(text)) added.push(text);
                   if (line.startsWith('+') && /(copyright|\(c\)|©)/i.test(text) && !new RegExp(AUTHORS, 'i').test(text)) addedCopyright.push(text);
                 }
-                if (LICENSE_FILE.test(f.filename)) {
+                if (LICENSE_FILE.test(f.filename) && !packageUpdate) {
                   const rem = [], add = new Set();
                   for (const line of f.patch.split('\n')) {
                     if (line.startsWith('---') || line.startsWith('+++')) continue;
