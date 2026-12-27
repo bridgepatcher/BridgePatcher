@@ -229,11 +229,228 @@ class TestCleanAuxiliaryKC(unittest.TestCase):
                 removed = helper.clean_auxiliary_kc()
 
             self.assertEqual(sorted(removed), ["AppleIntelFramebufferAzul.kext", "AppleIntelHD5000Graphics.kext"])
+            self.assertEqual(helper.relocated_kexts, ["OldThirdParty.kext"])
             self.assertFalse(azul.exists())
             self.assertFalse(hd5000.exists())
             self.assertTrue(highpoint.exists())
             self.assertFalse(legacy_kext.exists())
             self.assertTrue((reloc_dir / "OldThirdParty.kext").exists())
+
+    @staticmethod
+    def _write_test_kext(
+        ext_dir: Path,
+        name: str,
+        bundle_id: str,
+        *,
+        executable: str | None = None,
+        macho_bytes: bytes | None = None,
+        mtime: int | None = None,
+    ) -> Path:
+        kext = ext_dir / name
+        contents = kext / "Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        plist: dict = {
+            "CFBundleIdentifier": bundle_id,
+            "CFBundleVersion": "1.0.0",
+            "CFBundlePackageType": "KEXT",
+        }
+        if executable:
+            plist["CFBundleExecutable"] = executable
+            macos_dir = contents / "MacOS"
+            macos_dir.mkdir(exist_ok=True)
+            (macos_dir / executable).write_bytes(macho_bytes or b"\xcf\xfa\xed\xfe\x07\x00\x00\x01")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(plist))
+        if mtime is not None:
+            os.utime(kext, (mtime, mtime))
+        return kext
+
+    def test_clean_auxiliary_kc_preserves_valid_pre_2021_signed_auxkc_and_loaded_kexts(self):
+        support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        old_mtime = 1_595_000_000  # July 2020 (before Oct 2021 cutoff)
+        x86_64_macho = b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
+        fat_arm64_x86_64 = (
+            b"\xca\xfe\xba\xbe\x00\x00\x00\x02"
+            + b"\x01\x00\x00\x0c" + b"\x00" * 16
+            + b"\x01\x00\x00\x07" + b"\x00" * 16
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext_dir = root / "Library" / "Extensions"
+            ext_dir.mkdir(parents=True)
+
+            energy = self._write_test_kext(
+                ext_dir, "EnergyDriver.kext", "com.intel.driver.EnergyDriver",
+                executable="EnergyDriver", macho_bytes=x86_64_macho, mtime=old_mtime,
+            )
+            satsmart = self._write_test_kext(
+                ext_dir, "SATSMARTDriver.kext", "fi.dungeon.driver.SATSMARTDriver",
+                executable="SATSMARTDriver", macho_bytes=fat_arm64_x86_64, mtime=old_mtime,
+            )
+            loaded = self._write_test_kext(
+                ext_dir, "LoadedThirdParty.kext", "org.example.LoadedThirdParty",
+                executable="LoadedThirdParty", macho_bytes=x86_64_macho, mtime=old_mtime,
+            )
+            codeless = self._write_test_kext(
+                ext_dir, "CodelessSigned.kext", "org.example.CodelessSigned",
+                executable=None, mtime=old_mtime,
+            )
+
+            # Mark SATSMARTDriver.kext as present in CurrentAuxKC instructions
+            auxkc_plist = root / "private/var/db/KernelExtensionManagement/AuxKC/CurrentAuxKC/com.apple.kcgen.instructions.plist"
+            auxkc_plist.parent.mkdir(parents=True)
+            auxkc_plist.write_bytes(plistlib.dumps({
+                "kextsToBuild": {
+                    "0": {"bundlePathMainOS": "/Library/Extensions/SATSMARTDriver.kext"},
+                }
+            }))
+
+            signed_names = {"EnergyDriver.kext", "CodelessSigned.kext"}
+
+            def fake_codesign_check(path: Path) -> bool:
+                return path.name in signed_names
+
+            helper = support_mod.KernelCacheSupport(
+                mount_location_data=str(root),
+                detected_os=os_data_mod.os_data.tahoe.value,
+                skip_root_kmutil_requirement=True,
+            )
+            with mock.patch.object(support_mod.utilities, "root_patch_manifest_path", return_value=None), \
+                 mock.patch.object(support_mod.KernelCacheSupport, "_has_valid_developer_signature", side_effect=fake_codesign_check), \
+                 mock.patch.object(helper, "_loaded_kext_bundle_ids", return_value={"org.example.LoadedThirdParty"}), \
+                 mock.patch.object(support_mod.subprocess_wrapper, "run_as_root") as mock_root:
+                removed = helper.clean_auxiliary_kc()
+
+            self.assertEqual(removed, [])
+            self.assertEqual(helper.relocated_kexts, [])
+            for kext in (energy, satsmart, loaded, codeless):
+                self.assertTrue(kext.exists(), f"{kext.name} should not have been relocated")
+            self.assertFalse((root / "Library" / "Relocated Extensions").exists())
+            mock_root.assert_not_called()
+
+    def test_clean_auxiliary_kc_relocates_known_incompatible_orphaned_apple_and_broken_kexts(self):
+        support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        old_mtime = 1_577_836_800  # Jan 2020
+        x86_64_macho = b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"
+        i386_macho = b"\xce\xfa\xed\xfe\x07\x00\x00\x00"
+        arm64_only_macho = b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext_dir = root / "Library" / "Extensions"
+            ext_dir.mkdir(parents=True)
+
+            # Known incompatible (relocated even with recent mtime and valid signature)
+            self._write_test_kext(ext_dir, "NetUSB.kext", "com.kcodes.NetUSB", executable="NetUSB", macho_bytes=x86_64_macho)
+            self._write_test_kext(ext_dir, "NVDAStartupWeb.kext", "com.nvidia.NVDAStartupWeb", executable="NVDAStartupWeb", macho_bytes=x86_64_macho)
+            self._write_test_kext(ext_dir, "LegacyUSBInjector.kext", "com.dosdude1.LegacyUSBInjector")
+            # Orphaned Apple kext left in /Library/Extensions
+            self._write_test_kext(ext_dir, "OrphanedApple.kext", "com.apple.driver.AppleOrphaned")
+            # Broken pre-2021 kexts: 32-bit only, arm64 only, dead symlink, unverified unsigned
+            self._write_test_kext(ext_dir, "Legacy32Bit.kext", "org.example.Legacy32", executable="Legacy32", macho_bytes=i386_macho, mtime=old_mtime)
+            self._write_test_kext(ext_dir, "ArmOnly.kext", "org.example.ArmOnly", executable="ArmOnly", macho_bytes=arm64_only_macho, mtime=old_mtime)
+            (ext_dir / "DeadLink.kext").symlink_to(ext_dir / "NonExistentTarget.kext")
+            self._write_test_kext(ext_dir, "UnsignedOld.kext", "org.example.UnsignedOld", executable="UnsignedOld", macho_bytes=x86_64_macho, mtime=old_mtime)
+            # Valid pre-2021 signed kext that must be preserved
+            valid_old = self._write_test_kext(ext_dir, "EnergyDriver.kext", "com.intel.driver.EnergyDriver", executable="EnergyDriver", macho_bytes=x86_64_macho, mtime=old_mtime)
+
+            def fake_run_as_root(args, **kwargs):
+                if args[:2] == ["/bin/rm", "-Rf"]:
+                    shutil.rmtree(args[2], ignore_errors=True)
+                elif args[:2] == ["/bin/mkdir", "-p"]:
+                    Path(args[2]).mkdir(parents=True, exist_ok=True)
+                elif args[0] == "/bin/mv":
+                    shutil.move(args[1], args[2])
+                return _completed(args, returncode=0)
+
+            helper = support_mod.KernelCacheSupport(
+                mount_location_data=str(root),
+                detected_os=os_data_mod.os_data.tahoe.value,
+                skip_root_kmutil_requirement=True,
+            )
+            with mock.patch.object(support_mod.utilities, "root_patch_manifest_path", return_value=None), \
+                 mock.patch.object(support_mod.KernelCacheSupport, "_has_valid_developer_signature", side_effect=lambda p: p.name in {"NetUSB.kext", "EnergyDriver.kext"}), \
+                 mock.patch.object(support_mod.subprocess_wrapper, "run_as_root", side_effect=fake_run_as_root):
+                helper.clean_auxiliary_kc()
+
+            expected_relocated = sorted([
+                "ArmOnly.kext",
+                "DeadLink.kext",
+                "Legacy32Bit.kext",
+                "LegacyUSBInjector.kext",
+                "NVDAStartupWeb.kext",
+                "NetUSB.kext",
+                "OrphanedApple.kext",
+                "UnsignedOld.kext",
+            ])
+            self.assertEqual(helper.relocated_kexts, expected_relocated)
+            self.assertTrue(valid_old.exists())
+            reloc_dir = root / "Library" / "Relocated Extensions"
+            for name in expected_relocated:
+                self.assertTrue((reloc_dir / name).exists() or (reloc_dir / name).is_symlink(), f"{name} missing in Relocated Extensions")
+
+    def test_kmutil_diagnostics_and_codesign_helpers(self):
+        support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        helper = support_mod.KernelCacheSupport(
+            mount_location_data="",
+            detected_os=os_data_mod.os_data.tahoe.value,
+            skip_root_kmutil_requirement=True,
+        )
+        dummy = Path("/Library/Extensions/Example.kext")
+
+        with mock.patch.object(support_mod.subprocess, "run", return_value=_completed([], stdout="Dependencies: OK\n")):
+            self.assertTrue(helper._is_loadable_via_kmutil(dummy))
+
+        with mock.patch.object(
+            support_mod.subprocess,
+            "run",
+            return_value=_completed([], stdout="Error: Unable to resolve dependencies: 'x' missing\n"),
+        ):
+            self.assertFalse(helper._is_loadable_via_kmutil(dummy))
+
+        with mock.patch.object(support_mod.subprocess, "run", side_effect=subprocess.TimeoutExpired(["kmutil"], 15)):
+            self.assertTrue(helper._is_loadable_via_kmutil(dummy))
+
+        dev_id_info = (
+            "Identifier=com.intel.driver.EnergyDriver\n"
+            "Authority=Developer ID Application: Intel Corporation Apps (Z3W7R5649D)\n"
+            "Authority=Developer ID Certification Authority\n"
+            "Authority=Apple Root CA\n"
+            "TeamIdentifier=Z3W7R5649D\n"
+        )
+        with mock.patch.object(
+            support_mod.subprocess,
+            "run",
+            side_effect=[_completed([], returncode=0), _completed([], returncode=0, stdout=dev_id_info)],
+        ) as mock_run:
+            self.assertTrue(helper._has_valid_developer_signature(dummy))
+        self.assertEqual(mock_run.call_args_list[1].args[0][:2], ["/usr/bin/codesign", "-dvv"])
+
+        self_signed_info = (
+            "Identifier=org.example.SelfSigned\n"
+            "Authority=Developer ID Application: Fake Local Cert\n"
+            "TeamIdentifier=FAKE123456\n"
+        )
+        with mock.patch.object(
+            support_mod.subprocess,
+            "run",
+            side_effect=[_completed([], returncode=0), _completed([], returncode=0, stdout=self_signed_info)],
+        ):
+            self.assertFalse(helper._has_valid_developer_signature(dummy))
+
+        adhoc_info = "Identifier=org.example.Adhoc\nSignature=adhoc\nTeamIdentifier=not set\n"
+        with mock.patch.object(
+            support_mod.subprocess,
+            "run",
+            side_effect=[_completed([], returncode=0), _completed([], returncode=0, stdout=adhoc_info)],
+        ):
+            self.assertFalse(helper._has_valid_developer_signature(dummy))
 
     def test_clean_auxiliary_kc_raises_on_rm_failure(self):
         support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
@@ -1165,6 +1382,80 @@ class TestRestartSafetyAndGuiFailureUX(unittest.TestCase):
              mock.patch.object(gui_mod.gui_support, "is_app_exiting", return_value=False):
             frame._post_patch("Root Patching")
         mock_dlg2.assert_not_called()
+
+    def test_gui_post_patch_success_dialog_reports_relocated_kexts_when_present(self):
+        gui_mod = importlib.import_module("bridgepatcher.wx_gui.gui_sys_patch_start")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        frame = gui_mod.SysPatchStartFrame.__new__(gui_mod.SysPatchStartFrame)
+        frame.title = "BridgePatcher"
+        frame.constants = types.SimpleNamespace(
+            root_patcher_succeeded=True,
+            needs_to_open_preferences=False,
+            detected_os=os_data_mod.os_data.tahoe.value,
+        )
+        frame.frame_modal = mock.MagicMock()
+        frame.modal_title = mock.MagicMock()
+        frame._internal_error = ""
+
+        frame._last_patcher = types.SimpleNamespace(relocated_kexts=["NetUSB.kext", "LegacyUSBInjector.kext"])
+        with mock.patch.object(gui_mod.gui_support, "RestartHost") as mock_restart:
+            frame._post_patch("Revert Root Patches")
+        msg = mock_restart.return_value.restart.call_args.kwargs["message"]
+        self.assertIn("/Library/Relocated Extensions", msg)
+        self.assertIn("- NetUSB.kext", msg)
+        self.assertIn("- LegacyUSBInjector.kext", msg)
+
+        frame._last_patcher = types.SimpleNamespace(relocated_kexts=[])
+        with mock.patch.object(gui_mod.gui_support, "RestartHost") as mock_restart_clean:
+            frame._post_patch("Revert Root Patches")
+        clean_msg = mock_restart_clean.return_value.restart.call_args.kwargs["message"]
+        self.assertNotIn("Relocated Extensions", clean_msg)
+
+    def test_unpatch_records_and_warns_about_relocated_kexts(self):
+        sp = importlib.import_module("bridgepatcher.sys_patch.sys_patch")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patcher = sp.PatchSysVolume.__new__(sp.PatchSysVolume)
+            patcher.model = "MacBookPro14,1"
+            patcher.constants = types.SimpleNamespace(
+                detected_os=os_data_mod.os_data.tahoe.value,
+                wxpython_variant=False,
+                root_patcher_succeeded=False,
+                needs_to_open_preferences=False,
+            )
+            patcher.mount_location = str(root / "mnt")
+            patcher.mount_location_data = str(root)
+            patcher.skip_root_kmutil_requirement = False
+            patcher.relocated_kexts = []
+
+            class FakeKCSupport:
+                def __init__(self, *args, **kwargs):
+                    self.relocated_kexts = []
+
+                def clean_auxiliary_kc(self):
+                    self.relocated_kexts = ["NetUSB.kext"]
+                    return []
+
+            with mock.patch.object(sp, "APFSSnapshot") as mock_snap, \
+                 mock.patch.object(patcher, "_clean_skylight_plugins"), \
+                 mock.patch.object(patcher, "_clean_coexistence_daemon"), \
+                 mock.patch.object(patcher, "_delete_nonmetal_enforcement"), \
+                 mock.patch.object(patcher, "_delete_nonmetal_defaults"), \
+                 mock.patch.object(patcher, "_unmount_root_vol"), \
+                 mock.patch.object(sp.utilities, "root_patch_manifest_path", return_value=None), \
+                 mock.patch.object(sp.kernelcache, "KernelCacheSupport", FakeKCSupport), \
+                 mock.patch.object(sp.logging, "warning") as mock_warn:
+                mock_snap.return_value.revert_snapshot.return_value = True
+                patcher._unpatch_root_vol()
+
+            self.assertTrue(patcher.constants.root_patcher_succeeded)
+            self.assertEqual(patcher.relocated_kexts, ["NetUSB.kext"])
+            warn_text = "\n".join(str(call.args[0]) for call in mock_warn.call_args_list if call.args)
+            self.assertIn("NetUSB.kext", warn_text)
+            self.assertIn("Relocated Extensions", warn_text)
 
     def test_gui_offline_to_online_refreshes_patches_and_on_close_ends_modal(self):
         gui_mod = importlib.import_module("bridgepatcher.wx_gui.gui_sys_patch_start")
