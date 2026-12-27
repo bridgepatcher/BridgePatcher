@@ -82,6 +82,7 @@ from packaging import version
 from ... import constants
 
 from ...datasets import os_data, patcher_support_pkg_data
+from ...detections import amfi_detect
 from ...support  import (
     utilities,
     global_settings,
@@ -242,6 +243,9 @@ class AutomaticUpdates:
         # Whether that was a failure the user is notified about right away, not a
         # setup where OpenCore isn't updated automatically anyway (custom model, ...)
         self.opencore_failed: bool = False
+        # True when update_opencore() deferred OpenCore because old root patches
+        # should be updated first (not when CoreTrustAnchor requires OpenCore first).
+        self.opencore_wait_for_root_patches: bool = False
         # Set when update_opencore() finds this build's (or a newer) OpenCore already
         # written on the target EFI partition waiting for a reboot.
         self._opencore_already_on_disk: bool = False
@@ -432,6 +436,26 @@ class AutomaticUpdates:
             return True
         state = self.load_state()
         return bool(state and state.get("Needs CoreTrustAnchor") is True)
+
+
+    def _needs_coretrust_before_root_patching(self) -> bool:
+        """
+        Whether OpenCore with CoreTrustAnchor.kext must be installed and booted
+        before updating root patches, including when automatic root patch updates
+        are turned off and preflight() did not run.
+        """
+        if self._needs_coretrust_anchor_opencore():
+            return True
+        if not patcher_support_pkg_data.is_patchcraft_patcher_support_pkg(getattr(self.constants, "url_patcher_support_pkg", "")):
+            return False
+        model = getattr(self.constants.computer, "real_model", None)
+        if not model or not utilities.model_uses_amfipass(model, self.constants):
+            return False
+        if self._booted_coretrust_anchor_ready():
+            return False
+        return not amfi_detect.AmfiConfigurationDetection().check_config(
+            amfi_detect.AmfiConfigDetectLevel.ALLOW_ALL
+        )
 
 
     def restart_needs_new_opencore(self) -> bool:
@@ -655,6 +679,8 @@ class AutomaticUpdates:
         Returns:
             bool: True if a new OpenCore was installed
         """
+        self.opencore_wait_for_root_patches = False
+
         if not auto_opencore_updates_enabled():
             logging.info("- Automatic OpenCore updates are turned off")
             return False
@@ -665,7 +691,18 @@ class AutomaticUpdates:
 
         if root_patch_update in OLD_ROOT_PATCHES_ACTIVE:
             # Not a failure the user is notified about: the OpenCore prompt start.py
-            # falls back to says why, and installing from there is the user's choice
+            # falls back to says why, and installing from there is the user's choice.
+            # When migrating to PatchCraft PatcherSupportPkg without CoreTrustAnchor
+            # loaded yet, OpenCore must be installed and booted first so root patching
+            # passes AMFI validation after reverting.
+            if self._needs_coretrust_before_root_patching():
+                return self._opencore_not_updated(
+                    "The root patches of the previous BridgePatcher build are still installed, and the new "
+                    "root patches require OpenCore with CoreTrustAnchor.kext. Install OpenCore first, restart, "
+                    "and then update the root patches from BridgePatcher's root patching menu",
+                    failed=False,
+                )
+            self.opencore_wait_for_root_patches = True
             return self._opencore_not_updated(
                 "The root patches of the previous BridgePatcher build are still installed, and the new OpenCore "
                 "might not boot with them. Update the root patches first from BridgePatcher's root patching menu"

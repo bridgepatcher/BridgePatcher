@@ -63,6 +63,8 @@ class StartAutomaticPatching:
         # Whether AutomaticUpdates confirmed this build's (or a newer) OpenCore is
         # already installed on the target EFI waiting for a reboot
         self._opencore_ready: bool = False
+        # True when OpenCore was deferred because old root patches should be updated first
+        self._opencore_wait_for_root_patches: bool = False
 
 
     def start_auto_patch(self):
@@ -131,6 +133,7 @@ class StartAutomaticPatching:
                 )
         self._opencore_error = automatic.opencore_error
         self._opencore_ready = automatic.opencore_ready()
+        self._opencore_wait_for_root_patches = getattr(automatic, "opencore_wait_for_root_patches", False)
 
         if root_patch_update == RootPatchUpdate.STAGED:
             # After the OpenCore update: "Restart Now" restarts right away
@@ -504,11 +507,16 @@ class StartAutomaticPatching:
         if self._opencore_error:
             failure_str = f"\n\nOpenCore could not be updated automatically: {self._opencore_error}. See the log for details."
 
+        prompt_question = (
+            "Would you still like to update the OpenCore bootloader now?"
+            if self._opencore_wait_for_root_patches
+            else "Would you like to update the OpenCore bootloader?"
+        )
         dialog_message = (
             f"BridgePatcher has detected that you are booting {'a different' if self.constants.special_build else 'an outdated'} OpenCore build\n"
             f"- Booted: {booted_version}\n"
             f"- Installed: {installed_version}{failure_str}\n\n"
-            "Would you like to update the OpenCore bootloader?"
+            f"{prompt_question}"
         )
         if self._show_confirm_dialog(dialog_message, "outdated OpenCore"):
             logging.info("- Launching GUI's Build/Install menu")

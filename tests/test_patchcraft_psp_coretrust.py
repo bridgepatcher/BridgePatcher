@@ -458,6 +458,85 @@ class TestAutoUpdateCoreTrustTransition(unittest.TestCase):
             mock_build.assert_called_once()
             mock_install.return_value.install_opencore.assert_called_once_with("disk0s1")
 
+    def test_update_opencore_turned_off_root_patches_guides_coretrust_opencore_first(self) -> None:
+        from bridgepatcher.sys_patch.auto_patcher import start as start_mod
+
+        # Migrating from pre-CoreTrustAnchor OpenCore with automatic root patch updates OFF:
+        # dialog must instruct installing OpenCore first, NOT updating root patches first.
+        updater = self._make_auto()
+        fake_amfi = types.SimpleNamespace(check_config=lambda _lvl: False)
+        with mock.patch.object(auto_update, "auto_opencore_updates_enabled", return_value=True), \
+             mock.patch.object(global_settings, "GlobalEnviromentSettings", _FakeSettings), \
+             mock.patch.object(utilities, "check_kext_loaded", return_value=""), \
+             mock.patch.object(utilities, "check_coretrust_anchor_loaded", return_value=False), \
+             mock.patch.object(auto_update.amfi_detect, "AmfiConfigurationDetection", return_value=fake_amfi):
+            updated = updater.update_opencore(auto_update.RootPatchUpdate.TURNED_OFF)
+
+        self.assertFalse(updated)
+        self.assertFalse(updater.opencore_failed)
+        self.assertFalse(updater.opencore_wait_for_root_patches)
+        self.assertIn("CoreTrustAnchor.kext", updater.opencore_error)
+        self.assertIn("Install OpenCore first, restart, and then update the root patches", updater.opencore_error)
+        self.assertNotIn("Update the root patches first", updater.opencore_error)
+
+        auto_patch = start_mod.StartAutomaticPatching(updater.constants)
+        auto_patch._opencore_error = updater.opencore_error
+        auto_patch._opencore_ready = False
+        auto_patch._opencore_wait_for_root_patches = updater.opencore_wait_for_root_patches
+        with mock.patch.object(start_mod.global_settings, "GlobalEnviromentSettings", _FakeSettings), \
+             mock.patch.object(start_mod.updates.CheckBinaryUpdates, "check_if_newer", return_value=False), \
+             mock.patch.object(auto_patch, "_show_confirm_dialog", return_value=False) as mock_dialog:
+            auto_patch._determine_if_versions_match()
+        dialog_text = mock_dialog.call_args.args[0]
+        self.assertIn("Install OpenCore first, restart, and then update the root patches", dialog_text)
+        self.assertIn("Would you like to update the OpenCore bootloader?", dialog_text)
+
+    def test_update_opencore_turned_off_root_patches_non_coretrust_avoids_contradiction(self) -> None:
+        from bridgepatcher.sys_patch.auto_patcher import start as start_mod
+
+        # Already booted with CoreTrustAnchor loaded: old root patches should still be updated
+        # first, and start.py's question uses "still" instead of contradicting the guidance.
+        updater = self._make_auto()
+        with mock.patch.object(auto_update, "auto_opencore_updates_enabled", return_value=True), \
+             mock.patch.object(global_settings, "GlobalEnviromentSettings", _FakeSettings), \
+             mock.patch.object(utilities, "check_kext_loaded", return_value="0.1.0"), \
+             mock.patch.object(utilities, "check_coretrust_anchor_loaded", return_value=True), \
+             mock.patch.object(detect, "read_root_volume_manifest", return_value={}):
+            updated = updater.update_opencore(auto_update.RootPatchUpdate.TURNED_OFF)
+
+        self.assertFalse(updated)
+        self.assertFalse(updater.opencore_failed)
+        self.assertTrue(updater.opencore_wait_for_root_patches)
+        self.assertIn("Update the root patches first", updater.opencore_error)
+
+        auto_patch = start_mod.StartAutomaticPatching(updater.constants)
+        auto_patch._opencore_error = updater.opencore_error
+        auto_patch._opencore_ready = False
+        auto_patch._opencore_wait_for_root_patches = updater.opencore_wait_for_root_patches
+        with mock.patch.object(start_mod.global_settings, "GlobalEnviromentSettings", _FakeSettings), \
+             mock.patch.object(start_mod.updates.CheckBinaryUpdates, "check_if_newer", return_value=False), \
+             mock.patch.object(auto_patch, "_show_confirm_dialog", return_value=False) as mock_dialog:
+            auto_patch._determine_if_versions_match()
+        dialog_text = mock_dialog.call_args.args[0]
+        self.assertIn("Update the root patches first", dialog_text)
+        self.assertIn("Would you still like to update the OpenCore bootloader now?", dialog_text)
+
+    def test_update_opencore_turned_off_with_amfi_disabled_does_not_force_coretrust_order(self) -> None:
+        # When amfi=0x80 is already active, root patching does not require CoreTrustAnchor first.
+        updater = self._make_auto()
+        fake_amfi = types.SimpleNamespace(check_config=lambda _lvl: True)
+        with mock.patch.object(auto_update, "auto_opencore_updates_enabled", return_value=True), \
+             mock.patch.object(global_settings, "GlobalEnviromentSettings", _FakeSettings), \
+             mock.patch.object(utilities, "check_kext_loaded", return_value=""), \
+             mock.patch.object(utilities, "check_coretrust_anchor_loaded", return_value=False), \
+             mock.patch.object(detect, "read_root_volume_manifest", return_value={}), \
+             mock.patch.object(auto_update.amfi_detect, "AmfiConfigurationDetection", return_value=fake_amfi):
+            updated = updater.update_opencore(auto_update.RootPatchUpdate.TURNED_OFF)
+
+        self.assertFalse(updated)
+        self.assertTrue(updater.opencore_wait_for_root_patches)
+        self.assertIn("Update the root patches first", updater.opencore_error)
+
 
 class TestGuiSupportGaugePulse(unittest.TestCase):
     def test_patchcraft_psp_uses_native_pulse_on_non_metal(self) -> None:
