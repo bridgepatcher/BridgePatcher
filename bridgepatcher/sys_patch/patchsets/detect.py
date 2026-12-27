@@ -149,6 +149,7 @@ MANIFEST_METADATA_KEYS: set = {
     constants.ROOT_PATCH_MANIFEST_VERSION_KEY,
     constants.LEGACY_ROOT_PATCH_MANIFEST_VERSION_KEY, # Manifests written before the rename
     "PatcherSupportPkg",
+    "PatcherSupportPkgSource",
     "Time Patched",
     "Commit URL",
     "Kernel Debug Kit Used",
@@ -414,6 +415,15 @@ class HardwarePatchsetDetection:
                 logging.error(f"Installed patches are from a different build ({key} {recorded} vs {running}), unpatching is required")
                 return True
 
+        recorded_source = manifest.get("PatcherSupportPkgSource")
+        if isinstance(recorded_source, str) and recorded_source.strip():
+            if recorded_source.strip().rstrip("/") != self._constants.url_patcher_support_pkg.strip().rstrip("/"):
+                logging.error(
+                    f"Installed patches are from a different PatcherSupportPkg source "
+                    f"({recorded_source} vs {self._constants.url_patcher_support_pkg}), unpatching is required"
+                )
+                return True
+
         existing_patches = set(manifest) - WIRELESS_PATCHSET_KEYS - MANIFEST_METADATA_KEYS
         if existing_patches:
             logging.error(f"Patch(es) already installed: {', '.join(sorted(existing_patches))}, unpatching is required")
@@ -555,12 +565,26 @@ class HardwarePatchsetDetection:
     @cache
     def _override_amfi_level(self, level: amfi_detect.AmfiConfigDetectLevel) -> amfi_detect.AmfiConfigDetectLevel:
         """
-        Override level required based on whether AMFIPass is loaded
+        Override level required based on whether the active signing trust kext is loaded
 
-        AMFIPass embeds Dortania's code signing CA, so it can satisfy root-patch
-        AMFI requirements without amfi=0x80 only while BridgePatcher installs
-        Dortania's PatcherSupportPkg (#788, #1154).
+        - PatchCraft PatcherSupportPkg: requires CoreTrustAnchor.kext with the
+          PatchCraft Root CA anchor (dev.patchcraft.root-ca) registered in IORegistry.
+        - Dortania PatcherSupportPkg: requires AMFIPass.kext (embeds Dortania's CA).
+        - Any other source: boot-args alone decide (#788, #1154).
         """
+        if patcher_support_pkg_data.is_patchcraft_patcher_support_pkg(self._constants.url_patcher_support_pkg):
+            ct_version = utilities.check_kext_loaded("org.legacymackexts.CoreTrustAnchor")
+            if ct_version:
+                try:
+                    if (
+                        packaging.version.parse(ct_version) >= packaging.version.parse(self._constants.coretrust_anchor_compatibility_version)
+                        and utilities.check_coretrust_anchor_loaded(self._constants.patchcraft_anchor_id)
+                    ):
+                        return amfi_detect.AmfiConfigDetectLevel.NO_CHECK
+                except packaging.version.InvalidVersion:
+                    logging.warning(f"Ignoring unparseable CoreTrustAnchor version string: {ct_version!r}")
+            return level
+
         if not patcher_support_pkg_data.is_dortania_patcher_support_pkg(self._constants.url_patcher_support_pkg):
             return level
 

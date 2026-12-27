@@ -49,6 +49,8 @@ on:
       - "bridgepatcher/**"
       - "payloads/Config/**"
       - "payloads/Kexts/Acidanthera/AMFIPass-*"
+      - "payloads/Kexts/Misc/CoreTrustAnchor-*"
+      - "payloads/Kexts/Misc/PatchCraftAnchor-*"
       - "requirements.txt"
       - ".github/scripts/check_boot_panics.py"
       - ".github/scripts/check_secure_boot_model.py"
@@ -99,7 +101,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          relevant=$(printf '%s\n' "$files" | grep -E '^(bridgepatcher/|payloads/Config/|payloads/Kexts/Acidanthera/AMFIPass-|requirements\.txt$|\.github/scripts/check_boot_panics\.py$|\.github/scripts/check_secure_boot_model\.py$|\.github/workflows/boot-panic-check\.yml$)' || true)
+          relevant=$(printf '%s\n' "$files" | grep -E '^(bridgepatcher/|payloads/Config/|payloads/Kexts/Acidanthera/AMFIPass-|payloads/Kexts/Misc/(CoreTrustAnchor|PatchCraftAnchor)-|requirements\.txt$|\.github/scripts/check_boot_panics\.py$|\.github/scripts/check_secure_boot_model\.py$|\.github/workflows/boot-panic-check\.yml$)' || true)
           if [ -n "$relevant" ]; then
             echo "Relevant changes:"; printf '  %s\n' $relevant
             echo "run=true" >> "$GITHUB_OUTPUT"
