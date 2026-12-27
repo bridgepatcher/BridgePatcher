@@ -15,9 +15,9 @@ stock   ba 02 00 00 00 48 89 d9 e8 8a 82 ff ff 85 c0 74 04 31 c0 eb 28 b0 01 8b 
 revised 6a 02 5a 48 89 d9 e8 8c 82 ff ff 85 c0 74 04 31 c0 eb 2c b0 01 8b 4d e8 f7 c1 f0 fb ff ff 75 1f 89 ca 83 ea 01 72 18 85 ca 75 14 48 8b bb 30 02 00 00 48 85 ff 74 08 4c 89 f6 e8 82 3a 01 00 59 59 5b 41 5e 5d c3 90
 ```
 
-### `shouldRoam` mode dispatch displacement
+### `willRoam` mode dispatch displacement
 
-File offsets `0x5b5e2` through `0x5b5e5` inclusive.
+File offsets `0x5b5e2` through `0x5b5e5` inclusive (`0x5b5e0: jb 0x5b6e5` inside `IO80211Interface::willRoam`).
 
 ```text
 stock   f8 00 00 00
