@@ -343,7 +343,8 @@ def verify_package_attestation(download_url: str, sha256: str, release: Optional
 
     There is no fallback for a release without one: a missing attestation is refused
     like a forged one, otherwise anyone able to replace the package could simply
-    delete it. The updater only offers releases newer than the running build, and
+    delete it. That applies to an older version the user picked (older_versions_offered())
+    as well: releases from before attestations can't be installed from the app.
     build-release.yml attests every release and checks the attestation with this
     code before uploading anything.
 
@@ -574,6 +575,28 @@ def is_newer_build(update_dict: dict, local_version: str) -> bool:
     except version.InvalidVersion:
         logging.error(f"Unparsable version (Local: {local_version}, Remote: {update_dict['Version']})")
         return False
+
+
+def older_versions_offered(global_constants: constants.Constants, update_dict: dict) -> list:
+    """
+    Older versions the update dialog lets the user pick instead of the newest one
+
+    Only with "Turn Off Auto Updates" enabled: otherwise the next automatic check would
+    install the newest version again. Not while updates are enforced
+    (endpoint_health.updates_forced()), and not for a channel switch, because versions
+    of different repositories are not comparable.
+
+    Parameters:
+        update_dict: Result of check_binary_updates()
+
+    Returns:
+        list: See CheckBinaryUpdates._older_releases(), empty if none may be offered
+    """
+    if global_constants.auto_update is not False or update_dict.get("ChannelSwitch", False):
+        return []
+    if endpoint_health.updates_forced():
+        return []
+    return update_dict.get("Older Releases") or []
 
 
 def notify_new_version(global_constants: constants.Constants, remote_version: str, hint: str = "") -> None:
@@ -1006,6 +1029,7 @@ class CheckBinaryUpdates:
                 "Channel": self.constants.update_channel,
                 "ChannelSwitch": channel_switch,
                 "Prerelease": bool(data_set.get("prerelease", False)),
+                "Older Releases": self._older_releases(releases, latest_remote_version, include_prerelease),
             }
             return self.latest_details
 
@@ -1014,6 +1038,53 @@ class CheckBinaryUpdates:
         else:
             self._handle_missing_package(data_set, latest_remote_version, release_link)
         return None
+
+    def _older_releases(self, releases: list, newest_version: version.Version, include_prerelease: bool) -> list:
+        """
+        Releases older than the offered one that can still be installed, newest first
+
+        Never installed without the user picking one, see older_versions_offered(). Same
+        rules as for the newest release: only INSTALLER_PKG_NAME is accepted, and only
+        with checksums and a build attestation attached. Whether those verify is checked
+        by gui_update.UpdateFrame, for the one release that was picked.
+
+        Parameters:
+            releases:           GitHub API entries of the update channel's releases
+            newest_version:     Version check_binary_updates() offers
+            include_prerelease: Whether to list pre-releases as well
+
+        Returns:
+            list: {"Version", "Name", "Link", "Changelog", "Downgrade"} per release.
+                  "Downgrade": older than the running build
+        """
+        older = []
+        for release in releases:
+            if not isinstance(release, dict) or release.get("draft", False):
+                continue
+            if release.get("prerelease", False) and not include_prerelease:
+                continue
+            tag = str(release.get("tag_name") or "")
+            try:
+                release_version = version.parse(tag)
+            except version.InvalidVersion:
+                continue
+            if release_version >= newest_version or release_version == self.binary_version:
+                continue
+
+            links = {asset.get("name"): asset.get("browser_download_url") for asset in release.get("assets") or [] if isinstance(asset, dict)}
+            if not links.get(constants.INSTALLER_PKG_NAME) or attestation.bundle_name(constants.INSTALLER_PKG_NAME) not in links or not _release_lists_checksum_file(release):
+                continue
+
+            # Titles are "<tag> - <label>". Anything else could pass for another version.
+            name = str(release.get("name") or "")
+            older.append({
+                "Version": release_version,
+                "Name": name if name.startswith(f"{tag} - ") else tag,
+                "Link": links[constants.INSTALLER_PKG_NAME],
+                "Changelog": release.get("body") or "",
+                "Downgrade": release_version < self.binary_version,
+            })
+        return sorted(older, key=lambda entry: entry["Version"], reverse=True)
 
     def _handle_missing_package(self, release: dict, remote_version: Union[str, version.Version], release_link: str) -> None:
         """

@@ -712,7 +712,7 @@ class MainFrame(wx.Frame):
             mandatory = not ask_first and (updates.snooze_has_expired() or forced)
             if mandatory:
                 logging.info("Snooze period has ended or a required service is gone, this update is mandatory")
-            wx.CallAfter(self._offer_periodic_update if periodic else self.on_update, update_dict["Link"], remote_version_str, update_dict["Github Link"], changelog, ask_first, channel_switch, mandatory, update_dict.get("SHA256") or "")
+            wx.CallAfter(self._offer_periodic_update if periodic else self.on_update, update_dict["Link"], remote_version_str, update_dict["Github Link"], changelog, ask_first, channel_switch, mandatory, update_dict.get("SHA256") or "", updates.older_versions_offered(self.constants, update_dict))
 
     def _warn_unsupported_version(self, unsupported: dict, manual: bool = False) -> None:
         """
@@ -804,7 +804,7 @@ class MainFrame(wx.Frame):
             wx.OK | wx.ICON_INFORMATION, self
         )
 
-    def on_update(self, update_url: str, booted_patcher_version: str, update_github_url: str, changelog_text: str, manual: bool = False, channel_switch: bool = False, mandatory: bool = False, sha256: str = ""):
+    def on_update(self, update_url: str, booted_patcher_version: str, update_github_url: str, changelog_text: str, manual: bool = False, channel_switch: bool = False, mandatory: bool = False, sha256: str = "", older_releases: "list | None" = None):
         if not self or gui_support.is_app_exiting():
             return
         host_space = utilities.get_free_space()
@@ -831,6 +831,8 @@ class MainFrame(wx.Frame):
 
         ID_GITHUB = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
         ID_UPDATE = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
+        ID_OLDER  = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
+        older_release = None
 
         # safe_mode="escape": the release notes come from GitHub (remote input),
         # so raw HTML in them is shown as text instead of being rendered.
@@ -877,6 +879,13 @@ class MainFrame(wx.Frame):
 
         self.close_button = wx.Button(panel, label="Switch Later" if channel_switch else "Update Later")
         self.close_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(wx.ID_CANCEL))
+        def on_older_version(event: wx.Event) -> None:
+            # Cancelling returns to this dialog
+            nonlocal older_release
+            older_release = gui_update.pick_older_version(frame, self.constants, older_releases)
+            if older_release:
+                frame.EndModal(ID_OLDER)
+
         self.view_button = wx.Button(panel, ID_GITHUB, label="View on GitHub")
         self.view_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_GITHUB))
         self.install_button = wx.Button(panel, label="Switch Now" if channel_switch else "Update Now")
@@ -886,6 +895,10 @@ class MainFrame(wx.Frame):
         buttonsizer = wx.BoxSizer(wx.HORIZONTAL)
         buttonsizer.Add(self.close_button, 0, wx.ALIGN_CENTRE | wx.RIGHT, 5)
         buttonsizer.AddStretchSpacer(1)  # push "Update Later" to the far left
+        if older_releases:
+            older_button = wx.Button(panel, ID_OLDER, label="Older Versions...")
+            older_button.Bind(wx.EVT_BUTTON, on_older_version)
+            buttonsizer.Add(older_button, 0, wx.ALIGN_CENTRE | wx.LEFT|wx.RIGHT, 5)
         buttonsizer.Add(self.view_button, 0, wx.ALIGN_CENTRE | wx.LEFT|wx.RIGHT, 5)
         buttonsizer.Add(self.install_button, 0, wx.ALIGN_CENTRE | wx.LEFT, 5)
 
@@ -911,6 +924,17 @@ class MainFrame(wx.Frame):
                 version_label=booted_patcher_version,
                 changelog=changelog_text,
                 sha256=sha256
+            )
+        elif result == ID_OLDER:
+            gui_update.UpdateFrame(
+                parent=self,
+                title=self.title,
+                global_constants=self.constants,
+                screen_location=self.GetPosition(),
+                url=older_release["Link"],
+                version_label=str(older_release["Version"]),
+                changelog=older_release["Changelog"],
+                downgrade=older_release["Downgrade"]
             )
 
         frame.Destroy()
