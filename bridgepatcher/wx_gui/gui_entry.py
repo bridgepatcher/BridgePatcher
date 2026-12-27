@@ -203,9 +203,11 @@ class EntryPoint:
         notifications.prepare(self.constants)
 
 
-    def start(self, entry: SupportedEntryPoints = gui_mode_selector.ModeSelectorFrame, start_patching: bool = False) -> None:
+    def start(self, entry: SupportedEntryPoints = gui_mode_selector.ModeSelectorFrame, start_patching: bool = False, entry_arguments: dict | None = None) -> None:
         """
         Launches entry point for the wxPython GUI
+
+        entry_arguments: Additional keyword arguments for the entry point's frame
         """
         reroute_payloads.ensure_payloads_mounted(self.constants)
         self._generate_base_data()
@@ -250,7 +252,7 @@ class EntryPoint:
             title=f"{self.constants.patcher_name} {self.constants.patcher_version}",
             global_constants=self.constants,
             screen_location=None,
-            **({"patches": patches} if is_patching_mode else {})
+            **({"patches": patches} if is_patching_mode else entry_arguments or {})
         )
 
         # BEHOBEN: Gefährliches atexit.register entfernt.
