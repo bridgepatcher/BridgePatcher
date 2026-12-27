@@ -933,8 +933,7 @@ class MainFrame(wx.Frame):
                 screen_location=self.GetPosition(),
                 url=older_release["Link"],
                 version_label=str(older_release["Version"]),
-                changelog=older_release["Changelog"],
-                downgrade=older_release["Downgrade"]
+                changelog=older_release["Changelog"]
             )
 
         frame.Destroy()

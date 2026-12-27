@@ -343,8 +343,7 @@ def verify_package_attestation(download_url: str, sha256: str, release: Optional
 
     There is no fallback for a release without one: a missing attestation is refused
     like a forged one, otherwise anyone able to replace the package could simply
-    delete it. That applies to an older version the user picked (older_versions_offered())
-    as well: releases from before attestations can't be installed from the app.
+    delete it. The updater only offers releases newer than the running build, and
     build-release.yml attests every release and checks the attestation with this
     code before uploading anything.
 
@@ -1041,7 +1040,11 @@ class CheckBinaryUpdates:
 
     def _older_releases(self, releases: list, newest_version: version.Version, include_prerelease: bool) -> list:
         """
-        Releases older than the offered one that can still be installed, newest first
+        Releases between the running build and the offered one that can still be
+        installed, newest first
+
+        Never the running version or anything older: offering those would let a user be
+        talked into going back to a build with known vulnerabilities (downgrade attack).
 
         Never installed without the user picking one, see older_versions_offered(). Same
         rules as for the newest release: only INSTALLER_PKG_NAME is accepted, and only
@@ -1054,8 +1057,7 @@ class CheckBinaryUpdates:
             include_prerelease: Whether to list pre-releases as well
 
         Returns:
-            list: {"Version", "Name", "Link", "Changelog", "Downgrade"} per release.
-                  "Downgrade": older than the running build
+            list: {"Version", "Name", "Link", "Changelog"} per release
         """
         older = []
         for release in releases:
@@ -1068,7 +1070,7 @@ class CheckBinaryUpdates:
                 release_version = version.parse(tag)
             except version.InvalidVersion:
                 continue
-            if release_version >= newest_version or release_version == self.binary_version:
+            if not self.binary_version < release_version < newest_version:
                 continue
 
             links = {asset.get("name"): asset.get("browser_download_url") for asset in release.get("assets") or [] if isinstance(asset, dict)}
@@ -1082,7 +1084,6 @@ class CheckBinaryUpdates:
                 "Name": name if name.startswith(f"{tag} - ") else tag,
                 "Link": links[constants.INSTALLER_PKG_NAME],
                 "Changelog": release.get("body") or "",
-                "Downgrade": release_version < self.binary_version,
             })
         return sorted(older, key=lambda entry: entry["Version"], reverse=True)
 

@@ -64,11 +64,6 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
         f"{global_constants.patcher_name} {release['Version']} may not have the latest security fixes, so your Mac "
         "could be vulnerable to problems that newer versions have already fixed. We recommend installing the newest version instead."
     )
-    if release["Downgrade"]:
-        message += (
-            "\n\nThis version is older than the one you have. Only the app is replaced: OpenCore and the root patches on your Mac "
-            "aren't downgraded. If you build OpenCore or root patch again later, use the same version for both."
-        )
     warning = wx.MessageDialog(
         parent,
         message,
@@ -89,7 +84,7 @@ class UpdateFrame(wx.Frame):
     """
     Create a frame for updating the patcher
     """
-    def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: wx.Point, url: str = "", version_label: str = "", changelog: str = "", mandatory: bool = False, sha256: str = "", downgrade: bool = False) -> None:
+    def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: wx.Point, url: str = "", version_label: str = "", changelog: str = "", mandatory: bool = False, sha256: str = "") -> None:
         # CORRECTED: Always call the super-class constructor first to register the window correctly
         super().__init__(parent, title=title, size=(350, 300), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
 
@@ -127,8 +122,6 @@ class UpdateFrame(wx.Frame):
         # updates.snooze_has_expired(): the update can no longer be postponed by
         # cancelling the download or the administrator prompt.
         self.mandatory: bool = mandatory
-        # The user picked a version older than the running one, see pick_older_version()
-        self.downgrade: bool = downgrade
         self.screen_location: wx.Point = screen_location
         if parent:
             self.parent.Centre()
@@ -276,7 +269,7 @@ class UpdateFrame(wx.Frame):
             download_icon=str(self.constants.app_icon_path),
             changelog=self.changelog,
             allow_cancel=not self.mandatory,
-            cancel_message="Are you sure you want to cancel the download?" if self.downgrade else (
+            cancel_message=(
                 "Are you sure you want to cancel the update?\n\n"
                 "Staying on an older version of BridgePatcher means you "
                 "won't get the latest fixes, which can include security fixes. "
@@ -895,11 +888,7 @@ class UpdateFrame(wx.Frame):
             # Own session: this app may run inside a LaunchAgent's job (the background
             # update check), and launchd kills the job's whole process group once this
             # process exits a few seconds from now - the new build with it
-            # Not after a downgrade: "--update_installed" makes the app say it's now the
-            # latest version and offer to update OpenCore and the root patches, which
-            # would replace them with older ones
-            _arguments = [] if self.downgrade else ["--update_installed"]
-            subprocess.Popen([str(_executable), *_arguments], start_new_session=True)
+            subprocess.Popen([str(_executable), "--update_installed"], start_new_session=True)
         except Exception as e:
             logging.error("Das Starten des Aktualisierung durch den Builtin-Update-Instrument hat fehlgeschlagen.")
             logging.error("Launching the update via the builtin updater failed.")
