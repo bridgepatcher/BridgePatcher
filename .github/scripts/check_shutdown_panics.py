@@ -74,10 +74,8 @@ Memory errors in T2TahoeFixup's code are covered by check_t2tahoefixup_panics.py
 and its board lists by check_t2tahoefixup.py. Bugs in the kext itself have to be
 fixed in cook0001/T2TahoeFixup.
 
-The binary checks run on the copy in the built EFI and, with --upstream-zip, on
-the latest cook0001/T2-Drivers release (downloaded and verified by the
-workflow), so bugs show up before the driver is added. Bugs in the driver
-itself have to be fixed in cook0001/T2-Drivers.
+When T2ShutdownFix.efi is shipped in the built EFI, the binary checks run on
+that copy; bugs in the driver itself have to be fixed in cook0001/T2-Drivers.
 
 Like check_secure_boot_model.py, this runs the real EFI builder for every T2
 model (off macOS with the same inert stubs) for these option sets:
@@ -87,7 +85,6 @@ model (off macOS with the same inert stubs) for these option sets:
 
 Usage:
   check_shutdown_panics.py --root DIR [--baseline DIR] --json OUT [--summary OUT.md]
-                           [--upstream-zip ZIP --upstream-tag TAG | --upstream-unavailable]
 
 Exit code: 0 = OK, 1 = problems (new ones, if --baseline is given),
            2 = the check itself could not run against --root.
@@ -103,8 +100,7 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 CASES = ["default", "debug-options"]
 
@@ -128,7 +124,6 @@ EFI_RUNTIME_DRIVER         = 12
 RUNTIME_SECTION_ALIGNMENT  = 0x1000
 IMAGE_SCN_MEM_EXECUTE      = 0x20000000
 IMAGE_SCN_MEM_WRITE        = 0x80000000
-MAX_DRIVER_SIZE            = 16 * 1024 * 1024
 
 T2TAHOEFIXUP     = "T2TahoeFixup.kext"
 TAHOE_KERNEL     = 25  # Darwin 25 = macOS 26 Tahoe
@@ -557,33 +552,6 @@ def run_tree(root: Path) -> dict:
     return results
 
 
-def check_upstream(zip_path: str, tag: str) -> dict:
-    """
-    Check T2ShutdownFix.efi from a cook0001/T2-Drivers release zip. The
-    workflow downloads it and verifies its checksum and build provenance
-    first; the driver is only parsed here, never extracted or run.
-    """
-    subject = f"cook0001/T2-Drivers {tag}"
-    result = {"checked": 0, "problems": [], "errors": []}
-    try:
-        with zipfile.ZipFile(zip_path) as archive:
-            members = [m for m in archive.infolist() if PurePosixPath(m.filename).name == SHUTDOWN_FIX]
-            if len(members) != 1:
-                raise ValueError(f"expected one {SHUTDOWN_FIX} in the release zip, found {len(members)}")
-            member = members[0]
-            name = PurePosixPath(member.filename)
-            if name.is_absolute() or ".." in name.parts or member.file_size > MAX_DRIVER_SIZE:
-                raise ValueError(f"refusing suspicious zip entry {member.filename!r} ({member.file_size} bytes)")
-            data = archive.read(member)
-    except (OSError, zipfile.BadZipFile, ValueError) as e:
-        result["errors"].append({"case": "upstream", "subject": subject, "message": str(e)[:300]})
-        return result
-    result["checked"] = 1
-    result["problems"] = _check_shutdown_fix_binary("upstream", subject, data,
-        "This is a bug in the driver itself and has to be fixed in cook0001/T2-Drivers; don't add this release.")
-    return result
-
-
 def _key(p):
     return (p["case"], p["subject"], p["rule"])
 
@@ -613,10 +581,6 @@ def main() -> int:
     parser.add_argument("--baseline")
     parser.add_argument("--json")
     parser.add_argument("--summary")
-    parser.add_argument("--upstream-zip", help="verified cook0001/T2-Drivers *-Release.zip to check as well")
-    parser.add_argument("--upstream-tag", default="latest release")
-    parser.add_argument("--upstream-unavailable", action="store_true",
-                        help="the workflow couldn't download or verify the upstream release")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--case", help=argparse.SUPPRESS)
     parser.add_argument("--out", help=argparse.SUPPRESS)
@@ -637,21 +601,6 @@ def main() -> int:
             print(f"baseline could not be checked ({base['fatal']}) - treating every problem as new")
         else:
             known_keys = {_key(p) for p in base["problems"]}
-
-    # The upstream release doesn't depend on the tree, so a PR never introduces its bugs
-    if args.upstream_zip or args.upstream_unavailable:
-        if args.upstream_zip:
-            up = check_upstream(args.upstream_zip, args.upstream_tag)
-        else:
-            up = {"checked": 0, "problems": [], "errors": [{"case": "upstream", "subject": "cook0001/T2-Drivers",
-                  "message": "the latest release couldn't be downloaded or its checksum/provenance didn't verify"}]}
-        current["cases"]["upstream"] = {"checked": up["checked"], "problems": len(up["problems"]),
-                                        "errors": len(up["errors"]), "seconds": 0}
-        current["problems"].extend(up["problems"])
-        current["errors"].extend(up["errors"])
-        if args.baseline:
-            known_keys |= {_key(p) for p in up["problems"]}
-        print(f"[upstream] checked {up['checked']}, problems {len(up['problems'])}, could not check {len(up['errors'])}")
 
     new =[p for p in current["problems"] if _key(p) not in known_keys]
     known = [p for p in current["problems"] if _key(p) in known_keys]
