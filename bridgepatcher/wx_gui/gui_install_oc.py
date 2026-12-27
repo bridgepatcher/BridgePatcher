@@ -48,6 +48,7 @@ class InstallOCFrame(wx.Frame):
         self.title: str = title
         self.result: bool = False
         self.shared_windows_esp: bool = False
+        self.backup_path = None
 
         self.available_disks: dict = None
         self.stock_output = logging.getLogger().handlers[0].stream
@@ -358,6 +359,7 @@ class InstallOCFrame(wx.Frame):
                             "OpenCore has finished installing to disk.",
                             self.shared_windows_esp,
                             "Would you like to reboot to apply the new OpenCore build?",
+                            self.backup_path,
                         )
                     )
                     return
@@ -369,6 +371,7 @@ class InstallOCFrame(wx.Frame):
                         "OpenCore has finished installing to disk.",
                         self.shared_windows_esp,
                         "Would you like to update your root patches next?",
+                        self.backup_path,
                     ),
                     "Success",
                     wx.YES_NO | wx.YES_DEFAULT
@@ -409,6 +412,7 @@ class InstallOCFrame(wx.Frame):
                         "OpenCore has finished installing to disk.\n\nYou will need to restart and hold the Option key and select OpenCore/Boot EFI's option.",
                         self.shared_windows_esp,
                         "Would you like to restart?",
+                        self.backup_path,
                     )
                 )
             else:
@@ -417,6 +421,7 @@ class InstallOCFrame(wx.Frame):
                     self._format_install_complete_message(
                         f"OpenCore has finished installing to disk.\n\nYou can eject the drive, insert it into the {self.constants.custom_model}, restart, hold the Option key and select OpenCore/Boot EFI's option.",
                         self.shared_windows_esp,
+                        backup_path=self.backup_path,
                     ),
                     "Success",
                     wx.OK
@@ -525,6 +530,7 @@ class InstallOCFrame(wx.Frame):
 
         try:
             self.shared_windows_esp = False
+            self.backup_path = None
             # FIX: Capture the boolean return value from the backend.
             # Do not assume execution was successful just because no unhandled exception crashed Python.
             installer = install.tui_disk_installation(self.constants)
@@ -533,6 +539,7 @@ class InstallOCFrame(wx.Frame):
             if install_success:
                 self.result = True
                 self.shared_windows_esp = installer.last_install_shared_windows_esp
+                self.backup_path = installer.last_install_backup_path
                 logging.info("OpenCore transfer complete")
             else:
                 self.result = False
@@ -548,8 +555,16 @@ class InstallOCFrame(wx.Frame):
                 logger.removeHandler(my_handler)
 
     @staticmethod
-    def _format_install_complete_message(base_message: str, shared_windows_esp: bool, trailing_prompt: str = "") -> str:
+    def _format_install_complete_message(
+        base_message: str,
+        shared_windows_esp: bool,
+        trailing_prompt: str = "",
+        backup_path=None,
+    ) -> str:
         parts = [base_message]
+        if backup_path:
+            display_backup = install._format_user_relative_path(backup_path)
+            parts.append(f"Previous OpenCore EFI backed up to:\n{display_backup}")
         if shared_windows_esp:
             parts.append(install.WINDOWS_SHARED_ESP_NOTE)
         if trailing_prompt:

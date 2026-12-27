@@ -11,7 +11,10 @@ import stat
 import sys
 import tempfile
 import time
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from . import utilities, subprocess_wrapper, system_lock
 from .. import constants
@@ -21,6 +24,19 @@ from ..datasets import model_array
 # diskutil umount right after copying OpenCore, see install_opencore()
 UMOUNT_ATTEMPTS    = 4
 UMOUNT_RETRY_DELAY = 2  # seconds
+
+# Per-user backup folder for the previous working ESP OpenCore install before overwrite,
+# mirroring logging_handler.py's ~/Library/Logs/albert-mueller/BridgePatcher layout.
+_APP_NAME: str = getattr(constants, "APP_NAME", "BridgePatcher")
+_NVRAM_GUID: str = getattr(constants, "NVRAM_GUID", "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102")
+_NVRAM_PREFIX: str = getattr(constants, "NVRAM_PREFIX", f"{_APP_NAME}-")
+_LEGACY_NVRAM_PREFIX: str = getattr(constants, "LEGACY_NVRAM_PREFIX", "OCLP-")  # branding: legacy
+EFI_BACKUP_DIRECTORY: Path = Path(f"~/Library/Application Support/albert-mueller/{_APP_NAME}/EFI-Backups")
+EFI_BACKUP_PREFIX: str = "EFI-Backup_"
+EFI_BACKUP_KEEP_COUNT: int = 5
+EFI_BACKUP_MAX_BYTES: int = 128 * 1024 * 1024  # 128 MB safety cap
+_BACKUP_PLIST_MAX_BYTES: int = 1024 * 1024
+_ESP_BACKUP_TARGETS: tuple = ("EFI/OC", "System", "boot.efi", "BridgeVersion.bin")
 
 
 # GPT partition type GUID of the EFI System Partition (diskutil may report either the name or the GUID)
@@ -139,6 +155,94 @@ def is_esp(content: str) -> bool:
     return (content or "").upper() in ("EFI", _ESP_TYPE_GUID)
 
 
+def _sanitize_backup_token(value: str, fallback: str = "unknown") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip().replace(",", ".")).strip("._-")
+    return cleaned[:48] if cleaned else fallback
+
+
+def _read_existing_esp_metadata(mount_path: Path) -> tuple[str, str]:
+    """
+    Read the previous patcher version and model from an existing EFI/OC/config.plist
+    without following symlinks. Returns (model, version) with 'unknown' fallbacks.
+    """
+    plist_path = mount_path / "EFI" / "OC" / "config.plist"
+    try:
+        st = os.lstat(plist_path)
+    except OSError:
+        return "unknown", "unknown"
+    if not stat.S_ISREG(st.st_mode) or st.st_size > _BACKUP_PLIST_MAX_BYTES:
+        return "unknown", "unknown"
+    try:
+        cfg = plistlib.loads(plist_path.read_bytes())
+    except Exception:
+        return "unknown", "unknown"
+    if not isinstance(cfg, dict):
+        return "unknown", "unknown"
+
+    nvram_add = cfg.get("NVRAM", {}).get("Add", {})
+    patcher_nvram = nvram_add.get(_NVRAM_GUID, {}) if isinstance(nvram_add, dict) else {}
+    if not isinstance(patcher_nvram, dict):
+        patcher_nvram = {}
+    rev = cfg.get("#Revision", {})
+    if not isinstance(rev, dict):
+        rev = {}
+
+    version_val = (
+        patcher_nvram.get(f"{_NVRAM_PREFIX}Version")
+        or patcher_nvram.get(f"{_LEGACY_NVRAM_PREFIX}Version")  # branding: legacy
+        or ""
+    )
+    if not version_val and isinstance(rev.get("Build-Version"), str):
+        version_val = rev["Build-Version"].split(" - ", 1)[0].strip()
+
+    model_val = (
+        patcher_nvram.get(f"{_NVRAM_PREFIX}Model")
+        or patcher_nvram.get(f"{_LEGACY_NVRAM_PREFIX}Model")  # branding: legacy
+        or rev.get("Original-Model")
+        or ""
+    )
+    return (
+        _sanitize_backup_token(str(model_val)),
+        _sanitize_backup_token(str(version_val)),
+    )
+
+
+def _prune_old_efi_backups(backup_dir: Path, keep: int = EFI_BACKUP_KEEP_COUNT) -> None:
+    """
+    Keep only the newest 'keep' regular EFI-Backup_*.zip archives in backup_dir.
+    """
+    if keep < 1 or not backup_dir.is_dir():
+        return
+    backups = []
+    try:
+        entries = list(backup_dir.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not (entry.name.startswith(EFI_BACKUP_PREFIX) and entry.name.endswith(".zip")):
+            continue
+        try:
+            st = entry.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        backups.append((st.st_mtime, entry.name, entry))
+    backups.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    for _, _, old_path in backups[keep:]:
+        try:
+            old_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logging.warning(f"Could not prune old EFI backup {old_path.name}: {exc}")
+
+
+def _format_user_relative_path(path: Path) -> str:
+    try:
+        return f"~/{path.relative_to(Path.home())}"
+    except ValueError:
+        return str(path)
+
+
 SHARED_ESP_HELP = (
     "On T2 Macs OpenCore must not share the EFI partition with Linux, because its boot "
     "loader and OpenCore would interfere with each other there.\n\n"
@@ -159,6 +263,7 @@ class tui_disk_installation:
     def __init__(self, versions):
         self.constants: constants.Constants = versions
         self.last_install_shared_windows_esp: bool = False
+        self.last_install_backup_path: Optional[Path] = None
 
     def list_disks(self):
         all_disks = {}
@@ -410,6 +515,155 @@ class tui_disk_installation:
                 self._copy_to_esp(output, core_services / output.name)
 
 
+    def _resolve_efi_backup_directory(self) -> Optional[Path]:
+        """
+        Return the per-user EFI backup folder when running in a normal user session,
+        or None in Recovery / root-only environments where no user Application Support
+        folder is safely writable.
+        """
+        if getattr(self.constants, "recovery_status", False):
+            return None
+        if os.geteuid() == 0:
+            return None
+        app_support = Path("~/Library/Application Support").expanduser()
+        if not app_support.exists() or str(app_support).startswith("/var/root/"):
+            return None
+        backup_dir = EFI_BACKUP_DIRECTORY.expanduser()
+        # Refuse any symlink along the BridgePatcher subdirectory chain.
+        check = app_support
+        try:
+            rel_parts = backup_dir.relative_to(app_support).parts
+        except ValueError:
+            return None
+        for part in rel_parts:
+            check = check / part
+            if check.is_symlink():
+                logging.warning(f"Refusing EFI backup path with symlink component: {check}")
+                return None
+        try:
+            backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(backup_dir, 0o700)
+        except OSError as exc:
+            logging.warning(f"Could not create EFI backup directory {backup_dir}: {exc}")
+            return None
+        return backup_dir
+
+    def _backup_existing_esp(self, mount_path: Path, full_disk_identifier: str) -> Optional[Path]:
+        """
+        Archive any existing OpenCore installation on 'mount_path' before overwriting it.
+
+        Runs strictly as the current user without following symlinks and enforces a
+        total size cap. Failures are logged as warnings and never block installation.
+        """
+        oc_dir = mount_path / "EFI" / "OC"
+        try:
+            oc_stat = os.lstat(oc_dir)
+        except OSError:
+            return None
+        if not stat.S_ISDIR(oc_stat.st_mode):
+            return None
+
+        backup_dir = self._resolve_efi_backup_directory()
+        if backup_dir is None:
+            logging.info("Skipping automatic EFI backup (Recovery or root-only environment)")
+            return None
+
+        model_token, version_token = _read_existing_esp_metadata(mount_path)
+        disk_token = _sanitize_backup_token(full_disk_identifier, fallback="esp")
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        backup_name = f"{EFI_BACKUP_PREFIX}{disk_token}_{model_token}_v{version_token}_{timestamp}.zip"
+        backup_path = backup_dir / backup_name
+        # Avoid colliding if two installs happen within the same second.
+        if backup_path.exists():
+            backup_name = f"{EFI_BACKUP_PREFIX}{disk_token}_{model_token}_v{version_token}_{timestamp}_{os.getpid()}.zip"
+            backup_path = backup_dir / backup_name
+
+        files_to_archive: list[tuple[Path, str]] = []
+        total_bytes = 0
+        for rel_target in _ESP_BACKUP_TARGETS:
+            target = mount_path / rel_target
+            try:
+                st = os.lstat(target)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                logging.warning(f"Skipping symlink on ESP during backup: {rel_target}")
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total_bytes += st.st_size
+                if total_bytes > EFI_BACKUP_MAX_BYTES:
+                    logging.warning(f"Skipping automatic EFI backup: existing files exceed {EFI_BACKUP_MAX_BYTES // (1024 * 1024)} MB limit")
+                    return None
+                files_to_archive.append((target, rel_target))
+            elif stat.S_ISDIR(st.st_mode):
+                for root, dirs, files in os.walk(target, followlinks=False):
+                    root_path = Path(root)
+                    safe_dirs = []
+                    for d in sorted(dirs):
+                        d_path = root_path / d
+                        try:
+                            d_st = os.lstat(d_path)
+                        except OSError:
+                            continue
+                        if stat.S_ISDIR(d_st.st_mode) and not stat.S_ISLNK(d_st.st_mode):
+                            safe_dirs.append(d)
+                    dirs[:] = safe_dirs
+                    for fname in sorted(files):
+                        f_path = root_path / fname
+                        try:
+                            f_st = os.lstat(f_path)
+                        except OSError:
+                            continue
+                        if not stat.S_ISREG(f_st.st_mode):
+                            continue
+                        total_bytes += f_st.st_size
+                        if total_bytes > EFI_BACKUP_MAX_BYTES:
+                            logging.warning(f"Skipping automatic EFI backup: existing files exceed {EFI_BACKUP_MAX_BYTES // (1024 * 1024)} MB limit")
+                            return None
+                        files_to_archive.append((f_path, f_path.relative_to(mount_path).as_posix()))
+
+        if not files_to_archive:
+            return None
+
+        tmp_path: Optional[Path] = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=".EFI-Backup-", suffix=".tmp", dir=str(backup_dir))
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                info_text = (
+                    f"BridgePatcher Automatic OpenCore EFI Backup\n"
+                    f"===========================================\n\n"
+                    f"Created (UTC):    {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+                    f"Source partition: {full_disk_identifier}\n"
+                    f"Detected model:   {model_token}\n"
+                    f"Detected version: {version_token}\n\n"
+                    f"How to restore onto a FAT32 USB drive for recovery:\n"
+                    f"  1. Extract this archive.\n"
+                    f"  2. Copy EFI and System (plus boot.efi and BridgeVersion.bin if present)\n"
+                    f"     to the root of a FAT32 USB flash drive.\n"
+                    f"  3. Hold Option (Alt) at startup and choose EFI Boot for the USB drive.\n"
+                )
+                zf.writestr("BACKUP-INFO.txt", info_text)
+                for src_path, arcname in files_to_archive:
+                    zf.write(src_path, arcname)
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, backup_path)
+            tmp_path = None
+        except Exception as exc:
+            logging.warning(f"Could not create automatic EFI backup (not critical): {exc}")
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return None
+
+        _prune_old_efi_backups(backup_dir)
+        logging.info(f"Backed up previous OpenCore EFI to {_format_user_relative_path(backup_path)}")
+        return backup_path
+
+
     def install_opencore(self, full_disk_identifier: str):
         """
         Install the built OpenCore to an EFI partition, see '_install_opencore()'
@@ -428,6 +682,7 @@ class tui_disk_installation:
 
     def _install_opencore(self, full_disk_identifier: str):
         self.last_install_shared_windows_esp = False
+        self.last_install_backup_path = None
         # TODO: Apple Script schlägt in Yosemite und älter fehl
         logging.info(f"Mounte Partition: {full_disk_identifier}")
         logging.info(f"Mounting partition: {full_disk_identifier}")
@@ -509,6 +764,14 @@ class tui_disk_installation:
                 if not self.constants.recovery_status:
                     subprocess_wrapper.run_as_root(["/usr/sbin/diskutil", "umount", mount_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 return False
+
+        # Back up any existing working OpenCore install before wiping it so the user
+        # has a known-good rollback archive if the new build fails to boot.
+        try:
+            self.last_install_backup_path = self._backup_existing_esp(mount_path, full_disk_identifier)
+        except Exception as backup_error:
+            logging.warning(f"Automatic EFI backup failed (not critical): {backup_error}")
+            self.last_install_backup_path = None
 
         # Start der Dateioperationen
         # Like Dortania's install.py, every file operation on the mounted ESP runs as the current
