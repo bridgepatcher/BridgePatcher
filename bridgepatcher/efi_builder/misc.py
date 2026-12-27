@@ -86,6 +86,13 @@ class BuildMiscellaneous:
         if self.constants.fu_status is False:
             return
 
+        if self._is_t2_mac():
+            # FeatureUnlock patches shared cache pages in memory, which can crash Control Center
+            # (acidanthera/bugtracker#2228). T2 Macs support these features natively, except
+            # AirPlay to Mac on Macmini8,1, which needs a spoofed model (Moderate/Advanced) instead.
+            logging.info("- Skipping FeatureUnlock on T2 Mac")
+            return
+
         if self.model not in smbios_data.smbios_dictionary:
             return
 

@@ -3216,6 +3216,8 @@ class CustomTreeCtrl(wx.ScrolledWindow):
         # Set the separator pen default colour
         self._separatorPen = wx.Pen(wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT))
 
+        self._tabTraversal = style & wx.TAB_TRAVERSAL
+
         # Create our container... at last!
         wx.ScrolledWindow.__init__(self, parent, id, pos, size, style | wx.HSCROLL | wx.VSCROLL, name)
 
@@ -3515,6 +3517,8 @@ class CustomTreeCtrl(wx.ScrolledWindow):
         :param `item`: an instance of :class:`GenericTreeItem`.
 
         :return: ``True`` if the item is in a 'checked' state, ``False`` otherwise.
+         For a 3-state checkbox item, this returns the same value as
+         :meth:`~CustomTreeCtrl.GetItem3StateValue`, which may be ``wx.CHK_UNDETERMINED``.
 
         :note: This method is meaningful only for checkbox-like and radiobutton-like items.
         """
@@ -3677,12 +3681,16 @@ class CustomTreeCtrl(wx.ScrolledWindow):
 
         self.RefreshLine(item)
 
-        if self.HasAGWFlag(TR_AUTO_CHECK_CHILD):
-            ischeck = self.IsItemChecked(item)
-            self.AutoCheckChild(item, ischeck)
+        # A 3-state item in the undetermined state says nothing about what
+        # its children or parent should be, so it isn't propagated.
+        state = self.IsItemChecked(item)
+        propagate = state != wx.CHK_UNDETERMINED
+
+        if propagate and self.HasAGWFlag(TR_AUTO_CHECK_CHILD):
+            self.AutoCheckChild(item, bool(state))
         if self.HasAGWFlag(TR_AUTO_CHECK_PARENT):
-            ischeck = self.IsItemChecked(item)
-            self.AutoCheckParent(item, ischeck)
+            if propagate:
+                self.AutoCheckParent(item, bool(state))
         elif self.HasAGWFlag(TR_AUTO_TOGGLE_CHILD):
             self.AutoToggleChild(item)
 
@@ -7834,7 +7842,7 @@ class CustomTreeCtrl(wx.ScrolledWindow):
                             button[1].x = x + 5
                             button[1].y = button[0].y
                             button[2].x = x
-                            button[2].y = button[0].y + 6
+                            button[2].y = button[0].y + 5
                         else:
                             button[0].x = x - 3
                             button[0].y = y_mid - 5
@@ -8878,8 +8886,8 @@ class CustomTreeCtrl(wx.ScrolledWindow):
                         self.SetItemHilight(self._oldSelection, False)
                         self.RefreshLine(self._oldSelection)
 
-                if self._dragImage:
-                    del self._dragImage
+                # Stays None, not undefined, if creating the new image fails
+                self._dragImage = None
 
                 # Create the custom draw image from the icons and the text of the item
                 self._dragImage = DragImage(self, self._current)
@@ -8889,7 +8897,8 @@ class CustomTreeCtrl(wx.ScrolledWindow):
 
         elif event.Dragging() and self._isDragging:
 
-            self._dragImage.Move(self.CalcScrolledPosition(*pt))
+            if self._dragImage:
+                self._dragImage.Move(self.CalcScrolledPosition(*pt))
 
             if self._dragFullScreen is True:
                 # Don't highlight target items if dragging full-screen.
@@ -9599,6 +9608,22 @@ class CustomTreeCtrl(wx.ScrolledWindow):
         self.Refresh()
 
         return True
+
+
+    def AddChild(self, child):
+        """
+        Adds a child window, like an item window, to the tree. Called by
+        wxWidgets when a child window is created.
+
+        :param `child`: the child window, an instance of :class:`wx.Window`.
+        """
+
+        wx.ScrolledWindow.AddChild(self, child)
+        # A child that can take the focus makes wxWidgets add wx.TAB_TRAVERSAL,
+        # and then wxMSW passes the keys to IsDialogMessage() while the tree
+        # has the focus, which eats Alt+letter menu shortcuts
+        if not self._tabTraversal and self.HasFlag(wx.TAB_TRAVERSAL):
+            self.ToggleWindowStyle(wx.TAB_TRAVERSAL)
 
 
     def OnGetToolTip(self, event):

@@ -132,6 +132,9 @@ PYPI_JSON = "https://pypi.org/pypi/{}/json"
 # Mach-O constants (mach-o/loader.h, mach-o/fat.h)
 FAT_MAGICS = (0xCAFEBABE, 0xCAFEBABF)
 THIN_MAGICS = (0xFEEDFACE, 0xFEEDFACF)
+# Static library (ar.h): magic, then members with a 60-byte header each
+AR_MAGIC = b"!<arch>\n"
+AR_HEADER_SIZE = 60
 LC_VERSION_MIN_MACOSX = 0x24
 LC_BUILD_VERSION = 0x32
 CPU_TYPES = {7: "i386", 0x01000007: "x86_64", 0x0100000C: "arm64"}
@@ -620,8 +623,35 @@ def macho_slices(data: bytes) -> list:
     return slices
 
 
+def archive_members(data: bytes) -> list:
+    """Contents of the members of a static library (.a)."""
+    members, offset = [], len(AR_MAGIC)
+    while offset + AR_HEADER_SIZE <= len(data):
+        header = data[offset:offset + AR_HEADER_SIZE]
+        if header[58:] != b"`\n":
+            raise ValueError(f"invalid static library member header at offset {offset}")
+        name, size = header[:16], int(header[48:58])
+        start = offset + AR_HEADER_SIZE
+        # BSD ar (macOS) puts names that don't fit in the header in front of the contents
+        name_size = int(name[3:]) if name.startswith(b"#1/") else 0
+        members.append(data[start + name_size:start + size])
+        offset = start + size + size % 2
+    return members
+
+
 def macho_slice_info(data: bytes) -> tuple | None:
-    """(architecture, minimum macOS or None) of a thin Mach-O, None if it isn't one."""
+    """
+    (architecture, minimum macOS or None) of a thin Mach-O or of a static library of them
+    (the newest minimum macOS of its object files), None if it's neither.
+    """
+    if data.startswith(AR_MAGIC):
+        objects = list(filter(None, map(macho_slice_info, archive_members(data))))
+        if not objects:
+            return None
+        archs = {arch for arch, _ in objects}
+        if len(archs) > 1:
+            raise ValueError(f"static library slice mixes architectures: {', '.join(sorted(archs))}")
+        return archs.pop(), max((minos for _, minos in objects if minos is not None), default=None)
     if len(data) < 28 or struct.unpack("<I", data[:4])[0] not in THIN_MAGICS:
         return None
     cpu_type, _, _, ncmds, _, _ = struct.unpack("<iiIIII", data[4:28])
