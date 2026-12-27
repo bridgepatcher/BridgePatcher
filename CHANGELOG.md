@@ -1,4 +1,17 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2023000 - 4.0.0 beta 23
+This release fixes several Wi-Fi problems on macOS Tahoe with Atheros AR9380 cards, as in the iMac 2011.
+
+**If your Mac has an Atheros AR9380 card:** build and install OpenCore again with this version and restart to get the Wi-Fi fixes.
+
+This release:
+- fixes three Wi-Fi problems on macOS Tahoe with Atheros AR9380 cards. AirPortAtheros40-Tahoe is updated to 1.0.3 and IO80211ElCap to 2.0.2. thx [cphick-bridge](https://github.com/cphick-bridge) for the fixes and testing, and [cook0001](https://github.com/cook0001) for the review ([#1268](https://github.com/bridgepatcher/BridgePatcher/pull/1268), [#1237](https://github.com/bridgepatcher/BridgePatcher/pull/1237))
+  - **WPA2/WPA3 mixed networks:** connecting no longer fails on networks that use WPA2 with SHA-256. Networks that only allow WPA3 still aren't supported.
+  - **Speed:** the card can now use 40 MHz channels if the router supports them. Before, it was limited to 20 MHz.
+  - **Reconnecting:** Wi-Fi now reconnects after the router disconnects your Mac. Before, it could stay offline until you turned Wi-Fi off and on again.
+  - **Testing:** this was tested on an iMac 2011 (iMac12,2) with macOS Tahoe 26.7.4. Other Atheros cards and the older Broadcom cards that also use IO80211ElCap haven't been tested, so please report any problems.
+- makes sure that numpy, a component of about 71 MB that BridgePatcher doesn't use, isn't included in the app. The new wxPython version installs it, and it doesn't support Core 2 Duo Macs. thx [cook0001](https://github.com/cook0001) ([#1266](https://github.com/bridgepatcher/BridgePatcher/pull/1266))
+
 ## 4.0.0.2022000 - 4.0.0 beta 22
 This release removes beta 21's new audio setup, which could stop macOS Tahoe from booting on Macs without a T2 chip, switches the root patches to PatchCraft's PatcherSupportPkg, and makes failed root patching much safer.
 
