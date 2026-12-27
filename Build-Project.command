@@ -100,6 +100,29 @@ BUILD_VENV_PYTHON = os.path.join(BUILD_DIR, ".bridgepatcher-venv", "bin", "pytho
 REQUIREMENTS_FILE = os.path.join(BUILD_DIR, "requirements.txt")
 
 
+def _clear_venv_quarantine() -> None:
+    """
+    Remove com.apple.quarantine from .bridgepatcher-venv, and from nothing else.
+
+    A source ZIP downloaded with a browser is quarantined, and so is every file unpacked from
+    it, including the libraries in the committed venv. They aren't notarized, so macOS refuses
+    to load them ("library load disallowed by system policy") and the build stops at its first
+    PyObjC import. A git clone isn't quarantined. Gatekeeper itself stays on.
+    """
+    venv = os.path.join(BUILD_DIR, ".bridgepatcher-venv")
+    if sys.platform != "darwin" or not os.path.isdir(venv):
+        return
+    # -s: bin/python3.13 links to the Python in /Library/Frameworks, which must stay untouched
+    result = subprocess.run(
+        ["/usr/bin/xattr", "-d", "-r", "-s", "com.apple.quarantine", venv],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        print("Warning: could not remove the download quarantine from .bridgepatcher-venv.", file=sys.stderr)
+        print("         If the build stops with 'library load disallowed by system policy', use a git clone instead.", file=sys.stderr)
+        print(result.stderr.strip()[-500:], file=sys.stderr)
+
+
 def _use_build_venv() -> None:
     """
     Started with another Python (e.g. 'python3 Build-Project.command', as the build guide
@@ -160,6 +183,10 @@ def _install_requirements() -> None:
     # Modules imported later in this process must see the new packages
     importlib.invalidate_caches()
 
+
+if __name__ == "__main__":
+    # Also for --help: the imports below load libraries from the venv either way
+    _clear_venv_quarantine()
 
 if __name__ == "__main__" and not any(arg in ("-h", "--help") for arg in sys.argv[1:]):
     _use_build_venv()
