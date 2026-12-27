@@ -155,9 +155,9 @@ class Constants:
 
         ## T2TahoeFixup (open-source clean-room implementation)
         ## https://github.com/cook0001/T2TahoeFixup
-        self.t2tahoefixup_version:       str = "1.2.0"  #      T2TahoeFixup
-        self.t2wlaninjector_version:     str = "1.2.0"  #      T2WLANInjector (SSV-safe T2 Wi-Fi PCI injector)
-        self.t2wlanhashstore_version:    str = "1.2.0"  #      T2WLANHashstore (SSV-safe T2 Wi-Fi SHA-256 hashstore)
+        self.t2tahoefixup_version:       str = "1.2.1"  #      T2TahoeFixup
+        self.t2wlaninjector_version:     str = "1.2.1"  #      T2WLANInjector (SSV-safe T2 Wi-Fi PCI injector)
+        self.t2wlanhashstore_version:    str = "1.2.1"  #      T2WLANHashstore (SSV-safe T2 Wi-Fi SHA-256 hashstore)
 
         ## laobamac
         ## https://github.com/laobamac/SimpleHDA
