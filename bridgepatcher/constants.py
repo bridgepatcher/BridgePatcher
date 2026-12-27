@@ -92,8 +92,8 @@ class Constants:
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
 
         # URLs
-        self.patcher_support_pkg_version:     str = "2.0.14"
-        self.url_patcher_support_pkg:         str = "https://github.com/dortania/PatcherSupportPkg/releases/download/"
+        self.patcher_support_pkg_version:     str = "0.0.4"
+        self.url_patcher_support_pkg:         str = "https://github.com/cook0001/PatcherSupportPkg/releases/download/"
         self.guide_link:                      str = "https://bridgepatcher.github.io/"
         self.repo_link:                       str = "https://github.com/bridgepatcher/BridgePatcher/"
         self.github_issues_link:              str = "https://github.com/bridgepatcher/BridgePatcher/issues"
@@ -224,6 +224,13 @@ class Constants:
         self.rsrhelper_version:              str = "1.0.2"  # RSRHelper
         self.amfipass_version:               str = "1.4.1"  # AMFIPass
         self.amfipass_compatibility_version: str = "1.2.1"  # Minimum AMFIPass version required
+
+        ## LegacyMacKexts / PatchCraft
+        ## https://github.com/cook0001/LegacyMacKexts
+        self.coretrust_anchor_version:               str = "0.1.0"  # CoreTrustAnchor
+        self.coretrust_anchor_compatibility_version: str = "0.1.0"  # Minimum CoreTrustAnchor version required
+        self.patchcraft_anchor_version:              str = "0.1.0"  # PatchCraftAnchor (codeless trust anchor for PatchCraft Root CA)
+        self.patchcraft_anchor_id:                   str = "dev.patchcraft.root-ca"
 
         ## Syncretic
         ## https://forums.macrumors.com/members/syncretic.1173816/
@@ -817,6 +824,14 @@ class Constants:
     def amfipass_path(self):
         # AMFIPass is release only
         return self.payload_kexts_path / Path(f"Acidanthera/AMFIPass-v{self.amfipass_version}-RELEASE.zip")
+
+    @property
+    def coretrust_anchor_path(self):
+        return self.payload_kexts_path / Path(f"Misc/CoreTrustAnchor-v{self.coretrust_anchor_version}-{self.kext_variant}.zip")
+
+    @property
+    def patchcraft_anchor_path(self):
+        return self.payload_kexts_path / Path(f"Misc/PatchCraftAnchor-v{self.patchcraft_anchor_version}.zip")
 
     @property
     def innie_path(self):

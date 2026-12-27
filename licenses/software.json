@@ -91,8 +91,8 @@
     {
       "name": "PatcherSupportPkg",
       "license_file": "licenses/PatcherSupportPkg.txt",
-      "source": "https://github.com/dortania/PatcherSupportPkg",
-      "shipped_in": "BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), made and published by Dortania"
+      "source": "https://github.com/cook0001/PatcherSupportPkg",
+      "shipped_in": "BridgePatcher.app (Universal-Binaries.dmg, the files root patching installs), PatchCraft fork of Dortania's PatcherSupportPkg"
     }
   ]
 }

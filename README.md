@@ -50,8 +50,9 @@
 > Patcher contributors. See [LICENSE.txt](LICENSE.txt).
 >
 > **Root patches:** BridgePatcher's root patch sets are based on those of Dortania's OpenCore Legacy
-> Patcher. The files they install come from [Dortania's PatcherSupportPkg](https://github.com/dortania/PatcherSupportPkg),
-> which BridgePatcher bundles unmodified from Dortania's own releases. PatcherSupportPkg isn't
+> Patcher. The files they install come from [PatchCraft's PatcherSupportPkg fork](https://github.com/cook0001/PatcherSupportPkg),
+> based on [Dortania's PatcherSupportPkg](https://github.com/dortania/PatcherSupportPkg) with
+> modified and re-signed files (signed under PatchCraft Root CA). PatcherSupportPkg isn't
 > BridgePatcher's work: the rights to its files stay with their respective authors. Its
 > [copyright notice](licenses/PatcherSupportPkg.txt) ships with the app
 > (Settings -> Third-Party Notices), and the people behind the patches are listed under [Credits](#credits).
