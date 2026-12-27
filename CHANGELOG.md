@@ -11,7 +11,7 @@ This release:
   - **New message:** if kexts were moved, BridgePatcher now lists them when it's finished.
   - **If a kext was already moved:** BridgePatcher doesn't move it back. Move it from `/Library/Relocated Extensions` to `/Library/Extensions` yourself and restart.
 - fixes the "outdated OpenCore" message telling you to update the root patches first when the new root patches need the new OpenCore. This happened when updating from beta 21 or older with automatic root patch updates turned off. It now tells you to install OpenCore first, restart, and then update the root patches. Reported by [SrDarkWarrior](https://github.com/SrDarkWarrior), thx [cook0001](https://github.com/cook0001) ([#1278](https://github.com/bridgepatcher/BridgePatcher/pull/1278), [#1273](https://github.com/bridgepatcher/BridgePatcher/issues/1273))
-- adds "Older Versions..." to the update window if "Turn Off Auto Updates" is enabled. It lets you install a version between yours and the latest one, if there is one on GitHub. Versions older than yours are never offered. BridgePatcher warns you that you may miss important fixes, and recommends the latest version. Installing a version this way hasn't been tested on a real Mac yet ([#1276](https://github.com/bridgepatcher/BridgePatcher/pull/1276))
+- adds "Older Versions..." to the update window if "Turn Off Auto Updates" is enabled. It lets you install a version between yours and the latest one, if there is one on GitHub. Versions older than yours are never offered.([#1276](https://github.com/bridgepatcher/BridgePatcher/pull/1276))
 
 ## 4.0.0.2023000 - 4.0.0 beta 23
 This release fixes several Wi-Fi problems on macOS Tahoe with Atheros AR9380 cards, as in the iMac 2011.
