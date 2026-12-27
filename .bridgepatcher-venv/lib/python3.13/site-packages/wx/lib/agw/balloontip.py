@@ -274,8 +274,7 @@ class BalloonFrame(wx.Frame):
                 hsizer.Add(self._closebutton, 0, wx.TOP | wx.RIGHT, 5)
             else:
                 hsizer.Add((10,0), 1, wx.EXPAND)
-                hsizer.Add(self._closebutton, 0, wx.ALIGN_RIGHT | wx.TOP
-                           | wx.RIGHT, 5)
+                hsizer.Add(self._closebutton, 0, wx.TOP | wx.RIGHT, 5)
 
         if self._topicon is not None or self._toptitle != "" \
            or self._tipstyle == BT_BUTTON:
@@ -384,7 +383,7 @@ class BalloonFrame(wx.Frame):
             ypos = position[1] - boxheight + 20
 
         bmp = wx.Bitmap(size.x,size.y)
-        dc = wx.BufferedDC(None, bmp)
+        dc = wx.MemoryDC(bmp)
         dc.SetBackground(wx.BLACK_BRUSH)
         dc.Clear()
         dc.SetPen(wx.Pen(wx.BLACK, 1, wx.PENSTYLE_TRANSPARENT))
@@ -407,6 +406,8 @@ class BalloonFrame(wx.Frame):
         else:
             dc.DrawPolygon(((20, boxheight), (20, boxheight+20), (40, boxheight)))
 
+        # The bitmap can't be used for the region on MSW while it's selected
+        dc.SelectObject(wx.NullBitmap)
         r = wx.Region(bmp, wx.BLACK)
         self.hasShape = self.SetShape(r)
 
@@ -770,7 +771,7 @@ class BalloonTip(object):
             del self.showtime
 
         self.destroytime = wx.Timer(self._widget)
-        self._widget.Bind(wx.EVT_TIMER, self.NotifyTimer, self.destroytime)
+        self._widget.Bind(wx.EVT_TIMER, self.DestroyTimer, self.destroytime)
         self.destroytime.Start(self._enddelaytime)
 
 
@@ -1075,6 +1076,17 @@ class BalloonTip(object):
 
         :param `event`: a :class:`wx.WindowDestroyEvent` event to be processed.
         """
+
+        event.Skip()
+        # This is also sent when one of the target's children is destroyed
+        if event.GetEventObject() is not self._widget:
+            return
+
+        # The timers belong to the target, so they must not fire once it's gone
+        for name in ("showtime", "destroytime", "taskbartime"):
+            timer = getattr(self, name, None)
+            if timer:
+                timer.Stop()
 
         if hasattr(self, "BalloonFrame"):
             if self.BalloonFrame:
