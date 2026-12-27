@@ -2,8 +2,6 @@
 ## 4.0.0.2023000 - 4.0.0 beta 23
 This release fixes several Wi-Fi problems on macOS Tahoe with Atheros AR9380 cards, as in the iMac 2011.
 
-**If your Mac has an Atheros AR9380 card:** build and install OpenCore again with this version and restart to get the Wi-Fi fixes.
-
 This release:
 - fixes three Wi-Fi problems on macOS Tahoe with Atheros AR9380 cards. AirPortAtheros40-Tahoe is updated to 1.0.3 and IO80211ElCap to 2.0.2. thx [cphick-bridge](https://github.com/cphick-bridge) for the fixes and testing, and [cook0001](https://github.com/cook0001) for the review ([#1268](https://github.com/bridgepatcher/BridgePatcher/pull/1268), [#1237](https://github.com/bridgepatcher/BridgePatcher/pull/1237))
   - **WPA2/WPA3 mixed networks:** connecting no longer fails on networks that use WPA2 with SHA-256. Networks that only allow WPA3 still aren't supported.
