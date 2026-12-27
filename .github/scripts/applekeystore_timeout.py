@@ -73,7 +73,9 @@ IMAGE_URL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 IMAGE_HOSTS = ("github.com", "private-user-images.githubusercontent.com", "user-images.githubusercontent.com",
-               "objects.githubusercontent.com")
+               "objects.githubusercontent.com",
+               # github.com/user-attachments/assets/... redirects here
+               "github-production-user-asset-6210df.s3.amazonaws.com")
 MAX_IMAGES     = 5
 MAX_IMAGE_SIZE = 15 * 1024 * 1024
 IMAGE_TIMEOUT  = 30

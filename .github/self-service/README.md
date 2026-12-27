@@ -13,6 +13,7 @@ run instead of one per notice.
 | `known-issues.js` | Answers everything listed in [`known-issues.json`](known-issues.json) |
 | `issue-title.js` | Asks for a descriptive title |
 | `ask-for-versions.js`, `ask-for-mac-model.js`, `ask-for-hackintosh-specs.js` | Ask for missing details and remove the request once they're added |
+| `ask-for-panic-log.js` | Asks anyone who reports a kernel panic (in comments too) for the panic log, unless there's a log, a file, a video, or a photo that shows the cause. Photos are read with OCR (`.github/scripts/panic_images.py`). The request is removed once it's answered |
 | `old-alpha.js` | Asks people on alpha 18 or older to update first |
 | `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
 | `where.js` | Answers `/where <something>`, "where can I find ...?" and "how do I turn on ...?" questions with step-by-step instructions |

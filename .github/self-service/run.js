@@ -24,6 +24,7 @@ const RULES = [
   'old-alpha',
   'applekeystore-timeout',
   'safari-cryptex-panic',
+  'ask-for-panic-log',
   'where',
 ];
 
@@ -53,6 +54,7 @@ module.exports = async ({ github, context, core }) => {
     applekeystore: readJson(`${tmp}/self-service/applekeystore.json`),
     safari: readJson(`${tmp}/self-service/safari.json`),
     unsupportedMac: readJson(`${tmp}/self-service/unsupported-mac.json`),
+    panicImages: readJson(`${tmp}/self-service/panic-images.json`),
     index: readJson(`${tmp}/self-service/index.json`),
     knownIssues: readJson(path.join(__dirname, 'known-issues.json')),
   };
