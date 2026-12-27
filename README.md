@@ -220,8 +220,9 @@ reword them freely.
 * [Richard-Hanus](https://github.com/Richard-Hanus)
     * real-hardware UEFI diagnostic captures and testing on `MacBookPro15,1` (T2) for macOS 26 Tahoe cold-boot SEP keystore (`SKS`) investigation
 * [cphick-bridge](https://github.com/cphick-bridge) (Christian Hick)
-    * work on kexts: `AirPortAtheros40-Tahoe` 1.0.3 and `IO80211ElCap` 2.0.2 (AR9380 macOS 26 Tahoe WPA2-PSK-SHA256, HT40/Short GI, and deauth/roam reconnect fixes from #1237)
+    * work on kexts: `AirPortAtheros40-Tahoe` 1.0.3 and `IO80211ElCap` 2.0.2 (AR9380 macOS 26 Tahoe WPA2-PSK-SHA256, HT40/Short GI, and deauth/roam reconnect fixes from #1237), AirPortAtheros40-Tahoe, IO80211ElCap
     * work on CI workflows and repository automation
+    * work on documentation
 <!-- credit-autofix: new contributors are added above this line -->
 
 ### Dortania's OpenCore Legacy Patcher
