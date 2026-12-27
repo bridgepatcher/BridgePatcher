@@ -1,4 +1,33 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2022000 - 4.0.0 beta 22
+This release removes beta 21's new audio setup, which could stop macOS Tahoe from booting on Macs without a T2 chip, switches the root patches to PatchCraft's PatcherSupportPkg, and makes failed root patching much safer.
+
+**If you have a Mac without a T2 chip:** OpenCore and the root patches have to be updated. If you do it by hand, build and install OpenCore with this version first, restart, and then root patch again. If BridgePatcher asks you to revert the old root patches first, do that. Audio on macOS Tahoe may not work until you have root patched again.
+
+This release:
+- fixes macOS Tahoe 26.7.x hanging while booting on Macs without a T2 chip, such as the iMac 2011 (iMac12,1), since beta 21. The cause was the new Modern Audio setup, where OpenCore loaded AppleHDA and the other audio kexts. Dortania has removed it as well. Modern Audio is a full root patch again, so it needs a Kernel Debug Kit again. thx [cook0001](https://github.com/cook0001) ([#1252](https://github.com/bridgepatcher/BridgePatcher/pull/1252), [#1251](https://github.com/bridgepatcher/BridgePatcher/issues/1251))
+- switches the root patch files from Dortania's PatcherSupportPkg to [PatchCraft's fork](https://github.com/cook0001/PatcherSupportPkg) 0.0.4 by [cook0001](https://github.com/cook0001), which is based on Dortania's. Its files are modified and signed with PatchCraft's own certificate. T2 Macs aren't affected, because they don't get root patches. Loading the new kexts was tested on a Mac Pro 2013 (MacPro6,1), but root patching followed by a restart hasn't been fully tested on a real Mac yet, so please report any problems ([#1253](https://github.com/bridgepatcher/BridgePatcher/pull/1253))
+  - **New kexts in OpenCore:** `CoreTrustAnchor.kext` and `PatchCraftAnchor.kext` make macOS accept the new signature, so `amfi=0x80` isn't needed. `AMFIPass.kext` stays, so Macs with Dortania-signed root patches keep booting while you update. Macs that still have BridgePatcher's own older root patches keep `amfi=0x80` until they're patched again.
+  - **Graphics:** the fork includes fixes for AMD Legacy GCN, Vega and Navi and for Intel Ivy Bridge, Haswell and Broadwell graphics.
+  - **Automatic updates** install the new OpenCore before the new root patches are applied. If OpenCore can't be updated automatically, BridgePatcher tells you what to do.
+- makes failed root patching safer. thx [cook0001](https://github.com/cook0001) ([#1247](https://github.com/bridgepatcher/BridgePatcher/pull/1247))
+  - If root patching fails, BridgePatcher now also undoes the kexts and the Auxiliary Kernel Collection it had already changed. Before, they could be left out of sync with the system volume.
+  - The error message now says whether everything was rolled back or whether you must not restart yet, and has a button that shows the log file.
+  - If downloading a Kernel Debug Kit or MetallibSupportPkg fails or you cancel it, you return to the main menu. Before, BridgePatcher quit.
+  - Several errors that were skipped silently, such as missing folders or a Kernel Debug Kit that wasn't copied completely, now stop root patching.
+- stops automatic updates from overwriting an OpenCore of the same or a newer version that you already installed but haven't restarted into yet. BridgePatcher also no longer says that this OpenCore is outdated. thx [cook0001](https://github.com/cook0001) ([#1250](https://github.com/bridgepatcher/BridgePatcher/pull/1250))
+- fixes unsigned builds and BridgePatcher run from source asking for your password for every single command, and root patching failing there with error 71 when it saved the Auxiliary Kernel Collection. thx [cook0001](https://github.com/cook0001) ([#1250](https://github.com/bridgepatcher/BridgePatcher/pull/1250))
+- updates T2TahoeFixup to 1.2.1. thx [cook0001](https://github.com/cook0001) ([#1259](https://github.com/bridgepatcher/BridgePatcher/pull/1259))
+  - T2 Macs that Apple doesn't support on Tahoe are now matched to a similar supported model during installation and updates, instead of all being treated as a MacBookPro16,2.
+  - It also targets the missing Beta Updates option in System Settings on these Macs when SMBIOS spoofing is off.
+- blocks FeatureUnlock on T2 Macs, where it's unstable and can crash Control Center, for example. T2 Macs already support its features natively. The only exception is AirPlay to Mac on the Mac mini 2018 (Macmini8,1), which needs SMBIOS Spoof Level Moderate or Advanced instead. Build and install OpenCore again to remove FeatureUnlock ([#1261](https://github.com/bridgepatcher/BridgePatcher/pull/1261))
+- adds "Reset All Settings" to Settings -> App. It restores the default of every setting, including the OpenCore and root patching settings, and restarts BridgePatcher. The OpenCore and root patches already installed on your Mac aren't changed ([#1254](https://github.com/bridgepatcher/BridgePatcher/pull/1254))
+- fixes settings that were still there or came back after uninstalling BridgePatcher. The uninstaller now closes BridgePatcher first and also removes the settings of older versions, unless Dortania's app is installed, because it uses the same files ([#1255](https://github.com/bridgepatcher/BridgePatcher/pull/1255))
+- the uninstaller now asks before it closes an open BridgePatcher, and doesn't start while BridgePatcher is root patching or installing OpenCore ([#1255](https://github.com/bridgepatcher/BridgePatcher/pull/1255), [#1256](https://github.com/bridgepatcher/BridgePatcher/pull/1256))
+- fixes "Sign in with Google" in the ChatGPT window. It opened in your default browser, which can't report back to ChatGPT. It now opens in a window of the app ([#1249](https://github.com/bridgepatcher/BridgePatcher/pull/1249))
+- fixes building from a source ZIP downloaded with a browser, which stopped with "library load disallowed by system policy". ([#1257](https://github.com/bridgepatcher/BridgePatcher/pull/1257))
+- updates wxPython, which draws BridgePatcher's windows, from 4.2.4 to 4.4.0 ([#1262](https://github.com/bridgepatcher/BridgePatcher/pull/1262), [#1264](https://github.com/bridgepatcher/BridgePatcher/pull/1264))
+
 ## 4.0.0.2021000 - 4.0.0 beta 21
 This release brings Dortania's new audio setup for macOS Tahoe, which no longer needs a Kernel Debug Kit, checks T2 Macs for problems before building OpenCore, and warns you if your version can't be updated anymore.
 
