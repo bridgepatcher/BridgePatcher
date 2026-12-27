@@ -77,6 +77,10 @@ if importlib.util.find_spec("certifi") is None:
 datas += collect_data_files("certifi")
 
 
+# wxPython 4.4.0 declares numpy as a dependency solely for wx.lib.plot and
+# wx.lib.floatcanvas, neither of which BridgePatcher imports. Exclude it so
+# PyInstaller never pulls ~71 MB of unused X86_V2-baseline (SSE4.2/POPCNT)
+# binaries into BridgePatcher.app.
 a = Analysis([str(SPEC_DIR / 'BridgePatcher-GUI.command')],
              pathex=[],
              binaries=[],
@@ -85,7 +89,7 @@ a = Analysis([str(SPEC_DIR / 'BridgePatcher-GUI.command')],
              hookspath=[],
              hooksconfig={},
              runtime_hooks=[],
-             excludes=['_curses', 'curses'],
+             excludes=['_curses', 'curses', 'numpy'],
              win_no_prefer_redirects=False,
              win_private_assemblies=False,
              cipher=block_cipher,
