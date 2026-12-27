@@ -25,7 +25,7 @@ This release:
 - fixes settings that were still there or came back after uninstalling BridgePatcher. The uninstaller now closes BridgePatcher first and also removes the settings of older versions, unless Dortania's app is installed, because it uses the same files ([#1255](https://github.com/bridgepatcher/BridgePatcher/pull/1255))
 - the uninstaller now asks before it closes an open BridgePatcher, and doesn't start while BridgePatcher is root patching or installing OpenCore ([#1255](https://github.com/bridgepatcher/BridgePatcher/pull/1255), [#1256](https://github.com/bridgepatcher/BridgePatcher/pull/1256))
 - fixes "Sign in with Google" in the ChatGPT window. It opened in your default browser, which can't report back to ChatGPT. It now opens in a window of the app ([#1249](https://github.com/bridgepatcher/BridgePatcher/pull/1249))
-- fixes building from a source ZIP downloaded with a browser, which stopped with "library load disallowed by system policy". This hasn't been tested on a real Mac yet ([#1257](https://github.com/bridgepatcher/BridgePatcher/pull/1257))
+- fixes building from a source ZIP downloaded with a browser, which stopped with "library load disallowed by system policy". ([#1257](https://github.com/bridgepatcher/BridgePatcher/pull/1257))
 - updates wxPython, which draws BridgePatcher's windows, from 4.2.4 to 4.4.0 ([#1262](https://github.com/bridgepatcher/BridgePatcher/pull/1262), [#1264](https://github.com/bridgepatcher/BridgePatcher/pull/1264))
 
 ## 4.0.0.2021000 - 4.0.0 beta 21
