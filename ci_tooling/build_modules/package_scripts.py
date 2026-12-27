@@ -52,6 +52,9 @@ USER_FILES = [
     f"Library/Saved Application State/{constants.Constants().bundle_identifier}.savedState",
 ]
 
+# Held by an open app, relative to each home folder (utilities.py _gui_lock_path())
+GUI_LOCK_FILE = f"Library/Caches/{constants.Constants().bundle_identifier}/gui.lock"
+
 # Settings of legacy installs, shared with Dortania's app. The app imports them again when
 # its own settings file is missing, so left behind they come back after a reinstall.
 LEGACY_SETTINGS_PATH = global_settings.LEGACY_SETTINGS_PLIST_PATH.lstrip("/")
@@ -88,6 +91,50 @@ _VERIFY_NIGHTLY_BODY = '    local packageHash=""\n    if [[ -f $pathToPackage ]]
 # Asks the logged-in user whether to install a package that couldn't be verified.
 # Arguments: dialog title, headline, reason, advice, the package's SHA256.
 _CONFIRM_UNVERIFIED_BODY = '    local title=$1 headline=$2 reason=$3 advice=$4 packageHash=$5\n    echo "WARNING: this package is not verified. $headline $reason"\n\n    # \'installer\' on the command line (the app\'s own updater, MDM): nobody to ask\n    if [[ -n $COMMAND_LINE_INSTALL ]]; then\n        echo "Command line install, continuing without asking"\n        return 0\n    fi\n\n    local consoleUser\n    if ! consoleUser=$(_consoleUser); then\n        echo "No logged-in user to confirm installing an unverified package, cancelling"\n        return 1\n    fi\n\n    local answer\n    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$title" "$headline" "$reason" "$advice" "${packageHash:-unknown}" 2>/dev/null <<\'APPLESCRIPT\'\non run argv\n    set msg to (item 2 of argv) & return & return & (item 3 of argv) & return & return & (item 4 of argv) & return & return & "SHA256: " & (item 5 of argv)\n    try\n        set r to display dialog msg with title (item 1 of argv) buttons {"Cancel Installation", "Install Anyway"} default button "Cancel Installation" cancel button "Cancel Installation" with icon caution giving up after 600\n        if gave up of r then return "cancel"\n        return button returned of r\n    on error\n        return "cancel"\n    end try\nend run\nAPPLESCRIPT\n)\n    if [[ $answer == "Install Anyway" ]]; then\n        echo "User chose to install the unverified package"\n        return 0\n    fi\n    echo "Installation of the unverified package cancelled"\n    return 1\n'
+
+# Asks the logged-in user to quit BridgePatcher before it is uninstalled. Returns 0 to go on
+# (_quitApp closes it), 1 to stop uninstalling.
+# Only asks while the app is open: it then holds the GUI lock file in the user's Caches folder
+# (utilities.py hold_gui_lock()). Background checks don't, and are closed without asking.
+_CONFIRM_QUIT_APP_BODY = """    local processName="@PROCESS_NAME@"
+    if [[ $pathToTargetVolume != "/" ]]; then
+        return 0
+    fi
+    local -a guiLocks=(/Users/*/@GUI_LOCK@(N))
+    if (( ! $#guiLocks )) || [[ -z $(/usr/sbin/lsof -t -- $guiLocks 2>/dev/null) ]]; then
+        return 0
+    fi
+
+    # 'installer' on the command line (MDM): nobody to ask
+    if [[ -n $COMMAND_LINE_INSTALL ]]; then
+        echo "Command line uninstall, closing $processName without asking"
+        return 0
+    fi
+
+    local consoleUser
+    if ! consoleUser=$(_consoleUser); then
+        echo "No logged-in user to ask, closing $processName"
+        return 0
+    fi
+
+    local answer
+    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript 2>/dev/null <<'APPLESCRIPT'
+try
+    set r to display dialog "BridgePatcher is still open. It has to be closed before it can be uninstalled." & return & return & "Quit BridgePatcher closes it and continues. Anything it is doing right now, such as a download or creating a macOS installer, is stopped." & return & return & "Stop Uninstalling keeps BridgePatcher and its settings. The Installer then reports that the installation failed, which is expected." with title "Quit BridgePatcher?" buttons {"Stop Uninstalling", "Quit BridgePatcher"} default button "Stop Uninstalling" cancel button "Stop Uninstalling" with icon caution giving up after 600
+    if gave up of r then return "stop"
+    return button returned of r
+on error
+    return "stop"
+end try
+APPLESCRIPT
+)
+    if [[ $answer == "Quit BridgePatcher" ]]; then
+        echo "User chose to quit $processName"
+        return 0
+    fi
+    echo "Uninstalling stopped, $processName is still open"
+    return 1
+"""
 
 # Find the logged-in user and run a command as them (dialogs, opening a browser).
 _CONSOLE_USER_FUNCTIONS = 'function _consoleUser() {\n    local consoleUser=$(/usr/bin/stat -f%Su /dev/console)\n    if [[ -z $consoleUser || $consoleUser == root || $consoleUser == loginwindow ]]; then\n        return 1\n    fi\n    echo $consoleUser\n}\n\nfunction _runAsConsoleUser() {\n    local consoleUser=$1\n    shift\n    /bin/launchctl asuser $(/usr/bin/id -u $consoleUser) /usr/bin/sudo -u $consoleUser "$@"\n}\n'
@@ -1089,6 +1136,19 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_confirm_quit_app(self) -> str:
+        """
+        ZSH function that asks the logged-in user to quit BridgePatcher if it is open.
+        Returns 1 (stop uninstalling) unless they choose "Quit BridgePatcher".
+        """
+        _script = ""
+        _script += "function _confirmQuitApp() {\n"
+        _script += _CONFIRM_QUIT_APP_BODY.replace("@PROCESS_NAME@", constants.APP_EXECUTABLE_NAME).replace("@GUI_LOCK@", GUI_LOCK_FILE)
+        _script += "}\n"
+
+        return _script
+
+
     def generate_quit_app(self) -> str:
         """
         ZSH function to close BridgePatcher (the app and its background processes)
@@ -1501,6 +1561,8 @@ class GenerateScripts:
         _script += "\n"
         _script += self.zsh_functions.generate_check_system_change()
         _script += "\n"
+        _script += self.zsh_functions.generate_confirm_quit_app()
+        _script += "\n"
         _script += self.zsh_functions.generate_quit_app()
         _script += "\n"
         _script += self.zsh_functions.generate_clean_legacy_settings()
@@ -1519,6 +1581,9 @@ class GenerateScripts:
         _script += "\n"
 
         _script += "echo \"Starting uninstall script...\"\n"
+        _script += "_checkSystemChange || exit 1\n"
+        _script += "_confirmQuitApp || exit 1\n"
+        # Again: root patching may have started while the question was open
         _script += "_checkSystemChange || exit 1\n"
         _script += "_main\n"
 
