@@ -700,8 +700,6 @@ class OCSettingsFrame(wx.Frame):
                         "Configure FeatureUnlock level.",
                         "Recommend lowering if your system",
                         "experiences memory instability.",
-                        "Do not enable this feature on T2",
-                        "Macs, it may cause kernel panics.",
                     ],
                 },
                 "Populate FeatureUnlock Override": {
