@@ -19,10 +19,103 @@ from ....support  import subprocess_wrapper, utilities
 
 class KernelCacheSupport:
 
+    # Known-incompatible pre-Ventura third-party kexts that can break kmutil AuxKC
+    # rebuilds even when carrying an older Developer ID signature.
+    _KNOWN_INCOMPATIBLE_EXACT: frozenset[str] = frozenset({
+        "netusb.kext",
+        "nvdastartupofficial.kext",
+        "legacyusbinjector.kext",
+        "sipmanager.kext",
+        "mousse.kext",
+        "aaamousse.kext",
+        "telemetrap.kext",
+        "nightshiftunlocker.kext",
+    })
+
     def __init__(self, mount_location_data: str, detected_os: int, skip_root_kmutil_requirement: bool) -> None:
         self.mount_location_data = mount_location_data
         self.detected_os = detected_os
         self.skip_root_kmutil_requirement = skip_root_kmutil_requirement
+        self.relocated_kexts: list[str] = []
+
+
+    def _auxkc_bundle_paths(self) -> set[str]:
+        """
+        Return bundlePathMainOS entries currently built into the live AuxKC.
+        """
+        bundle_paths: set[str] = set()
+        try:
+            aux_cache_path = Path(
+                f"{self.mount_location_data}/private/var/db/KernelExtensionManagement/AuxKC/CurrentAuxKC/com.apple.kcgen.instructions.plist"
+            )
+            if aux_cache_path.exists():
+                with aux_cache_path.open("rb") as f:
+                    aux_cache_data = plistlib.load(f)
+                kexts_to_build = aux_cache_data.get("kextsToBuild") if isinstance(aux_cache_data, dict) else None
+                if isinstance(kexts_to_build, dict):
+                    for kext in kexts_to_build.values():
+                        if isinstance(kext, dict):
+                            bundle_path = kext.get("bundlePathMainOS")
+                            if isinstance(bundle_path, str):
+                                bundle_paths.add(bundle_path)
+        except (OSError, plistlib.InvalidFileException, KeyError, TypeError):
+            pass
+        return bundle_paths
+
+
+    @classmethod
+    def _is_known_incompatible_legacy_kext(cls, kext_name: str) -> bool:
+        lower = kext_name.lower()
+        if lower in cls._KNOWN_INCOMPATIBLE_EXACT:
+            return True
+        if lower.endswith("web.kext") and (lower.startswith("nvda") or lower.startswith("geforce")):
+            return True
+        if lower.startswith("netusb") and lower.endswith(".kext"):
+            return True
+        return False
+
+
+    @staticmethod
+    def _has_valid_developer_id_signature(kext_path: Path) -> bool:
+        """
+        Return True when 'kext_path' passes strict codesign verification under an
+        Apple Root CA Developer ID or Software Signing chain.
+        """
+        try:
+            verify = subprocess.run(
+                ["/usr/bin/codesign", "--verify", "--strict", str(kext_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=10,
+            )
+            if verify.returncode != 0:
+                return False
+
+            info = subprocess.run(
+                ["/usr/bin/codesign", "-dvv", str(kext_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=10,
+            )
+            if info.returncode != 0:
+                return False
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+        output = (info.stdout or b"").decode("utf-8", errors="replace")
+        authorities = [
+            line.split("=", 1)[1].strip()
+            for line in output.splitlines()
+            if line.startswith("Authority=")
+        ]
+        if "Apple Root CA" not in authorities:
+            return False
+        return any(
+            auth.startswith("Developer ID Application:")
+            or auth.startswith("Developer ID Kext:")
+            or auth == "Software Signing"
+            for auth in authorities
+        )
 
 
     def check_kexts_needs_authentication(self, kext_name: str) -> bool:
@@ -41,20 +134,8 @@ class KernelCacheSupport:
         if not kext_name.endswith(".kext"):
             return False
 
-        try:
-            aux_cache_path = Path(
-                f"{self.mount_location_data}/private/var/db/KernelExtensionManagement/AuxKC/CurrentAuxKC/com.apple.kcgen.instructions.plist"
-            )
-            if aux_cache_path.exists():
-                with aux_cache_path.open("rb") as f:
-                    aux_cache_data = plistlib.load(f)
-                kexts_to_build = aux_cache_data.get("kextsToBuild") if isinstance(aux_cache_data, dict) else None
-                if isinstance(kexts_to_build, dict):
-                    for kext in kexts_to_build.values():
-                        if isinstance(kext, dict) and kext.get("bundlePathMainOS") == f"/Library/Extensions/{kext_name}":
-                            return False
-        except (OSError, plistlib.InvalidFileException, KeyError, TypeError):
-            pass
+        if f"/Library/Extensions/{kext_name}" in self._auxkc_bundle_paths():
+            return False
 
         logging.info(f"  - {kext_name} requires authentication in System Preferences")
 
@@ -146,6 +227,7 @@ class KernelCacheSupport:
             list[str]: Bundle names removed from /Library/Extensions
         """
         removed: list[str] = []
+        self.relocated_kexts = []
 
         if self.detected_os < os_data.os_data.big_sur:
             return removed
@@ -191,28 +273,49 @@ class KernelCacheSupport:
                 f"Failed to remove {', '.join(failed_removals)} from {extensions_dir}"
             )
 
-        # Handle situations where users migrated from older OSes with a lot of garbage in /L*/E*
-        # ex. Nvidia Web Drivers, NetUSB, dosdude1's patches, etc.
-        # Move if file's age is older than October 2021 (year before Ventura)
+        # Handle situations where users migrated from older OSes with incompatible
+        # kexts in /L*/E* (ex. Nvidia Web Drivers, NetUSB, dosdude1's patches, or
+        # unsigned pre-Ventura bundles). Preserve working third-party kexts that are
+        # already built into CurrentAuxKC or carry a valid Developer ID signature.
         if self.detected_os < os_data.os_data.ventura:
             return removed
 
         relocation_path = Path(f"{self.mount_location_data}/Library/Relocated Extensions")
-        if not relocation_path.exists():
-            subprocess_wrapper.run_as_root(["/bin/mkdir", "-p", str(relocation_path)])
+        active_auxkc_paths = self._auxkc_bundle_paths()
 
         if extensions_dir.exists():
-            for file in extensions_dir.glob("*.kext"):
+            for file in sorted(extensions_dir.glob("*.kext"), key=lambda p: p.name):
                 try:
-                    if datetime.fromtimestamp(file.stat().st_mtime) < datetime(2021, 10, 1):
-                        logging.info(f"  - Relocating {file.name} kext to {relocation_path}")
-                        relocated_target = relocation_path / file.name
-                        if relocated_target.exists() or relocated_target.is_symlink():
-                            subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", str(relocated_target)])
-                        subprocess_wrapper.run_as_root(["/bin/mv", str(file), str(relocation_path)])
+                    if datetime.fromtimestamp(file.stat().st_mtime) >= datetime(2021, 10, 1):
+                        continue
+                    known_incompatible = self._is_known_incompatible_legacy_kext(file.name)
+                    if not known_incompatible:
+                        if f"/Library/Extensions/{file.name}" in active_auxkc_paths:
+                            logging.info(f"  - Preserving active AuxKC third-party kext: {file.name}")
+                            continue
+                        if self._has_valid_developer_id_signature(file):
+                            logging.info(f"  - Preserving signed third-party kext: {file.name}")
+                            continue
+
+                    if not relocation_path.exists():
+                        subprocess_wrapper.run_as_root(["/bin/mkdir", "-p", str(relocation_path)])
+
+                    logging.warning(f"  - Relocating {file.name} to {relocation_path}")
+                    relocated_target = relocation_path / file.name
+                    if relocated_target.exists() or relocated_target.is_symlink():
+                        subprocess_wrapper.run_as_root(["/bin/rm", "-Rf", str(relocated_target)])
+                    mv_result = subprocess_wrapper.run_as_root(["/bin/mv", str(file), str(relocation_path)])
+                    if mv_result.returncode == 0:
+                        self.relocated_kexts.append(file.name)
                 except Exception:
                     # Some users have the most cursed /L*/E* folders
                     # ex. Symlinks pointing to symlinks pointing to dead files
                     pass
+
+        if self.relocated_kexts:
+            logging.warning(
+                f"- Moved {len(self.relocated_kexts)} incompatible or unsigned kext(s) to "
+                f"{relocation_path}: {', '.join(self.relocated_kexts)}"
+            )
 
         return removed

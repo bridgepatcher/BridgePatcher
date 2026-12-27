@@ -145,6 +145,7 @@ class PatchSysVolume:
         self.restart_unsafe: bool = False
         self.rollback_performed: bool = False
         self.user_already_prompted: bool = False
+        self.relocated_kexts: list[str] = []
 
         # GUI will detect hardware patches before starting PatchSysVolume()
         # However the TUI will not, so allow for data to be passed in manually avoiding multiple calls
@@ -368,6 +369,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
 
         try:
             if not APFSSnapshot(self.constants.detected_os, self.mount_location).revert_snapshot():
@@ -398,11 +400,15 @@ class PatchSysVolume:
             # Clean /Library/Extensions before removing root-patch manifests so
             # clean_auxiliary_kc() can still read the manifest on disk.
             try:
-                kernelcache.KernelCacheSupport(
+                kc_support = kernelcache.KernelCacheSupport(
                     mount_location_data=self.mount_location_data,
                     detected_os=self.constants.detected_os,
                     skip_root_kmutil_requirement=self.skip_root_kmutil_requirement
-                ).clean_auxiliary_kc()
+                )
+                kc_support.clean_auxiliary_kc()
+                relocated = getattr(kc_support, "relocated_kexts", None)
+                if isinstance(relocated, list):
+                    self.relocated_kexts = list(relocated)
             except Exception as e:
                 self.failure_reason = f"The APFS snapshot was reverted, but cleaning /Library/Extensions failed: {e}"
                 self.restart_unsafe = True
@@ -1299,11 +1305,15 @@ class PatchSysVolume:
 
         # Make sure we clean old kexts in /L*/E* that are not in the patchset
         try:
-            kernelcache.KernelCacheSupport(
+            kc_support = kernelcache.KernelCacheSupport(
                 mount_location_data=self.mount_location_data,
                 detected_os=self.constants.detected_os,
                 skip_root_kmutil_requirement=self.skip_root_kmutil_requirement
-            ).clean_auxiliary_kc()
+            )
+            kc_support.clean_auxiliary_kc()
+            relocated = getattr(kc_support, "relocated_kexts", None)
+            if isinstance(relocated, list):
+                self.relocated_kexts = list(relocated)
         except Exception as e:
             logging.error(f"- Failed to clean auxiliary kernel cache during preflight: {e}")
             logging.exception("Stack Trace:")
@@ -1370,6 +1380,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
 
         patchset_obj = HardwarePatchsetDetection(self.constants)
         self._sync_hardware_details(patchset_obj.device_properties)

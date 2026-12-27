@@ -229,11 +229,150 @@ class TestCleanAuxiliaryKC(unittest.TestCase):
                 removed = helper.clean_auxiliary_kc()
 
             self.assertEqual(sorted(removed), ["AppleIntelFramebufferAzul.kext", "AppleIntelHD5000Graphics.kext"])
+            self.assertEqual(helper.relocated_kexts, ["OldThirdParty.kext"])
             self.assertFalse(azul.exists())
             self.assertFalse(hd5000.exists())
             self.assertTrue(highpoint.exists())
             self.assertFalse(legacy_kext.exists())
             self.assertTrue((reloc_dir / "OldThirdParty.kext").exists())
+
+    def test_clean_auxiliary_kc_preserves_active_auxkc_and_signed_third_party_kexts(self):
+        support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext_dir = root / "Library" / "Extensions"
+            reloc_dir = root / "Library" / "Relocated Extensions"
+            aux_dir = root / "private" / "var" / "db" / "KernelExtensionManagement" / "AuxKC" / "CurrentAuxKC"
+            ext_dir.mkdir(parents=True)
+            aux_dir.mkdir(parents=True)
+
+            # Working pre-2021 third-party kexts (EnergyDriver in CurrentAuxKC, SATSMARTDriver signed)
+            energy = ext_dir / "EnergyDriver.kext"
+            satsmart = ext_dir / "SATSMARTDriver.kext"
+            # Known-incompatible pre-2021 kexts (must relocate even if signed)
+            nvda_web = ext_dir / "NVDAStartupWeb.kext"
+            netusb = ext_dir / "NetUSB.kext"
+            # Unsigned stale pre-2021 kext not in CurrentAuxKC (must relocate)
+            unsigned_old = ext_dir / "UnsignedLegacy.kext"
+
+            for p in (energy, satsmart, nvda_web, netusb, unsigned_old):
+                p.mkdir()
+                os.utime(p, (1_577_836_800, 1_577_836_800))
+
+            (aux_dir / "com.apple.kcgen.instructions.plist").write_bytes(plistlib.dumps({
+                "kextsToBuild": {
+                    "0": {"bundlePathMainOS": "/Library/Extensions/EnergyDriver.kext"},
+                },
+            }))
+
+            def fake_codesign(args, **kwargs):
+                target = Path(args[-1]).name
+                if target in ("SATSMARTDriver.kext", "NVDAStartupWeb.kext", "NetUSB.kext"):
+                    if "--verify" in args:
+                        return _completed(args, returncode=0)
+                    return _completed(
+                        args,
+                        returncode=0,
+                        stdout=(
+                            b"Authority=Developer ID Application: Example Dev (TEAM123456)\n"
+                            b"Authority=Developer ID Certification Authority\n"
+                            b"Authority=Apple Root CA\n"
+                        ),
+                    )
+                return _completed(args, returncode=1, stdout=b"code object is not signed at all\n")
+
+            def fake_run_as_root(args, **kwargs):
+                if args[:2] == ["/bin/rm", "-Rf"]:
+                    shutil.rmtree(args[2], ignore_errors=True)
+                elif args[:2] == ["/bin/mkdir", "-p"]:
+                    Path(args[2]).mkdir(parents=True, exist_ok=True)
+                elif args[0] == "/bin/mv":
+                    shutil.move(args[1], args[2])
+                return _completed(args, returncode=0)
+
+            helper = support_mod.KernelCacheSupport(
+                mount_location_data=str(root),
+                detected_os=os_data_mod.os_data.tahoe.value,
+                skip_root_kmutil_requirement=True,
+            )
+            with mock.patch.object(support_mod.utilities, "root_patch_manifest_path", return_value=None), \
+                 mock.patch.object(support_mod.subprocess, "run", side_effect=fake_codesign), \
+                 mock.patch.object(support_mod.subprocess_wrapper, "run_as_root", side_effect=fake_run_as_root):
+                removed = helper.clean_auxiliary_kc()
+
+            self.assertEqual(removed, [])
+            self.assertTrue(energy.exists())
+            self.assertTrue(satsmart.exists())
+            self.assertFalse(nvda_web.exists())
+            self.assertFalse(netusb.exists())
+            self.assertFalse(unsigned_old.exists())
+            self.assertEqual(
+                helper.relocated_kexts,
+                ["NVDAStartupWeb.kext", "NetUSB.kext", "UnsignedLegacy.kext"],
+            )
+            for name in helper.relocated_kexts:
+                self.assertTrue((reloc_dir / name).exists())
+
+    def test_clean_auxiliary_kc_does_not_create_relocated_dir_when_all_kexts_preserved(self):
+        support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ext_dir = root / "Library" / "Extensions"
+            reloc_dir = root / "Library" / "Relocated Extensions"
+            aux_dir = root / "private" / "var" / "db" / "KernelExtensionManagement" / "AuxKC" / "CurrentAuxKC"
+            ext_dir.mkdir(parents=True)
+            aux_dir.mkdir(parents=True)
+
+            energy = ext_dir / "EnergyDriver.kext"
+            energy.mkdir()
+            os.utime(energy, (1_577_836_800, 1_577_836_800))
+            (aux_dir / "com.apple.kcgen.instructions.plist").write_bytes(plistlib.dumps({
+                "kextsToBuild": {
+                    "0": {"bundlePathMainOS": "/Library/Extensions/EnergyDriver.kext"},
+                },
+            }))
+
+            helper = support_mod.KernelCacheSupport(
+                mount_location_data=str(root),
+                detected_os=os_data_mod.os_data.tahoe.value,
+                skip_root_kmutil_requirement=True,
+            )
+            with mock.patch.object(support_mod.utilities, "root_patch_manifest_path", return_value=None), \
+                 mock.patch.object(support_mod.subprocess_wrapper, "run_as_root") as mock_root:
+                helper.clean_auxiliary_kc()
+
+            self.assertEqual(helper.relocated_kexts, [])
+            self.assertTrue(energy.exists())
+            self.assertFalse(reloc_dir.exists())
+            mock_root.assert_not_called()
+
+    def test_gui_post_patch_reports_relocated_kexts_to_user(self):
+        gui_mod = importlib.import_module("bridgepatcher.wx_gui.gui_sys_patch_start")
+        os_data_mod = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        frame = gui_mod.SysPatchStartFrame.__new__(gui_mod.SysPatchStartFrame)
+        frame.constants = types.SimpleNamespace(
+            root_patcher_succeeded=True,
+            needs_to_open_preferences=False,
+            detected_os=os_data_mod.os_data.tahoe.value,
+        )
+        frame.frame_modal = mock.MagicMock()
+        frame._last_patcher = types.SimpleNamespace(
+            relocated_kexts=["NVDAStartupWeb.kext", "UnsignedLegacy.kext"]
+        )
+
+        with mock.patch.object(gui_mod.gui_support, "RestartHost") as mock_restart:
+            frame._post_patch(variant="Revert Root Patches")
+
+        mock_restart.return_value.restart.assert_called_once()
+        msg = mock_restart.return_value.restart.call_args.kwargs["message"]
+        self.assertIn("/Library/Relocated Extensions", msg)
+        self.assertIn("NVDAStartupWeb.kext", msg)
+        self.assertIn("UnsignedLegacy.kext", msg)
 
     def test_clean_auxiliary_kc_raises_on_rm_failure(self):
         support_mod = importlib.import_module("bridgepatcher.sys_patch.kernelcache.kernel_collection.support")
