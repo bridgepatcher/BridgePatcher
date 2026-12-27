@@ -31,6 +31,59 @@ from ..support import (
 )
 
 
+def pick_older_version(parent: wx.Window, global_constants: constants.Constants, older_releases: list) -> tuple[bool, dict | None]:
+    """
+    Let the user pick an older version, and warn about it before it's installed
+
+    Used by both update dialogs (gui_main_menu.py on_update() and
+    sys_patch/auto_patcher/start.py _show_update_dialog()).
+
+    Parameters:
+        older_releases: updates.older_versions_offered()
+
+    Returns:
+        (True, entry of older_releases) if the user wants to install that version,
+        (True, None) if they chose the latest version after all, (False, None) if they cancelled
+    """
+    # The update dialogs stay on top, so these have to as well or they open behind them
+    dialog = wx.SingleChoiceDialog(
+        parent,
+        f"These older versions of {global_constants.patcher_name} are still available on GitHub.\n"
+        "They may not have the latest security fixes.",
+        "Older Versions",
+        [release["Name"] for release in older_releases],
+        style=wx.CHOICEDLG_STYLE | wx.STAY_ON_TOP
+    )
+    try:
+        if dialog.ShowModal() != wx.ID_OK:
+            return False, None
+        release = older_releases[dialog.GetSelection()]
+    finally:
+        dialog.Destroy()
+
+    message = (
+        f"{global_constants.patcher_name} {release['Version']} may not have the latest security fixes, so your Mac "
+        "could be vulnerable to problems that newer versions have already fixed. We recommend installing the latest version instead."
+    )
+    warning = wx.MessageDialog(
+        parent,
+        message,
+        "Install an older version?",
+        style=wx.YES_NO | wx.CANCEL | wx.YES_DEFAULT | wx.ICON_WARNING | wx.STAY_ON_TOP
+    )
+    warning.SetYesNoCancelLabels("Install Latest Version (Recommended)", "Install Older Version", "Cancel")
+    response = warning.ShowModal()
+    warning.Destroy()
+    if response == wx.ID_YES:
+        logging.info("User chose to install the latest version instead of an older one")
+        return True, None
+    if response != wx.ID_NO:
+        return False, None
+
+    logging.info(f"User chose to install the older version {release['Version']}")
+    return True, release
+
+
 class UpdateFrame(wx.Frame):
     """
     Create a frame for updating the patcher

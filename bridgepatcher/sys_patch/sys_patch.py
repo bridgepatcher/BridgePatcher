@@ -145,6 +145,7 @@ class PatchSysVolume:
         self.restart_unsafe: bool = False
         self.rollback_performed: bool = False
         self.user_already_prompted: bool = False
+        self.relocated_kexts: list[str] = []
 
         # GUI will detect hardware patches before starting PatchSysVolume()
         # However the TUI will not, so allow for data to be passed in manually avoiding multiple calls
@@ -368,6 +369,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
 
         try:
             if not APFSSnapshot(self.constants.detected_os, self.mount_location).revert_snapshot():
@@ -398,11 +400,13 @@ class PatchSysVolume:
             # Clean /Library/Extensions before removing root-patch manifests so
             # clean_auxiliary_kc() can still read the manifest on disk.
             try:
-                kernelcache.KernelCacheSupport(
+                kc_support = kernelcache.KernelCacheSupport(
                     mount_location_data=self.mount_location_data,
                     detected_os=self.constants.detected_os,
                     skip_root_kmutil_requirement=self.skip_root_kmutil_requirement
-                ).clean_auxiliary_kc()
+                )
+                kc_support.clean_auxiliary_kc()
+                self._record_relocated_kexts(getattr(kc_support, "relocated_kexts", []))
             except Exception as e:
                 self.failure_reason = f"The APFS snapshot was reverted, but cleaning /Library/Extensions failed: {e}"
                 self.restart_unsafe = True
@@ -1299,11 +1303,13 @@ class PatchSysVolume:
 
         # Make sure we clean old kexts in /L*/E* that are not in the patchset
         try:
-            kernelcache.KernelCacheSupport(
+            kc_support = kernelcache.KernelCacheSupport(
                 mount_location_data=self.mount_location_data,
                 detected_os=self.constants.detected_os,
                 skip_root_kmutil_requirement=self.skip_root_kmutil_requirement
-            ).clean_auxiliary_kc()
+            )
+            kc_support.clean_auxiliary_kc()
+            self._record_relocated_kexts(getattr(kc_support, "relocated_kexts", []))
         except Exception as e:
             logging.error(f"- Failed to clean auxiliary kernel cache during preflight: {e}")
             logging.exception("Stack Trace:")
@@ -1334,6 +1340,28 @@ class PatchSysVolume:
         return required_patches
 
 
+    def _record_relocated_kexts(self, relocated: object) -> None:
+        """Record any kexts relocated out of /Library/Extensions and emit a clear summary warning."""
+        if not isinstance(relocated, (list, tuple)):
+            return
+        if not hasattr(self, "relocated_kexts") or not isinstance(self.relocated_kexts, list):
+            self.relocated_kexts = []
+        added: list[str] = []
+        for kext in relocated:
+            if isinstance(kext, str) and kext not in self.relocated_kexts:
+                self.relocated_kexts.append(kext)
+                added.append(kext)
+        if added:
+            relocation_dir = f"{self.mount_location_data}/Library/Relocated Extensions"
+            logging.warning(
+                f"- Moved {len(added)} incompatible kext(s) from /Library/Extensions "
+                f"to {relocation_dir}: {', '.join(added)}"
+            )
+            logging.warning(
+                "- If an app depends on any of these kexts, move it back to /Library/Extensions and restart."
+            )
+
+
     def start_patch(self):
         """
         Entry point for the patching process, see '_start_patch()'
@@ -1346,6 +1374,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
         with system_lock.hold("Root patching") as locked:
             if not locked:
                 self.failure_reason = "Another BridgePatcher operation is already modifying the system. Wait for it to finish and try again."
@@ -1370,6 +1399,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
 
         patchset_obj = HardwarePatchsetDetection(self.constants)
         self._sync_hardware_details(patchset_obj.device_properties)
@@ -1464,6 +1494,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
         with system_lock.hold("Reverting root patches") as locked:
             if not locked:
                 self.failure_reason = "Another BridgePatcher operation is already modifying the system. Wait for it to finish and try again."
@@ -1482,6 +1513,7 @@ class PatchSysVolume:
         self.restart_unsafe = False
         self.rollback_performed = False
         self.user_already_prompted = False
+        self.relocated_kexts = []
         patchset_obj = HardwarePatchsetDetection(self.constants)
         self._sync_hardware_details(patchset_obj.device_properties)
 

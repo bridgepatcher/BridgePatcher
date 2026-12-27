@@ -577,6 +577,21 @@ class SysPatchStartFrame(wx.Frame):
         return header_label, dialog_title, dialog_message, wx.ICON_ERROR
 
 
+    def _format_relocated_kexts_notice(self) -> str:
+        relocated = getattr(self._last_patcher, "relocated_kexts", None)
+        if not isinstance(relocated, (list, tuple)) or not relocated:
+            return ""
+        names = [name for name in relocated if isinstance(name, str) and name]
+        if not names:
+            return ""
+        items = "\n".join(f"- {name}" for name in names)
+        return (
+            "\n\nThe following incompatible kexts were moved from /Library/Extensions "
+            f"to /Library/Relocated Extensions:\n{items}\n"
+            "If an app needs one of these kexts, move it back to /Library/Extensions."
+        )
+
+
     def _post_patch(self, variant: str = "Root Patching"):
         if self.constants.root_patcher_succeeded is False:
             header_label, dialog_title, dialog_message, icon_style = self._build_failure_dialog_content(variant)
@@ -601,18 +616,34 @@ class SysPatchStartFrame(wx.Frame):
                     popup.Destroy()
             return
 
+        relocated_notice = self._format_relocated_kexts_notice()
+
         if self.constants.needs_to_open_preferences is False:
-            gui_support.RestartHost(self.frame_modal).restart(message="Root Patcher finished successfully!\n\nWould you like to restart now?")
+            gui_support.RestartHost(self.frame_modal).restart(
+                message=f"Root Patcher finished successfully!{relocated_notice}\n\nWould you like to restart now?"
+            )
             return
 
         if self.constants.detected_os >= os_data.os_data.ventura:
-            gui_support.RestartHost(self.frame_modal).restart(message="Root Patcher finished successfully!\nIf you were prompted to open System Settings to authorize new kexts, this can be ignored. Your system is ready once restarted.\n\nWould you like to reboot now?")
+            gui_support.RestartHost(self.frame_modal).restart(
+                message=(
+                    "Root Patcher finished successfully!\n"
+                    "If you were prompted to open System Settings to authorize new kexts, "
+                    f"this can be ignored. Your system is ready once restarted.{relocated_notice}\n\n"
+                    "Would you like to reboot now?"
+                )
+            )
             return
 
         # Create dialog box to open System Preferences -> Security and Privacy
         self.popup = wx.MessageDialog(
             self.frame_modal,
-            "We just finished installing the patches to your Root Volume!\n\nHowever, Apple requires users to manually approve the kernel extensions installed before they can be used next restart.\n\nWould you like to open System Preferences/System Settings?",
+            (
+                "We just finished installing the patches to your Root Volume!\n\n"
+                "However, Apple requires users to manually approve the kernel extensions "
+                f"installed before they can be used next restart.{relocated_notice}\n\n"
+                "Would you like to open System Preferences/System Settings?"
+            ),
             "Open System Preferences/System Settings?",
             wx.YES_NO | wx.ICON_INFORMATION
         )

@@ -21,7 +21,8 @@ from ...datasets import css_data
 
 from ...wx_gui import (
     gui_entry,
-    gui_support
+    gui_support,
+    gui_update
 )
 from ...support import (
     utilities,
@@ -380,6 +381,9 @@ class StartAutomaticPatching:
 
         ID_GITHUB = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
         ID_UPDATE = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
+        ID_OLDER  = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
+        older_releases = updates.older_versions_offered(self.constants, update_dict)
+        older_release = None
 
         # safe_mode="escape": the release notes come from GitHub (remote input),
         # so raw HTML in them is shown as text instead of being rendered.
@@ -424,6 +428,13 @@ class StartAutomaticPatching:
 
             close_button = wx.Button(panel, label="Update Later")
             close_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(wx.ID_CANCEL))
+            def on_older_version(event: wx.Event) -> None:
+                # Cancelling returns to this dialog
+                nonlocal older_release
+                install, older_release = gui_update.pick_older_version(frame, self.constants, older_releases)
+                if install:
+                    frame.EndModal(ID_OLDER if older_release else ID_UPDATE)
+
             view_button = wx.Button(panel, ID_GITHUB, label="View on GitHub")
             view_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_GITHUB))
             install_button = wx.Button(panel, label="Update Now")
@@ -433,6 +444,10 @@ class StartAutomaticPatching:
             buttonsizer = wx.BoxSizer(wx.HORIZONTAL)
             buttonsizer.Add(close_button,   0, wx.ALIGN_CENTRE | wx.RIGHT, 5)
             buttonsizer.AddStretchSpacer(1)  # push "Update Later" to the far left
+            if older_releases:
+                older_button = wx.Button(panel, ID_OLDER, label="Older Versions...")
+                older_button.Bind(wx.EVT_BUTTON, on_older_version)
+                buttonsizer.Add(older_button, 0, wx.ALIGN_CENTRE | wx.LEFT | wx.RIGHT, 5)
             buttonsizer.Add(view_button,    0, wx.ALIGN_CENTRE | wx.LEFT | wx.RIGHT, 5)
             buttonsizer.Add(install_button, 0, wx.ALIGN_CENTRE | wx.LEFT, 5)
 
@@ -452,6 +467,15 @@ class StartAutomaticPatching:
             webbrowser.open(update_dict["Github Link"])
         elif result == ID_UPDATE:
             gui_entry.EntryPoint(self.constants).start(entry=gui_entry.SupportedEntryPoints.UPDATE_APP)
+        elif result == ID_OLDER:
+            gui_entry.EntryPoint(self.constants).start(
+                entry=gui_entry.SupportedEntryPoints.UPDATE_APP,
+                entry_arguments={
+                    "url": older_release["Link"],
+                    "version_label": str(older_release["Version"]),
+                    "changelog": older_release["Changelog"],
+                }
+            )
 
 
     def _onWebviewNav(self, event):
