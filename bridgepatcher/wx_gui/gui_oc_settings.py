@@ -700,7 +700,9 @@ class OCSettingsFrame(wx.Frame):
                         "Configure FeatureUnlock level.",
                         "Recommend lowering if your system",
                         "experiences memory instability.",
+                        "Not compatible with T2 Macs.",
                     ],
+                    "condition": not target_is_t2_mac,
                 },
                 "Populate FeatureUnlock Override": {
                     "type": "populate",
@@ -904,6 +906,13 @@ class OCSettingsFrame(wx.Frame):
             if isinstance(child, wx.Choice):
                 gpu_combo_box = child
                 break
+
+        if (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs:
+            # Never injected on T2 Macs. Only the display changes, the saved setting is kept
+            # for builds targeting other models.
+            gpu_combo_box.SetStringSelection("Disabled")
+            gpu_combo_box.Disable()
+            return
 
         gpu_combo_box.Bind(wx.EVT_CHOICE, self.fu_selection_click)
         if self.constants.fu_status is False:
