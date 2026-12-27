@@ -35,8 +35,21 @@ programmer to declare or track control ids or parent containers::
     eventManager.Register(handleEvents, EVT_BUTTON, myButton)
 
 """
+import warnings
 import  wx
-from wx.lib.pubsub import pub # publish / subscribe library
+
+try:
+    from pubsub.core import Publisher
+except ImportError:
+    # The deprecation warning for wx.lib.pubsub is meant for application code,
+    # not for this module's internal use of it.
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', wx.wxPyDeprecationWarning)
+        from wx.lib.pubsub.core import Publisher
+
+# A publisher of our own, so that the application's use of the default one,
+# like pub.unsubAll(), doesn't affect the event manager's topics
+pub = Publisher()
 
 #---------------------------------------------------------------------------
 
@@ -186,7 +199,7 @@ class EventManager:
         Return a dictionary with data about my state.
         """
         stats = {}
-        stats['Adapters: Message'] = reduce(lambda x,y: x+y, [0] + map(len, self.messageAdapterDict.values()))
+        stats['Adapters: Message'] = sum(len(adapters) for adapters in self.messageAdapterDict.values())
         stats['Adapters: Event']   = len(self.eventAdapterDict)
         stats['Topics: Total']     = len(self.__getTopics())
         stats['Topics: Dead']      = len(self.GetDeadTopics())
@@ -211,7 +224,7 @@ class EventManager:
         Return a list of topics relating to dead wxPython
         objects.
         """
-        return filter(self.__isDeadTopic, self.__getTopics())
+        return list(filter(self.__isDeadTopic, self.__getTopics()))
 
 
     def __winString(self, aWin):

@@ -32,6 +32,7 @@
 #
 
 import  locale
+import types
 import  wx
 
 def cmp(a, b):
@@ -533,7 +534,9 @@ class TextEditMixin:
         x,y = evt.GetPosition()
         row,flags = self.HitTest((x,y))
 
-        if row != self.curRow: # self.curRow keeps track of the current row
+        # self.curRow keeps track of the current row, but it starts out as 0
+        # before any row is selected, so check that the row is selected too
+        if row != self.curRow or not self.IsSelected(row):
             evt.Skip()
             return
 
@@ -745,6 +748,11 @@ class CheckListCtrlMixin(object):
         # Monkey-patch in a new InsertItem so we can also set the image ID for the item
         self._origInsertItem = self.InsertItem
         self.InsertItem = self.__InsertItem_
+
+        # wx.ListCtrl has its own CheckItem for its native checkboxes, which
+        # wins when wx.ListCtrl comes first in the base classes
+        if type(self).CheckItem == wx.ListCtrl.CheckItem:
+            self.CheckItem = types.MethodType(CheckListCtrlMixin.CheckItem, self)
 
 
     def __InsertItem_(self, *args, **kw):

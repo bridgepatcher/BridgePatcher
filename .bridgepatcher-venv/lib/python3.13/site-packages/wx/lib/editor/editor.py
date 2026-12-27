@@ -55,7 +55,7 @@ def LineTrimmer(lineOfText):
         return lineOfText
 
 def LineSplitter(text):
-    return map (LineTrimmer, text.split('\n'))
+    return [LineTrimmer(line) for line in text.split('\n')]
 
 
 #----------------------------
@@ -151,7 +151,7 @@ class Editor(wx.ScrolledWindow):
 ##-------------------- UpdateView/Cursor code
 
     def OnSize(self, event):
-        self.AdjustScrollbars()
+        self.UpdateView()
         self.SetFocus()
 
     def SetCharDimensions(self):
@@ -174,23 +174,17 @@ class Editor(wx.ScrolledWindow):
                 self.sh = int(self.bh / self.fh)
 
 
-    def UpdateView(self, dc = None):
-        if dc is None:
-            dc = wx.ClientDC(self)
-        if dc.IsOk():
-            self.SetCharDimensions()
-            self.KeepCursorOnScreen()
-            self.DrawSimpleCursor(0,0, dc, True)
-            self.Draw(dc)
+    def UpdateView(self, dc=None):
+        # Scrolling from a paint handler makes GTK3 repaint endlessly, so
+        # adjust the view here and leave all drawing to OnPaint.
+        self.SetCharDimensions()
+        self.KeepCursorOnScreen()
+        self.Refresh()
 
     def OnPaint(self, event):
         dc = wx.PaintDC(self)
-        if self.isDrawing:
-            return
-        self.isDrawing = True
-        self.UpdateView(dc)
-        wx.CallAfter(self.AdjustScrollbars)
-        self.isDrawing = False
+        self.SetCharDimensions()
+        self.Draw(dc)
 
     def OnEraseBackground(self, evt):
         pass
@@ -269,9 +263,8 @@ class Editor(wx.ScrolledWindow):
         if not dc:
             dc = wx.ClientDC(self)
 
-        if (self.LinesInFile())<self.cy: #-1 ?
-            self.cy = self.LinesInFile()-1
-        s = self.lines[self.cy]
+        if self.cy >= self.LinesInFile():
+            self.cy = max(0, self.LinesInFile() - 1)
 
         x = self.cx - self.sx
         y = self.cy - self.sy
@@ -290,7 +283,18 @@ class Editor(wx.ScrolledWindow):
         szy = self.fh
         x = xp * szx
         y = yp * szy
-        dc.Blit(x,y, szx,szy, dc, x,y, wx.XOR)
+        # Draw the inverted cell directly, as blitting a DC onto itself fails
+        # with GTK3.
+        line = self.sy + yp
+        col = self.sx + xp
+        char = self.lines[line][col:col + 1] if self.IsLine(line) else ''
+        dc.SetPen(wx.TRANSPARENT_PEN)
+        dc.SetBrush(wx.Brush(self.fgColor))
+        dc.DrawRectangle(x, y, szx, szy)
+        if char.strip():
+            dc.SetBackgroundMode(wx.TRANSPARENT)
+            dc.SetTextForeground(self.bgColor)
+            dc.DrawText(char, x, y)
         self.sco_x = xp
         self.sco_y = yp
 
@@ -404,7 +408,7 @@ class Editor(wx.ScrolledWindow):
 
     def SetScrollTimer(self):
         oneShot = True
-        self.scrollTimer.Start(1000*self.SCROLLDELAY/2, oneShot)
+        self.scrollTimer.Start(int(1000 * self.SCROLLDELAY / 2), oneShot)
         self.Bind(wx.EVT_TIMER, self.OnTimer)
 
     def OnTimer(self, event):
@@ -532,7 +536,7 @@ class Editor(wx.ScrolledWindow):
             self.sy = self.cy = 0
         elif eventType == wx.wxEVT_SCROLLWIN_BOTTOM:
             self.sy = self.LinesInFile() - self.sh
-            self.cy = self.LinesInFile()
+            self.cy = self.LinesInFile() - 1
         else:
             self.sy = event.GetPosition()
 

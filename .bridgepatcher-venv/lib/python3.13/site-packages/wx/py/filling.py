@@ -103,10 +103,18 @@ class FillingTree(wx.TreeCtrl):
 
     def objHasChildren(self, obj):
         """Return true if object has children."""
-        if self.objGetChildren(obj):
+        # Don't get the attribute values here: that would run the property
+        # getters of every child of an expanded item, and some of them can
+        # assert or even crash for objects in the wrong state.
+        if (isinstance(obj, dict)
+            or 'BTrees' in str(type(obj))
+            and hasattr(obj, 'keys')):
+            return bool(obj)
+        if isinstance(obj, (list, tuple)) and obj:
             return True
-        else:
-            return False
+        if type(obj) not in COMMONTYPES:
+            return bool(introspect.getAttributeNames(obj))
+        return False
 
     def objGetChildren(self, obj):
         """Return dictionary with attributes or contents of object."""
@@ -291,7 +299,8 @@ class Filling(wx.SplitterWindow):
                                 static=static)
         self.text = FillingText(parent=self, static=static)
 
-        wx.CallLater(25, self.SplitVertically, self.tree, self.text, 200)
+        # These timers can fire after the window is destroyed
+        wx.CallLater(25, lambda: self and self.SplitVertically(self.tree, self.text, 200))
 
         self.SetMinimumPaneSize(1)
 
@@ -314,7 +323,7 @@ class Filling(wx.SplitterWindow):
         pos = config.ReadInt('Sash/FillingPos', 200)
         if not self.IsSplit():
             self.SplitVertically(self.tree, self.text)
-        wx.CallLater(250, self.SetSashPosition, pos)
+        wx.CallLater(250, lambda: self and self.SetSashPosition(pos))
         zoom = config.ReadInt('View/Zoom/Filling', -99)
         if zoom != -99:
             self.text.SetZoom(zoom)

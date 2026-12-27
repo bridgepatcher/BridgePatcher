@@ -1752,6 +1752,7 @@ class MaskedEditMixin:
         # doesn't modify the base control's internal state:
         self.modified = False
         self._previous_mask = None
+        self._keyDownState = None
 
         # Validate legitimate set of parameters:
         valid_parameters = list(MaskedEditMixin.valid_ctrl_params) + list(Field.valid_params)
@@ -2792,7 +2793,7 @@ class MaskedEditMixin:
 ##                    dbg('new value: "%s"' % newvalue)
                     try:
                         self._ChangeValue(newvalue)
-                    except e:
+                    except Exception:
 ##                        dbg('exception raised:', e, 'resetting to initial value')
                         self._SetInitialValue()
 
@@ -2993,6 +2994,7 @@ class MaskedEditMixin:
             self._OnChar(event)
             return
         # else allow regular EVT_CHAR key processing
+        self._keyDownState = (self._GetValue(), self._GetSelection())
         event.Skip()
 
 
@@ -3005,6 +3007,25 @@ class MaskedEditMixin:
 
         # Get keypress value, adjusted by control options (e.g. convert to upper etc)
         key = event.GetKeyCode()
+
+        # wxGTK only sends EVT_CHAR for a key that replaces a selection after
+        # the native control has removed the selected text, so put it back.
+        # While a key is handled, a wxGTK combobox also sends EVT_CHAR for text
+        # inserted by ChangeValue(), which must be let through.
+        if self._keyDownState == 'restoring':
+            event.Skip()
+            return
+        keyDownState, self._keyDownState = self._keyDownState, None
+        if keyDownState and event.GetEventType() == wx.wxEVT_CHAR:
+            value, (sel_start, sel_to) = keyDownState
+            if sel_start != sel_to and self._GetValue() != value:
+                self._keyDownState = 'restoring'
+                try:
+                    wx.TextEntry.ChangeValue(self, value)
+                finally:
+                    self._keyDownState = None
+                self._SetSelection(sel_start, sel_to)
+
         orig_pos = self._GetInsertionPoint()
         orig_value = self._GetValue()
 ##        dbg('keycode = ', key)
@@ -3070,7 +3091,7 @@ class MaskedEditMixin:
             if key < 256:
                 char = chr(key) # (must work if we got this far)
             else:
-                char = unichr(event.GetUnicodeKey())
+                char = chr(event.GetUnicodeKey())
 ##                dbg('unicode char:', char)
 
             excludes = str()
@@ -4255,15 +4276,15 @@ class MaskedEditMixin:
             match = None
 ##            dbg('searching for "%s"' % value)
             if current_index is None:
-                indices = range(len(choices))
+                indices = list(range(len(choices)))
                 if direction == -1:
                     indices.reverse()
             else:
                 if direction == 1:
-                    indices = range(current_index +1, len(choices)) + range(current_index+1)
+                    indices = list(range(current_index + 1, len(choices))) + list(range(current_index + 1))
 ##                    dbg('range(current_index+1 (%d), len(choices) (%d)) + range(%d):' % (current_index+1, len(choices), current_index+1), indices)
                 else:
-                    indices = range(current_index-1, -1, -1) + range(len(choices)-1, current_index-1, -1)
+                    indices = list(range(current_index - 1, -1, -1)) + list(range(len(choices) - 1, current_index - 1, -1))
 ##                    dbg('range(current_index-1 (%d), -1) + range(len(choices)-1 (%d)), current_index-1 (%d):' % (current_index-1, len(choices)-1, current_index-1), indices)
 ####            dbg('indices:', indices)
             for index in indices:
@@ -5408,7 +5429,9 @@ class MaskedEditMixin:
                         require_digit_at = self._fields[0]._extent[0]
 ##                    dbg('require_digit_at:', require_digit_at)
 ##                    dbg("value[rda]: '%s'" % value[require_digit_at])
-                    if value[require_digit_at] not in list(string.digits):
+                    # The value is shorter while text is replaced on GTK
+                    if (require_digit_at >= len(value)
+                            or value[require_digit_at] not in string.digits):
                         valid = False
                         return valid
                 # else...
@@ -6306,12 +6329,12 @@ class MaskedEditMixin:
         menu.AppendSeparator()
         menu.Append(wx.ID_SELECTALL, "Select All", "")
 
-        wx.EVT_MENU(menu, wx.ID_UNDO, self._OnCtrl_Z)
-        wx.EVT_MENU(menu, wx.ID_CUT, self._OnCtrl_X)
-        wx.EVT_MENU(menu, wx.ID_COPY, self._OnCtrl_C)
-        wx.EVT_MENU(menu, wx.ID_PASTE, self._OnCtrl_V)
-        wx.EVT_MENU(menu, wx.ID_CLEAR, self._OnClear)
-        wx.EVT_MENU(menu, wx.ID_SELECTALL, self._OnCtrl_A)
+        menu.Bind(wx.EVT_MENU, self._OnCtrl_Z, id=wx.ID_UNDO)
+        menu.Bind(wx.EVT_MENU, self._OnCtrl_X, id=wx.ID_CUT)
+        menu.Bind(wx.EVT_MENU, self._OnCtrl_C, id=wx.ID_COPY)
+        menu.Bind(wx.EVT_MENU, self._OnCtrl_V, id=wx.ID_PASTE)
+        menu.Bind(wx.EVT_MENU, self._OnClear, id=wx.ID_CLEAR)
+        menu.Bind(wx.EVT_MENU, self._OnCtrl_A, id=wx.ID_SELECTALL)
 
         # ## WSS: The base control apparently handles
         # enable/disable of wx.ID_CUT, wx.ID_COPY, wx.ID_PASTE
@@ -6320,7 +6343,7 @@ class MaskedEditMixin:
         # so we're keeping track of previous values ourselves.
         # Therefore, we have to override the default update for
         # that item on the menu:
-        wx.EVT_UPDATE_UI(self, wx.ID_UNDO, self._UndoUpdateUI)
+        self.Bind(wx.EVT_UPDATE_UI, self._UndoUpdateUI, id=wx.ID_UNDO)
         self._contextMenu = menu
 
         self.PopupMenu(menu)

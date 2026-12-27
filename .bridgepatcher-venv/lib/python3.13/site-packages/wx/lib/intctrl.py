@@ -46,7 +46,11 @@ import  wx
 
 MAXSIZE = sys.maxsize     # (constants should be in upper case)
 MINSIZE = -sys.maxsize-1
-LONGTYPE = int
+
+def _isLong(value):
+    # Python 3 has no separate long type, so a "long" is now an int that
+    # wouldn't fit in a Python 2 int.
+    return isinstance(value, int) and not MINSIZE <= value <= MAXSIZE
 
 #----------------------------------------------------------------------------
 
@@ -63,6 +67,7 @@ EVT_INT = wx.PyEventBinder(wxEVT_COMMAND_INT_UPDATED, 1)
 # Ctrl-B, etc. However, there are no wxPython or wxWindows
 # symbols for them, so I'm defining codes for Ctrl-X (cut) and
 # Ctrl-V (paste) here for readability:
+WXK_CTRL_C = (ord('C') + 1) - ord('A')
 WXK_CTRL_X = (ord('X')+1) - ord('A')
 WXK_CTRL_V = (ord('V')+1) - ord('A')
 
@@ -195,41 +200,45 @@ class IntValidator(wx.Validator):
         elif key == WXK_CTRL_V:   # (see comments at top of file)
             # Only allow paste if number:
             paste_text = ctrl._getClipboardContents()
-            new_text = textval[:sel_start] + paste_text + textval[sel_to:]
-            if new_text == '' and allow_none:
-                new_value = None
-                set_to_none = 1
+            if paste_text is None:
+                # Nothing on the clipboard can be pasted as text, e.g. an image
+                allow_event = 0
             else:
-                try:
-                    # Convert the resulting strings, verifying they
-                    # are legal integers and will fit in proper
-                    # size if ctrl limited to int. (if not,
-                    # disallow event.)
-                    new_value = ctrl._fromGUI(new_text)
+                new_text = textval[:sel_start] + paste_text + textval[sel_to:]
+                if new_text == '' and allow_none:
+                    new_value = None
+                    set_to_none = 1
+                else:
+                    try:
+                        # Convert the resulting strings, verifying they
+                        # are legal integers and will fit in proper
+                        # size if ctrl limited to int. (if not,
+                        # disallow event.)
+                        new_value = ctrl._fromGUI(new_text)
 
-                    if paste_text:
-                        paste_value = ctrl._fromGUI(paste_text)
-                    else:
-                        paste_value = 0
+                        if paste_text:
+                            paste_value = ctrl._fromGUI(paste_text)
+                        else:
+                            paste_value = 0
 
-                    new_pos = sel_start + len(str(paste_value))
+                        new_pos = sel_start + len(str(paste_value))
 
-                    # if resulting value is 0, truncate and highlight value:
-                    if new_value == 0 and len(new_text) > 1:
-                        set_to_zero = 1
+                        # if resulting value is 0, truncate and highlight value:
+                        if new_value == 0 and len(new_text) > 1:
+                            set_to_zero = 1
 
-                    elif paste_value == 0:
-                        # Disallow pasting a leading zero with nothing selected:
-                        if( select_len == 0
-                            and value is not None
-                            and ( (value >= 0 and pos == 0)
-                                  or (value < 0 and pos in [0,1]) ) ):
-                            allow_event = 0
+                        elif paste_value == 0:
+                            # Disallow pasting a leading zero with nothing selected:
+                            if( select_len == 0
+                                and value is not None
+                                and ( (value >= 0 and pos == 0)
+                                      or (value < 0 and pos in [0,1]) ) ):
+                                allow_event = 0
 
-                    paste = 1
+                        paste = 1
 
-                except ValueError:
-                    allow_event = 0
+                    except ValueError:
+                        allow_event = 0
 
 
         elif key < wx.WXK_SPACE or key > 255:
@@ -483,7 +492,7 @@ class IntCtrl(wx.TextCtrl):
         self.SetLimited(limited)
         self.SetColors(default_color, oob_color)
         self.SetNoneAllowed(allow_none)
-        self.SetLongAllowed(1)
+        self.SetLongAllowed(allow_long)
         self.ChangeValue(value)
 
     def OnText( self, event ):
@@ -749,7 +758,7 @@ class IntCtrl(wx.TextCtrl):
 
         """
         current_value = self.GetValue()
-        if not allow_long and type(current_value) is LONGTYPE:
+        if not allow_long and _isLong(current_value):
             if current_value > 0:
                 self.SetValue(MAXSIZE)
             else:
@@ -806,7 +815,7 @@ class IntCtrl(wx.TextCtrl):
         """
         if value is None and self.IsNoneAllowed():
             return ''
-        elif type(value) == LONGTYPE and not self.IsLongAllowed():
+        elif _isLong(value) and not self.IsLongAllowed():
             raise ValueError (
                 'IntCtrl requires integer value, passed long' )
         elif not isinstance(value, int):
@@ -843,13 +852,7 @@ class IntCtrl(wx.TextCtrl):
             else:
                 return None
         else:
-            try:
-                return int( value )
-            except ValueError:
-                if self.IsLongAllowed() and (LONGTYPE is not int):
-                    return LONGTYPE( value )
-                else:
-                    raise
+            return int(value)
 
 
     def Cut( self ):
@@ -867,7 +870,7 @@ class IntCtrl(wx.TextCtrl):
         wx.TheClipboard.Open()
         wx.TheClipboard.SetData(do)
         wx.TheClipboard.Close()
-        if select_len == len(wxTextCtrl.GetValue(self)):
+        if select_len == len(textval):
             if not self.IsNoneAllowed():
                 self.SetValue(0)
                 self.SetInsertionPoint(0)

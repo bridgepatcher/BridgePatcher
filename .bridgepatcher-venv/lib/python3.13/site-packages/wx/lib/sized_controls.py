@@ -235,10 +235,10 @@ def SetSizerProp(self, prop, value):
         else:
             row, col = divmod( itemnum, cols )
 
-        if lprop == "expand" and not sizer.IsColGrowable(col):
-            sizer.AddGrowableCol(col)
+        if lprop == "expand" and flag & wx.EXPAND and not sizer.IsColGrowable(col):
+            sizer.AddGrowableCol(col, 1)
         elif lprop == "proportion" and int(value) != 0 and not sizer.IsRowGrowable(row):
-            sizer.AddGrowableRow(row)
+            sizer.AddGrowableRow(row, int(value))
 
     item.SetFlag(flag)
 
@@ -371,6 +371,11 @@ class SizedParent:
         :param `child`: child (window or another sizer) to be added to sizer.
         :type `child`: :class:`wx.Window` or :class:`wx.Sizer`
         """
+
+        # Dialogs and frames that have this window as their parent are not
+        # laid out in it
+        if isinstance(child, wx.TopLevelWindow):
+            return
 
         sizer = self.GetSizer()
         if sizer:
