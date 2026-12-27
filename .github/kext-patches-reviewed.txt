@@ -6,3 +6,5 @@
 # listed functions and explained in the PR why an attacker can't use the change. The
 # entry covers exactly this file; another build or signature needs a new review.
 #   sha256   # kext and version, reason, who reviewed it, PR
+0fd5de819230fd242b926efdd4bf62454a54e2f174fa25f1b491c5c82b846640  # AirPortAtheros40-Tahoe 1.0.3, WPA2-PSK-SHA256 setAUTH_TYPE, reviewed by cook0001, PR #1237
+17809f25c2d177a7341ec7bce82cbc0b9291fde5407f2b0b3b8683b02546d3b5  # IO80211ElCap 2.0.2, WPA2-PSK-SHA256 initWithInterfaceIEAndMode, reviewed by cook0001, PR #1237
