@@ -175,6 +175,7 @@ Version 1.0
 
 import io
 import os
+import time
 import wx
 import zlib
 from math import radians
@@ -345,6 +346,9 @@ THUMB_OUTLINE_RECT = 2
 """ Only the maximum image rectangle outlined on selection. """
 THUMB_OUTLINE_IMAGE = 4
 """ Only the image rectangle outlined on selection. """
+
+TIME_FMT = '%d %b %Y, %H:%M:%S'
+""" Time format string for the :class:`Thumb` representation on screen. """
 
 # ThumbnailCtrl Events:
 # wxEVT_THUMBNAILS_SEL_CHANGED: Event Fired When You Change Thumb Selection
@@ -544,7 +548,8 @@ class Thumb(object):
         :param `filename`: a file containing an image;
         :param `caption`: the thumbnail caption string;
         :param `size`: the file size;
-        :param `lastmod`: the file last modification time.
+        :param `lastmod`: the file last modification time, in seconds since the
+         epoch like `os.stat().st_mtime`, or a string to display as it is.
         """
 
         self._filename = filename
@@ -555,6 +560,7 @@ class Thumb(object):
         self._lastmod = lastmod
         self._captionbreaks = []
         self._image = wx.Image(1, 1)
+        self._originalsize = (0, 0)
         self._alpha = None
         self._imagehandler = imagehandler()
         self._bitmap = None
@@ -654,12 +660,17 @@ class Thumb(object):
         :param `height`: the associated bitmap height.
         """
 
+        # Scaling the whole image for every paint makes scrolling slow, so keep
+        # the bitmap until the image or the size changes. The loading thread
+        # can replace the image at any time.
+        image = self._image
         if self._bitmap:
-            if self._bitmap.GetWidth() == width and self._bitmap.GetHeight() == height:
-                return self._bitmap
+            cachedImage, cachedSize, bmp = self._bitmap
+            if cachedImage is image and cachedSize == (width, height):
+                return bmp
 
-        img = self.GetThumbnail(width, height)
-        bmp = img.ConvertToBitmap()
+        bmp = self.GetThumbnail(width, height).ConvertToBitmap()
+        self._bitmap = (image, (width, height), bmp)
 
         return bmp
 
@@ -709,6 +720,15 @@ class Thumb(object):
         """ Returns the file last modification date associated to a thumbnail. """
 
         return self._lastmod
+
+
+    def GetDisplayCreationDate(self):
+        """ Returns the printable file last modification date. """
+
+        lastmod = self.GetCreationDate()
+        if isinstance(lastmod, (int, float)) and lastmod:
+            return time.strftime(TIME_FMT, time.localtime(lastmod))
+        return str(lastmod)
 
 
     def GetOriginalSize(self):
@@ -788,7 +808,7 @@ class Thumb(object):
         """ Returns info for thumbnain in display format. """
         thumbinfo = "Name: " + self.GetFileName() + "\n" \
                     "Size: " + self.GetDisplayFileSize() + "\n" \
-                    "Modified: " + self.GetCreationDate() + "\n" \
+                    "Modified: " + self.GetDisplayCreationDate() + "\n" \
                     "Dimensions: " + str(self.GetOriginalSize()) + "\n"
         return thumbinfo
 
@@ -806,7 +826,7 @@ class Thumb(object):
         """ Rotate image using imagehandler. """
         img = self._imagehandler.Rotate(self._image, angle)
         self._image = img
-        self._originalsize = (img.GetWidth, img.GetHeight)
+        self._originalsize = (img.GetWidth(), img.GetHeight())
         self._alpha = img.HasAlpha()
         # Clear _bitmap so thumbnail is recreated after rotate
         self._bitmap = None
@@ -870,6 +890,8 @@ class ScrolledThumbnail(wx.ScrolledWindow):
         self._checktext = False
         self._dropShadow = True
 
+        self._cols = 1
+        self._rows = 0
         self._tCaptionHeight = []
         self._selectedarray = []
         self._tTextHeight = 16
@@ -1152,9 +1174,6 @@ class ScrolledThumbnail(wx.ScrolledWindow):
         :param `height`: the desired thumbnail height;
         :param `border`: the spacing between thumbnails.
         """
-
-        if width > 350 or height > 280:
-            return
 
         self._tWidth = width
         self._tHeight = height
