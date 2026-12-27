@@ -33,8 +33,22 @@ _AUTO_UPDATE_STATE_FILE: str = f"{_AUTO_UPDATE_STATE_DIR}/auto-root-patch-update
 # the file with Dortania's app). Only read once, to carry the settings over into
 # SETTINGS_PLIST_PATH; it is left in place because Dortania's app may still use it.
 LEGACY_SETTINGS_PLIST_PATH: str = f"{SETTINGS_FOLDER}/.com.dortania.opencore-legacy-patcher.plist"
-# Preferences of even older installs, see _convert_defaults_to_global_settings()
+# Preferences of even older installs, also Dortania's and only read once
 LEGACY_DEFAULTS_PATH:       str = "~/Library/Preferences/com.dortania.opencore-legacy-patcher.plist"
+
+# Marker file of Developer Mode (Settings > "Enable Experimental Features")
+DEVELOPER_MARKER_PATH:         str = "~/.bridgepatcher_developer"
+# Marker file of legacy installs, which is Dortania's own. Only read once, see
+# migrate_legacy_developer_marker()
+LEGACY_DEVELOPER_MARKER_PATH:  str = "~/.dortania_developer"
+DEVELOPER_MARKER_MIGRATED_KEY: str = "DeveloperMarkerMigrated"
+
+
+def developer_marker() -> Path:
+    """
+    Developer Mode's marker file for the current user: the mode is on while it exists
+    """
+    return Path(DEVELOPER_MARKER_PATH).expanduser()
 
 
 class GlobalEnviromentSettings:
@@ -54,7 +68,6 @@ class GlobalEnviromentSettings:
         self.global_settings_plist:  str = SETTINGS_PLIST_PATH
 
         self._generate_settings_file()
-        self._convert_defaults_to_global_settings()
 
 
     @staticmethod
@@ -442,60 +455,58 @@ class GlobalEnviromentSettings:
 
     def _legacy_settings(self) -> dict:
         """
-        Settings of a legacy install (LEGACY_SETTINGS_PLIST_PATH), or None
+        Settings of a legacy install (LEGACY_DEFAULTS_PATH, LEGACY_SETTINGS_PLIST_PATH)
+
+        Only read, never changed or removed: both files also belong to Dortania's app.
+        The newer settings file wins over the older preferences.
+        """
+        settings = {}
+        for legacy_path in (Path(LEGACY_DEFAULTS_PATH).expanduser(), Path(LEGACY_SETTINGS_PLIST_PATH)):
+            settings.update(self._read_legacy_plist(legacy_path))
+        return settings
+
+
+    def _read_legacy_plist(self, legacy_path: Path) -> dict:
+        """
+        Contents of a legacy install's plist, or an empty dict
 
         Same checks as for our own file: no symlinks, and only a file owned by
         root or the GUI user is trusted.
         """
-        legacy_path = Path(LEGACY_SETTINGS_PLIST_PATH)
         try:
             if legacy_path.is_symlink() or not legacy_path.is_file():
-                return None
+                return {}
             if legacy_path.stat().st_uid not in self._trusted_uids():
                 logging.warning(f"Not migrating settings from {legacy_path}: owned by an untrusted user")
-                return None
+                return {}
             with legacy_path.open("rb") as f:
                 settings = plistlib.load(f)
         except Exception as e:
             logging.info(f"Unable to read legacy settings file {legacy_path}: {e}")
-            return None
+            return {}
         if not isinstance(settings, dict):
-            return None
+            return {}
         logging.info(f"Migrating settings from {legacy_path} to {self.global_settings_plist}")
         return settings
 
 
-    def _convert_defaults_to_global_settings(self) -> None:
-        """
-        Converts legacy defaults to global settings
-        """
-        defaults_path = Path(LEGACY_DEFAULTS_PATH).expanduser()
+def migrate_legacy_developer_marker() -> None:
+    """
+    Takes over Developer Mode from a legacy install, once
 
-        if defaults_path.exists():
-            # If the global settings file exists but this process can't
-            # actually read/write it, don't attempt the migration - we'd
-            # just fail on the open() call below and spam "Error during
-            # settings migration" on every instantiation. Leave the legacy
-            # defaults file in place so migration can succeed later once
-            # the underlying permissions issue is resolved.
-            if Path(self.global_settings_plist).exists() and not self._file_is_accessible():
-                self._warn_inaccessible_once()
-                return
-
-            try:
-                defaults_plist = plistlib.load(defaults_path.open("rb"))
-
-                if Path(self.global_settings_plist).exists():
-                    global_settings_plist = plistlib.load(Path(self.global_settings_plist).open("rb"))
-                else:
-                    global_settings_plist = {}
-
-                global_settings_plist.update(defaults_plist)
-
-                plistlib.dump(global_settings_plist, Path(self.global_settings_plist).open("wb"))
-                self._finalize_permissions()
-
-                defaults_path.unlink()
-            except Exception as e:
-                logging.error("Error during settings migration")
-                logging.error(e)
+    Legacy installs used Dortania's marker file, so toggling the mode also toggled
+    it in Dortania's app. Theirs is left in place, as we can't tell who created it.
+    """
+    # A root process has another home folder, and would mark the user's as done
+    if os.geteuid() == 0 or GlobalEnviromentSettings().read_property(DEVELOPER_MARKER_MIGRATED_KEY) is True:
+        return
+    # Stored first: if it can't be, the mode would come back on every launch
+    if GlobalEnviromentSettings().write_property(DEVELOPER_MARKER_MIGRATED_KEY, True) is not True:
+        return
+    if not Path(LEGACY_DEVELOPER_MARKER_PATH).expanduser().exists():
+        return
+    try:
+        developer_marker().touch(exist_ok=True)
+        logging.info(f"Migrated Developer Mode from {LEGACY_DEVELOPER_MARKER_PATH} to {DEVELOPER_MARKER_PATH}")
+    except OSError as e:
+        logging.error(f"Unable to migrate Developer Mode marker file: {e}")

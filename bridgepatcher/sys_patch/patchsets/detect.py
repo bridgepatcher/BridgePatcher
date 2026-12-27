@@ -20,7 +20,6 @@ except Exception as e: # behebt eine Sicherheitslücke, indem Angreifern Fehler 
     logging.error("CRITICAL ERROR: Imports failed, please reinstall the patcher from GitHub and if this issue persists, report this issue.")
     logging.exception("Stack Trace:")
     sys.exit(3)
-from pathlib   import Path
 from functools import cache
 
 from .hardware.base import BaseHardware, HardwareVariantGraphicsSubclass
@@ -602,7 +601,7 @@ class HardwarePatchsetDetection:
         """
         Determine whether to unlock Dortania Developer mode
         """
-        return Path("~/.dortania_developer").expanduser().exists()
+        return global_settings.developer_marker().exists()
 
 
     def _already_has_networking_patches(self) -> bool:

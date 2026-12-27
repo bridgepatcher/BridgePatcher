@@ -50,6 +50,8 @@ USER_FILES = [
     f"Library/HTTPStorages/{constants.Constants().bundle_identifier}.binarycookies",
     f"Library/WebKit/{constants.Constants().bundle_identifier}",
     f"Library/Saved Application State/{constants.Constants().bundle_identifier}.savedState",
+    # Marker file of Settings > "Enable Experimental Features" (gui_settings.py)
+    global_settings.DEVELOPER_MARKER_PATH.removeprefix("~/"),
 ]
 
 # Held by an open app, relative to each home folder (utilities.py _gui_lock_path())
@@ -60,8 +62,8 @@ GUI_LOCK_FILE = f"Library/Caches/{constants.Constants().bundle_identifier}/gui.l
 LEGACY_SETTINGS_PATH = global_settings.LEGACY_SETTINGS_PLIST_PATH.lstrip("/")
 LEGACY_USER_SETTINGS = [
     global_settings.LEGACY_DEFAULTS_PATH.removeprefix("~/"),
-    # Marker file of Settings > "Enable Experimental Features" (gui_settings.py)
-    ".dortania_developer",
+    # Marker file of Settings > "Enable Experimental Features" of legacy installs
+    global_settings.LEGACY_DEVELOPER_MARKER_PATH.removeprefix("~/"),
 ]
 
 # Install directory before it was renamed to BridgePatcher (legacy installs only)
