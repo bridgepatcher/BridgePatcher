@@ -6,7 +6,7 @@ package_scripts.py: Generate pre/postinstall scripts for PKG and AutoPkg
 import os
 
 from bridgepatcher import constants
-from bridgepatcher.support import global_settings, network_handler
+from bridgepatcher.support import global_settings, network_handler, system_lock
 
 from . import curl_impersonate
 
@@ -50,6 +50,15 @@ USER_FILES = [
     f"Library/HTTPStorages/{constants.Constants().bundle_identifier}.binarycookies",
     f"Library/WebKit/{constants.Constants().bundle_identifier}",
     f"Library/Saved Application State/{constants.Constants().bundle_identifier}.savedState",
+]
+
+# Settings of legacy installs, shared with Dortania's app. The app imports them again when
+# its own settings file is missing, so left behind they come back after a reinstall.
+LEGACY_SETTINGS_PATH = global_settings.LEGACY_SETTINGS_PLIST_PATH.lstrip("/")
+LEGACY_USER_SETTINGS = [
+    global_settings.LEGACY_DEFAULTS_PATH.removeprefix("~/"),
+    # Marker file of Settings > "Enable Experimental Features" (gui_settings.py)
+    ".dortania_developer",
 ]
 
 # Install directory before it was renamed to BridgePatcher (legacy installs only)
@@ -1049,6 +1058,102 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_check_system_change(self) -> str:
+        """
+        ZSH function that returns 1 while BridgePatcher is root patching or installing
+        OpenCore: the uninstaller closes the app, which must not happen halfway through
+
+        The process changing the system keeps the lock file open for as long as it holds
+        the lock (support/system_lock.py), and nothing else does.
+        """
+
+        _script = ""
+
+        _script += "function _checkSystemChange() {\n"
+        _script += f"    local lockFile=\"{system_lock.LOCK_FILE}\"\n"
+        _script += "    if [[ $pathToTargetVolume != \"/\" || ! -e $lockFile ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n"
+        _script += "    if [[ -z $(/usr/sbin/lsof -t -- \"$lockFile\" 2>/dev/null) ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n\n"
+
+        _script += "    echo \"BridgePatcher is root patching or installing OpenCore right now, not uninstalling\"\n"
+        _script += "    local consoleUser\n"
+        _script += "    if [[ -z $COMMAND_LINE_INSTALL ]] && consoleUser=$(_consoleUser); then\n"
+        _script += "        _runAsConsoleUser $consoleUser /usr/bin/osascript -e 'display alert \"BridgePatcher is busy\" message \"BridgePatcher is root patching or installing OpenCore right now. Wait until it is done, then run the uninstaller again.\" as warning giving up after 600' >/dev/null 2>&1\n"
+        _script += "    fi\n"
+        _script += "    return 1\n"
+        _script += "}\n"
+
+        return _script
+
+
+    def generate_quit_app(self) -> str:
+        """
+        ZSH function to close BridgePatcher (the app and its background processes)
+        before uninstalling
+
+        Any process still running creates the settings file again the next time it reads
+        a setting (global_settings.py), after the uninstaller already removed it.
+        """
+
+        _script = ""
+
+        _script += "function _quitApp() {\n"
+        _script += f"    local processName=\"{constants.APP_EXECUTABLE_NAME}\"\n"
+        _script += "    if [[ $pathToTargetVolume != \"/\" ]]; then\n"
+        _script += "        return 0\n"
+        _script += "    fi\n"
+        _script += "    /usr/bin/pkill -x \"$processName\" || return 0\n"
+        _script += "    echo \"Closing $processName\"\n\n"
+
+        _script += "    local attempt\n"
+        _script += "    for attempt in {1..10}; do\n"
+        _script += "        /usr/bin/pgrep -x \"$processName\" >/dev/null || return 0\n"
+        _script += "        /bin/sleep 0.5\n"
+        _script += "    done\n"
+        _script += "    echo \"$processName did not close, stopping it\"\n"
+        _script += "    /usr/bin/pkill -9 -x \"$processName\"\n"
+        _script += "    /bin/sleep 1\n"
+        _script += "    return 0\n"
+        _script += "}\n"
+
+        return _script
+
+
+    def generate_clean_legacy_settings(self) -> str:
+        """
+        ZSH function to remove the settings of legacy installs (LEGACY_SETTINGS_PATH,
+        LEGACY_USER_SETTINGS)
+
+        Dortania's app uses the same files, so they are only removed when it is absent.
+        The ones in home folders are handed to _cleanUserData, which removes them with
+        the rights of the user they belong to.
+        """
+
+        _script = ""
+
+        _script += "function _cleanLegacySettings() {\n"
+        _script += "    local dortaniaApp\n"
+        _script += "    for dortaniaApp in \"$pathToTargetVolume/Library/Application Support/Dortania/OpenCore-Patcher.app\" \"$pathToTargetVolume/Applications/OpenCore-Patcher.app\"; do\n"
+        _script += "        if [[ -e $dortaniaApp ]]; then\n"
+        _script += "            echo \"Keeping legacy settings, still used by $dortaniaApp\"\n"
+        _script += "            return 0\n"
+        _script += "        fi\n"
+        _script += "    done\n\n"
+
+        _script += f"    _removeFile \"$pathToTargetVolume/{LEGACY_SETTINGS_PATH}\"\n"
+        _script += "    userFilesToRemove+=(\n"
+        for _file in LEGACY_USER_SETTINGS:
+            _script += f"        \"{_file}\"\n"
+        _script += "    )\n"
+        _script += "    return 0\n"
+        _script += "}\n"
+
+        return _script
+
+
     def generate_postinstall_main(self, is_autopkg: bool = False) -> str:
         """
         ZSH function for postinstall's main
@@ -1083,6 +1188,7 @@ class ZSHFunctions:
         _script += "function _main() {\n"
         _script += "    _unloadHelperDaemon\n"
         _script += "    _unloadUpdateCheckAgent\n"
+        _script += "    _quitApp\n"
         _script += "    _cleanLaunchService\n"
         _script += "    _cleanLegacyHelper\n"
         _script += "    _cleanLegacyInstallLocation\n"
@@ -1092,6 +1198,7 @@ class ZSHFunctions:
         _script += "    # Both passes: the first removes a real app, the second the directory\n"
         _script += "    _migrateLegacyInstallDirectory\n"
         _script += "    _migrateLegacyInstallDirectory\n"
+        _script += "    _cleanLegacySettings\n"
         _script += "    _cleanUserData\n"
         _script += "}\n"
 
@@ -1390,6 +1497,14 @@ class GenerateScripts:
         _script += "\n"
         _script += self.zsh_functions.generate_unload_update_check_agent()
         _script += "\n"
+        _script += self.zsh_functions.generate_console_user_functions()
+        _script += "\n"
+        _script += self.zsh_functions.generate_check_system_change()
+        _script += "\n"
+        _script += self.zsh_functions.generate_quit_app()
+        _script += "\n"
+        _script += self.zsh_functions.generate_clean_legacy_settings()
+        _script += "\n"
         _script += self.zsh_functions.generate_clean_legacy_helper()
         _script += "\n"
         _script += self.zsh_functions.generate_clean_legacy_install_location()
@@ -1404,6 +1519,7 @@ class GenerateScripts:
         _script += "\n"
 
         _script += "echo \"Starting uninstall script...\"\n"
+        _script += "_checkSystemChange || exit 1\n"
         _script += "_main\n"
 
         return _script
