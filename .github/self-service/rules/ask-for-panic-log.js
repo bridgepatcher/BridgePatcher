@@ -175,6 +175,8 @@ const REPLY = {
 async function personsMessages({ thread, lib, core }) {
   const { actor, comment, data } = thread;
   if (thread.isPullRequest || !actor || actor.type === 'Bot' || thread.actorIsMaintainer) return null;
+  // Contributors commenting on someone else's issue are helping, not reporting (#1113)
+  if (comment && !thread.commentByAuthor && thread.actorAssociation === 'CONTRIBUTOR') { core.info('Skipped: contributor helping'); return null; }
   if (data.state && data.state !== 'open') { core.info('Skipped: closed'); return null; }
 
   const labels = thread.labelNames().map(l => l.toLowerCase());
@@ -205,9 +207,11 @@ module.exports = {
     // {} when the photos couldn't be read: they then count as the log
     const need = missingLog(messages, facts.panicImages || {});
     // The AppleKeyStore and Safari notices already say what to do
-    const covered = ['applekeystore', 'safari'].some(n => facts[n] && facts[n].notify);
-
     const login = thread.actor.login;
+    const covered = ['applekeystore', 'safari'].some(n => facts[n] && facts[n].notify)
+      || !!(await thread.findMarker(`<!-- applekeystore-timeout-notice:${login.toLowerCase()} -->`, { botOnly: true }))
+      || !!(await thread.findMarker(`<!-- safari-cryptex-panic-notice:${login.toLowerCase()} -->`, { botOnly: true }));
+
     const marker = kind => `<!-- panic-log-bot:${login.toLowerCase()}:${kind} -->`;
     const wanted = covered ? null : need;
     // Remove a request that's answered, or that no longer fits (first nothing, now a photo without the cause)

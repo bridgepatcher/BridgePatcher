@@ -23,6 +23,11 @@ link to many issues, see `isStatusSummary()` in `lib.js`) are never answered:
 they list other people's problems and aren't a report or question of their
 own. A thread author's later comments under such a post are checked on their own.
 
+The rules only see new posts and edits. For issues that are already open, the job
+`panic-backlog` ([`panic-backlog.js`](panic-backlog.js)) runs `ask-for-panic-log.js`
+on everyone who reported a panic there. It runs when that rule changes, or by hand:
+**Actions → Self-service → Run workflow** with the panic log box ticked.
+
 The T2 status bot runs as a second job in the same workflow. Comments on pull
 requests only reach rules marked `pullRequests: true` (`pr-download.js`, and
 `known-issues.js` for entries with `"pull_requests": true`).
