@@ -221,7 +221,6 @@ reword them freely.
     * real-hardware UEFI diagnostic captures and testing on `MacBookPro15,1` (T2) for macOS 26 Tahoe cold-boot SEP keystore (`SKS`) investigation
 * [cphick-bridge](https://github.com/cphick-bridge) (Christian Hick)
     * work on kexts: `AirPortAtheros40-Tahoe` 1.0.3 and `IO80211ElCap` 2.0.2 (AR9380 macOS 26 Tahoe WPA2-PSK-SHA256, HT40/Short GI, and deauth/roam reconnect fixes from #1237)
-* [cphick-bridge](https://github.com/cphick-bridge)
     * work on CI workflows and repository automation
 <!-- credit-autofix: new contributors are added above this line -->
 
