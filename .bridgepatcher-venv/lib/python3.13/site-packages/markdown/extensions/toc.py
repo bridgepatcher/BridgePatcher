@@ -28,6 +28,7 @@ from ..inlinepatterns import HTML_RE
 import re
 import html
 import unicodedata
+from collections import deque
 from copy import deepcopy
 import xml.etree.ElementTree as etree
 from typing import TYPE_CHECKING, Any, Iterator, MutableSet
@@ -43,7 +44,8 @@ def slugify(value: str, separator: str, unicode: bool = False) -> str:
         value = unicodedata.normalize('NFKD', value)
         value = value.encode('ascii', 'ignore').decode('ascii')
     value = re.sub(r'[^\w\s-]', '', value).strip().lower()
-    return re.sub(r'[{}\s]+'.format(separator), separator, value)
+    # Use a function as the replacement so that backslashes in `separator` are not processed as escapes.
+    return re.sub(r'[{}\s]+'.format(re.escape(separator)), lambda m: separator, value)
 
 
 def slugify_unicode(value: str, separator: str) -> str:
@@ -159,13 +161,17 @@ def run_postprocessors(text: str, md: Markdown) -> str:
 
 def render_inner_html(el: etree.Element, md: Markdown) -> str:
     """ Fully render inner html of an `etree` element as a string. """
-    # The `UnescapeTreeprocessor` runs after `toc` extension so run here.
-    text = unescape(md.serializer(el))
+    text = md.serializer(el)
 
     # strip parent tag
     start = text.index('>') + 1
     end = text.rindex('<')
-    text = text[start:end].strip()
+    text = text[start:end]
+
+    # The `UnescapeTreeprocessor` runs after `toc` extension so run here. The
+    # serializer escapes `<` and `>` in text and in attribute values, so the
+    # positions above only hold while the escapes are still in place.
+    text = unescape(text).strip()
 
     return run_postprocessors(text, md)
 
@@ -208,9 +214,10 @@ def nest_toc_tokens(toc_list):
     """
 
     ordered_list = []
+    toc_list = deque(toc_list)
     if len(toc_list):
         # Initialize everything by processing the first entry
-        last = toc_list.pop(0)
+        last = toc_list.popleft()
         last['children'] = []
         levels = [last['level']]
         ordered_list.append(last)
@@ -218,7 +225,7 @@ def nest_toc_tokens(toc_list):
 
         # Walk the rest nesting the entries properly
         while toc_list:
-            t = toc_list.pop(0)
+            t = toc_list.popleft()
             current_level = t['level']
             t['children'] = []
 
@@ -397,7 +404,10 @@ class TocTreeprocessor(Treeprocessor):
             if isinstance(el.tag, str) and self.header_rgx.match(el.tag):
                 self.set_level(el)
                 innerhtml = render_inner_html(remove_fnrefs(el), self.md)
-                name = strip_tags(innerhtml)
+                # `strip_tags` removes the tags of the rendered heading, but raw HTML
+                # which was never a complete tag stays in the text as it was written,
+                # so escape the result like the `data-toc-label` value below.
+                name = escape_cdata(strip_tags(innerhtml))
 
                 # Do not override pre-existing ids
                 if not el.attrib.get("id"):
