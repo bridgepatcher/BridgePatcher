@@ -32,6 +32,7 @@ from ..datasets import (
     os_data,
 )
 from ..sys_patch.auto_patcher import auto_update
+from ..sys_patch.patchsets import detect
 
 
 class SettingsFrame(wx.Frame):
@@ -45,6 +46,22 @@ class SettingsFrame(wx.Frame):
     STOCK_WIDTH:          int = 20   # Left margin, also the origin of the first column
     COLUMN_GUTTER:        int = 20   # Gap between the first and the second column
     MINIMUM_COLUMN_WIDTH: int = 280  # Never build columns narrower than this
+
+    # Stored settings without the "GUI:" prefix that "Reset All Settings" removes.
+    # Snoozing is missing on purpose, see on_reset_settings().
+    RESETTABLE_SETTINGS: tuple = (
+        "AllowAutoUpdates",
+        "AutoPatch_Notify_Mismatched_Disks",
+        "Force_Web_Drivers",
+        "IncludePrereleases",
+        "MacBookPro_TeraScale_2_Accel",
+        "ShouldNukeKDKs",
+        "Tahoe_UI_Render",
+        "UpdateChannel",
+        auto_update.AUTO_OPENCORE_UPDATES_KEY,
+        auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
+        detect.DISABLED_PATCHSETS_KEY,
+    )
 
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
         logging.info("Initializing Settings Frame")
@@ -387,6 +404,15 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self.toggle_auto_updates,
                     "warning": "Disabling automatic updates will make your system more vulnerable to security issues that attackers may exploit for malware delivery to steal your personal information or harm your computer. You will need to manually check for updates via the application or GitHub. Procceed at your own risk.",
+                },
+                "Reset All Settings": {
+                    "type": "button",
+                    "function": self.on_reset_settings,
+                    "description": [
+                        "Restores the default of every setting,",
+                        "including OpenCore and root patching,",
+                        "and restarts the app.",
+                    ],
                 },
                 "wrap_around 1": {
                     "type": "wrap_around",
@@ -812,6 +838,55 @@ Hardware Information:
         self.constants.app_mode = "matteo" if value else "albert"
 
         self._restart_app(f"Developer Mode is now {'enabled' if value else 'disabled'}.")
+
+    def on_reset_settings(self, event: wx.Event = None) -> None:
+        """
+        Restores every setting to its default, then restarts the app so
+        defaults.py works out the defaults for this Mac again.
+        """
+        dlg = wx.MessageDialog(
+            self.frame_modal,
+            (
+                "Reset all BridgePatcher settings to their defaults?\n\n"
+                "This includes the OpenCore settings (also SIP and custom serial numbers), the macOS settings, "
+                "the patches you unchecked in Configure Patches, the update channel and Experimental Features. "
+                "Automatic updates are turned on again and an active update snooze ends.\n\n"
+                "The OpenCore and root patches already installed on this Mac aren't changed. "
+                "The defaults apply to them the next time you install OpenCore or root patch.\n\n"
+                "BridgePatcher restarts afterwards. This can't be undone."
+            ),
+            "Reset All Settings",
+            wx.YES_NO | wx.ICON_WARNING | wx.NO_DEFAULT,
+        )
+        if dlg.ShowModal() != wx.ID_YES:
+            return
+
+        logging.info("Resetting all settings to their defaults")
+        if global_settings.GlobalEnviromentSettings().reset_user_settings(self.RESETTABLE_SETTINGS) is not True:
+            logging.error("Failed to reset settings")
+            wx.MessageDialog(
+                self.frame_modal,
+                (
+                    "The settings could not be reset, because the settings file cannot be changed by your user. "
+                    "Run this in Terminal and restart the app:\n\n"
+                    f"sudo rm '{global_settings.SETTINGS_PLIST_PATH}'"
+                ),
+                "Settings Not Reset", wx.OK | wx.ICON_WARNING
+            ).ShowModal()
+            return
+
+        # Same as setting the snooze to 0 by hand. Deleting its deadline instead would
+        # turn a pending mandatory update back into an optional one.
+        self.snooze_updates(value=0)
+
+        if self.constants.Experimental_Features:
+            # Stored as a marker file, not in the settings file. Restarts the app itself.
+            self._toggle_developer_mode("Experimental_Features", False)
+            if self.constants.Experimental_Features is False:
+                return
+
+        self._restart_app("All settings were reset to their defaults.")
+
 
     def _toggle_automatic_update_setting(self, variable: str, value: bool, constants_variable: str = None) -> None:
         """
