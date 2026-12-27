@@ -56,6 +56,7 @@ class TestPatcherSupportPkgData(unittest.TestCase):
 
         self.assertTrue(patcher_support_pkg_data.is_patchcraft_psp_manifest("v0.0.3"))
         self.assertTrue(patcher_support_pkg_data.is_patchcraft_psp_manifest("0.0.4"))
+        self.assertTrue(patcher_support_pkg_data.is_patchcraft_psp_manifest("0.0.5"))
         self.assertFalse(patcher_support_pkg_data.is_patchcraft_psp_manifest("v0.0.0"))
         self.assertFalse(patcher_support_pkg_data.is_patchcraft_psp_manifest("v2.0.14"))
         self.assertFalse(patcher_support_pkg_data.is_patchcraft_psp_manifest("v2.6"))

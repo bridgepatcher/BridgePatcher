@@ -31,7 +31,9 @@ UNIVERSAL_BINARIES_ASSET = "Universal-Binaries.dmg"
 
 # Optional pinned overrides, see module docstring.
 UNIVERSAL_BINARIES_SHA256 = {
-    # cook0001/PatcherSupportPkg 0.0.4 (903837184 bytes), bundled with the app
+    # cook0001/PatcherSupportPkg 0.0.5 (903819776 bytes), bundled with the app
+    "0.0.5": "1fe71de4f5e3ecc512ec084ba50e4421f4d8d2b40bda77e53914f88a1c341b12",
+    # cook0001/PatcherSupportPkg 0.0.4 (903837184 bytes)
     "0.0.4": "b1b05c84816c359299a3c0618ffda7fa84dc7724ffe8e978aa75e51dbed1a0e3",
     # cook0001/PatcherSupportPkg 0.0.3 (903839744 bytes)
     "0.0.3": "a6142178eb3b14d690bee2de69f2c82c71662604ee3a82998152c628596ffd07",
