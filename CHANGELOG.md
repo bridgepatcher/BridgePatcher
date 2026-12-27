@@ -1,4 +1,18 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2024000 - 4.0.0 beta 24
+This release fixes kernel panics while booting macOS Tahoe on some T2 Macs since beta 22, and stops root patching from moving third-party kexts that still work.
+
+**If you have a MacBook Pro 15-inch 2018/2019 (MacBookPro15,1 or MacBookPro15,3), iMac Pro (iMacPro1,1) or Mac mini 2018 (Macmini8,1) and use beta 22 or 23:** build and install OpenCore with this version before you restart. If your Mac already panics while booting, start it with OpenCore from beta 21 on a USB drive, and then install OpenCore with this version. Your data isn't affected, and you don't need to reinstall macOS.
+
+This release:
+- fixes a kernel panic while booting macOS Tahoe since beta 22 on the T2 Macs listed above, if Tahoe was updated through Software Update before. T2TahoeFixup 1.2.1 needs a file that these updates don't copy, so T2TahoeFixup is back to 1.2.0 until this is fixed in 1.2.2. The changes that 1.2.1 brought in beta 22 are gone until then. The cause was found by analyzing the updates, and going back to 1.2.0 hasn't been tested on an affected Mac with this version yet, so please report any problems. Reported by [WhiteLighter78](https://github.com/WhiteLighter78), [niklasthede12](https://github.com/niklasthede12) and [mishalkab-glitch](https://github.com/mishalkab-glitch), thx [cook0001](https://github.com/cook0001) ([#1274](https://github.com/bridgepatcher/BridgePatcher/pull/1274), [#1269](https://github.com/bridgepatcher/BridgePatcher/issues/1269), [#1270](https://github.com/bridgepatcher/BridgePatcher/issues/1270))
+- stops root patching and reverting root patches from moving third-party kexts that still work, such as the ones of Intel Power Gadget and SATSMARTDriver. Before, every kext in `/Library/Extensions` from before October 2021 was moved to `/Library/Relocated Extensions` on macOS Ventura and newer, without telling you. Reported by [SrDarkWarrior](https://github.com/SrDarkWarrior), thx [cook0001](https://github.com/cook0001) ([#1275](https://github.com/bridgepatcher/BridgePatcher/pull/1275), [#1272](https://github.com/bridgepatcher/BridgePatcher/issues/1272))
+  - **Still moved:** kexts that are known to cause problems, such as Nvidia Web Drivers, NetUSB and dosdude1's patches, and kexts that are broken or can't be verified.
+  - **New message:** if kexts were moved, BridgePatcher now lists them when it's finished.
+  - **If a kext was already moved:** BridgePatcher doesn't move it back. Move it from `/Library/Relocated Extensions` to `/Library/Extensions` yourself and restart.
+- fixes the "outdated OpenCore" message telling you to update the root patches first when the new root patches need the new OpenCore. This happened when updating from beta 21 or older with automatic root patch updates turned off. It now tells you to install OpenCore first, restart, and then update the root patches. Reported by [SrDarkWarrior](https://github.com/SrDarkWarrior), thx [cook0001](https://github.com/cook0001) ([#1278](https://github.com/bridgepatcher/BridgePatcher/pull/1278), [#1273](https://github.com/bridgepatcher/BridgePatcher/issues/1273))
+- adds "Older Versions..." to the update window if "Turn Off Auto Updates" is enabled. It lets you install a version between yours and the latest one, if there is one on GitHub. Versions older than yours are never offered. BridgePatcher warns you that you may miss important fixes, and recommends the latest version. Installing a version this way hasn't been tested on a real Mac yet ([#1276](https://github.com/bridgepatcher/BridgePatcher/pull/1276))
+
 ## 4.0.0.2023000 - 4.0.0 beta 23
 This release fixes several Wi-Fi problems on macOS Tahoe with Atheros AR9380 cards, as in the iMac 2011.
 
