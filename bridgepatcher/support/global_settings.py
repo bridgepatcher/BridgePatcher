@@ -13,6 +13,7 @@ import os
 import plistlib
 import pwd
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -277,6 +278,26 @@ class GlobalEnviromentSettings:
         on a False instead of assuming it was stored - a failure here is silent
         otherwise, and the setting simply reappears on the next read.
         """
+        return self._delete_matching(lambda name: name == property_name)
+
+
+    def reset_user_settings(self, property_names: tuple) -> bool:
+        """
+        Deletes the given properties and every stored "GUI:*" setting in one write
+
+        Everything else stays: the file also holds state that is no user setting
+        (ie. the installed update channel, or which OpenCore update was installed).
+
+        Returns whether the settings file is known to no longer hold them, same as
+        delete_property().
+        """
+        return self._delete_matching(lambda name: name.startswith("GUI:") or name in property_names)
+
+
+    def _delete_matching(self, matches: Callable[[str], bool]) -> bool:
+        """
+        Deletes every property whose name 'matches' accepts, see delete_property()
+        """
         if not Path(self.global_settings_plist).exists():
             # Nothing to delete from, and _generate_settings_file() already reported
             # why the file could not be created
@@ -298,9 +319,11 @@ class GlobalEnviromentSettings:
         try:
             with Path(self.global_settings_plist).open("rb") as f:
                 plist = plistlib.load(f)
-            if property_name not in plist:
+            names = [name for name in plist if matches(name)]
+            if not names:
                 return True
-            del plist[property_name]
+            for name in names:
+                del plist[name]
             with Path(self.global_settings_plist).open("wb") as f:
                 plistlib.dump(plist, f)
             self._finalize_permissions()

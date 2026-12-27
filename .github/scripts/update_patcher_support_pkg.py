@@ -861,10 +861,16 @@ def port(info: dict, apply: bool, rows: list, notes: list, warnings: list, up: P
             notes.append(f"Dortania {short} ({subject}): its sys_patch changes are already in BridgePatcher.")
 
     if info["psp"]:
+        repo = psp_repo()
         current = current_psp_version()
-        if version_tuple(info["psp"]) > version_tuple(current):
+        if repo.lower() != "dortania/patchersupportpkg":
+            notes.append(
+                f"Dortania {short} moves to Dortania PatcherSupportPkg {info['psp']}, "
+                f"skipped because BridgePatcher uses {repo} ({current})."
+            )
+        elif version_tuple(info["psp"]) > version_tuple(current):
             try:
-                extra.append(set_psp_version(info["psp"], psp_repo()))
+                extra.append(set_psp_version(info["psp"], repo))
             except (UpdateError, OSError, ValueError) as error:
                 reset()
                 raise Stop(f"Dortania {short} moves to PatcherSupportPkg {info['psp']}, but: {error}")

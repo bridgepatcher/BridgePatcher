@@ -31,7 +31,11 @@ UNIVERSAL_BINARIES_ASSET = "Universal-Binaries.dmg"
 
 # Optional pinned overrides, see module docstring.
 UNIVERSAL_BINARIES_SHA256 = {
-    # dortania/PatcherSupportPkg 2.0.14 (903526912 bytes), bundled with the app
+    # cook0001/PatcherSupportPkg 0.0.4 (903837184 bytes), bundled with the app
+    "0.0.4": "b1b05c84816c359299a3c0618ffda7fa84dc7724ffe8e978aa75e51dbed1a0e3",
+    # cook0001/PatcherSupportPkg 0.0.3 (903839744 bytes)
+    "0.0.3": "a6142178eb3b14d690bee2de69f2c82c71662604ee3a82998152c628596ffd07",
+    # dortania/PatcherSupportPkg 2.0.14 (903526912 bytes)
     "2.0.14": "27e22873e97628a61b0eccf90bc60b7678df5dccfb46e0e101a90e04e17adbdd",
     # dortania/PatcherSupportPkg 2.0.13 (903251456 bytes)
     "2.0.13": "e34fa13dbf84e15b527a5df7e838cf194a70375b21651acee7b4185656116988",
@@ -45,18 +49,21 @@ UNIVERSAL_BINARIES_SHA256 = {
 
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _RELEASES_URL_PATTERN = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/releases(?:/download)?/?$")
-# Dortania's PatcherSupportPkg tags use 3-part versions (1.8.4, 2.0.5, 2.0.10, ...);
-# BridgePatcher's former self-hosted PatcherSupportPkg releases used 2-part versions
-# (2.5, 2.6, 2.11) signed with BridgePatcher's own certificate rather than Dortania's CA.
-_DORTANIA_PSP_VERSION_PATTERN = re.compile(r"^[vV]?(\d+\.\d+\.\d+)$")
+# Dortania's signed PatcherSupportPkg tags use 3-part versions starting at major >= 1
+# (1.8.4, 2.0.5, 2.0.10, ...); BridgePatcher's former self-hosted PatcherSupportPkg
+# releases used 2-part versions (2.5, 2.6, 2.11) signed with BridgePatcher's own
+# certificate; PatchCraft's fork uses 0.x.y tags (0.0.1, 0.0.3, ...) signed with
+# PatchCraft Root CA and records PatcherSupportPkgSource in the manifest.
+_DORTANIA_PSP_VERSION_PATTERN = re.compile(r"^[vV]?([1-9]\d*\.\d+\.\d+)$")
+_PATCHCRAFT_PSP_VERSION_PATTERN = re.compile(r"^[vV]?(0\.(?:0\.[1-9]\d*|[1-9]\d*\.\d+))$")
 
 
 def is_dortania_patcher_support_pkg(releases_download_url: str) -> bool:
     """
     Return True when releases_download_url points to dortania/PatcherSupportPkg.
 
-    AMFIPass.kext embeds Dortania's code signing CA, so AMFIPass can only stand
-    in for amfi=0x80 while root patches come from dortania/PatcherSupportPkg.
+    AMFIPass.kext embeds Dortania's code signing CA, so AMFIPass authorizes
+    root patches from dortania/PatcherSupportPkg without amfi=0x80.
     """
     if not isinstance(releases_download_url, str):
         return False
@@ -68,15 +75,47 @@ def is_dortania_patcher_support_pkg(releases_download_url: str) -> bool:
     )
 
 
-def is_dortania_psp_version(version: str | None) -> bool:
+def is_patchcraft_patcher_support_pkg(releases_download_url: str) -> bool:
     """
-    Return True when a manifest's PatcherSupportPkg version string identifies a
-    Dortania release (3-part version such as 'v2.0.10') rather than a legacy
-    BridgePatcher-signed PatcherSupportPkg release ('v2.5', 'v2.6', 'v2.11').
+    Return True when releases_download_url points to cook0001/PatcherSupportPkg.
+
+    PatchCraft's PatcherSupportPkg releases are signed under PatchCraft Root CA,
+    which CoreTrustAnchor.kext + PatchCraftAnchor.kext authorize without amfi=0x80.
     """
+    if not isinstance(releases_download_url, str):
+        return False
+    match = _RELEASES_URL_PATTERN.match(releases_download_url.strip())
+    return bool(
+        match
+        and match.group(1).lower() == "cook0001"
+        and match.group(2) == "PatcherSupportPkg"
+    )
+
+
+def is_dortania_psp_version(version: str | None, source: str | None = None) -> bool:
+    """
+    Return True when a manifest's PatcherSupportPkg version (and optional source)
+    identifies a Dortania release (3-part version major >= 1 such as 'v2.0.10')
+    rather than a legacy BridgePatcher-signed release ('v2.5', 'v2.6', 'v2.11')
+    or a PatchCraft release ('v0.0.3').
+    """
+    if isinstance(source, str) and source.strip():
+        return is_dortania_patcher_support_pkg(source)
     if not isinstance(version, str):
         return False
     return _DORTANIA_PSP_VERSION_PATTERN.match(version.strip()) is not None
+
+
+def is_patchcraft_psp_manifest(version: str | None, source: str | None = None) -> bool:
+    """
+    Return True when a root-patch manifest came from cook0001/PatcherSupportPkg,
+    either via an explicit PatcherSupportPkgSource URL or a 0.x.y version string.
+    """
+    if isinstance(source, str) and source.strip():
+        return is_patchcraft_patcher_support_pkg(source)
+    if not isinstance(version, str):
+        return False
+    return _PATCHCRAFT_PSP_VERSION_PATTERN.match(version.strip()) is not None
 
 # Lookups are cached per process, build and patch time each ask more than once.
 _release_digest_cache = {}

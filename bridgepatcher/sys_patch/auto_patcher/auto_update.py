@@ -81,7 +81,7 @@ from packaging import version
 
 from ... import constants
 
-from ...datasets import os_data
+from ...datasets import os_data, patcher_support_pkg_data
 from ...support  import (
     utilities,
     global_settings,
@@ -245,6 +245,11 @@ class AutomaticUpdates:
         # Set when update_opencore() finds this build's (or a newer) OpenCore already
         # written on the target EFI partition waiting for a reboot.
         self._opencore_already_on_disk: bool = False
+        # Set by _installed_opencore_version() when reading EFI/OC/config.plist on disk.
+        self._on_disk_has_coretrust_anchor: Optional[bool] = None
+        # Set by preflight() when migrating onto PatchCraft PatcherSupportPkg on a host
+        # whose currently booted OpenCore does not yet load CoreTrustAnchor + PatchCraftAnchor.
+        self._pending_needs_coretrust_anchor: bool = False
 
 
     # ------------------------------------------------------------------
@@ -339,6 +344,12 @@ class AutomaticUpdates:
             logging.info(f"- Root patches use another PatcherSupportPkg ({installed_psp} vs {running_psp})")
             return True
 
+        installed_psp_source = manifest.get("PatcherSupportPkgSource")
+        if isinstance(installed_psp_source, str) and installed_psp_source.strip():
+            if installed_psp_source.strip().rstrip("/") != self.constants.url_patcher_support_pkg.strip().rstrip("/"):
+                logging.info(f"- Root patches use another PatcherSupportPkg source ({installed_psp_source} vs {self.constants.url_patcher_support_pkg})")
+                return True
+
         if manifest.get("Commit URL") != self.constants.commit_info[2]:
             logging.info("- Root patches are from another commit")
             return True
@@ -377,12 +388,62 @@ class AutomaticUpdates:
         return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version
 
 
+    def _coretrust_opencore_installed(self) -> bool:
+        """
+        Whether an updated OpenCore carrying CoreTrustAnchor + PatchCraftAnchor
+        was installed for the next boot. Unlike opencore_ready(), does not treat
+        a same-version booted OpenCore without CoreTrustAnchor as ready.
+        """
+        if getattr(self, "_opencore_already_on_disk", False):
+            return True
+        return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_INSTALLED_KEY) == self.constants.patcher_version
+
+
+    def _booted_coretrust_anchor_ready(self) -> bool:
+        """
+        Whether CoreTrustAnchor.kext with the active PatchCraft anchor is loaded
+        in the currently booted kernel.
+        """
+        ct_version = utilities.check_kext_loaded("org.legacymackexts.CoreTrustAnchor")
+        if not ct_version:
+            return False
+        parsed = _parse_version(ct_version)
+        min_ver = _parse_version(self.constants.coretrust_anchor_compatibility_version)
+        if parsed is None or min_ver is None or parsed < min_ver:
+            return False
+        return utilities.check_coretrust_anchor_loaded(self.constants.patchcraft_anchor_id)
+
+
+    def _needs_coretrust_anchor_opencore(self, detection: Optional[HardwarePatchsetDetection] = None) -> bool:
+        """
+        Whether the boot daemon needs the new OpenCore (with CoreTrustAnchor +
+        PatchCraftAnchor) before restarting to apply PatchCraft root patches.
+        """
+        if not patcher_support_pkg_data.is_patchcraft_patcher_support_pkg(getattr(self.constants, "url_patcher_support_pkg", "")):
+            return False
+        model = getattr(self.constants.computer, "real_model", None)
+        if not model or not utilities.model_uses_amfipass(model, self.constants):
+            return False
+        if self._booted_coretrust_anchor_ready():
+            return False
+        if detection is not None:
+            return detection.device_properties.get(HardwarePatchsetValidation.AMFI_ENABLED) is True
+        if getattr(self, "_pending_needs_coretrust_anchor", False):
+            return True
+        state = self.load_state()
+        return bool(state and state.get("Needs CoreTrustAnchor") is True)
+
+
     def restart_needs_new_opencore(self) -> bool:
         """
-        Whether Wi-Fi stops working at the restart after a revert, because it needs the
-        OpenCore of this build and that one isn't installed yet
+        Whether the restart after a revert needs the OpenCore of this build before
+        restarting: either Wi-Fi moved to OpenCore kexts (LegacyWiFiCompat) or the
+        boot daemon needs CoreTrustAnchor + PatchCraftAnchor to authorize PatchCraft
+        root patches without amfi=0x80.
         """
-        return bool(detect.ROOT_MODERN_WIRELESS_KEYS & set(detect.read_root_volume_manifest())) and not self.opencore_ready()
+        needs_wifi = bool(detect.ROOT_MODERN_WIRELESS_KEYS & set(detect.read_root_volume_manifest())) and not self.opencore_ready()
+        needs_coretrust = self._needs_coretrust_anchor_opencore() and not self._coretrust_opencore_installed()
+        return needs_wifi or needs_coretrust
 
 
     def _wait_for_payloads(self) -> bool:
@@ -419,11 +480,21 @@ class AutomaticUpdates:
             mount_point = self._diskutil_info(partition).get("MountPoint")
 
         built_version = None
+        self._on_disk_has_coretrust_anchor = None
         try:
             if mount_point:
                 config = plistlib.loads((Path(mount_point) / "EFI" / "OC" / "config.plist").read_bytes())
                 build_version = str(config.get("#Revision", {}).get("Build-Version", ""))
                 built_version = build_version.split(" - ")[0].strip() or None
+                enabled_kexts = {
+                    k.get("BundlePath")
+                    for k in config.get("Kernel", {}).get("Add", [])
+                    if isinstance(k, dict) and k.get("Enabled")
+                }
+                self._on_disk_has_coretrust_anchor = (
+                    "CoreTrustAnchor.kext" in enabled_kexts
+                    and "PatchCraftAnchor.kext" in enabled_kexts
+                )
                 logging.info(f"  - {partition}: OpenCore built by {build_version or 'an unknown build'}")
             else:
                 logging.info(f"  - {partition}: no mount point after mounting it")
@@ -616,9 +687,14 @@ class AutomaticUpdates:
 
         # Do not overwrite an EFI partition that already holds this build's (or a
         # newer) OpenCore on disk (e.g. a manually installed PR/custom build waiting
-        # for a reboot, while NVRAM still reports the previously booted version).
+        # for a reboot, while NVRAM still reports the previously booted version),
+        # unless this build needs CoreTrustAnchor and the on-disk config lacks it.
         on_disk_version = self._installed_opencore_version(partition)
-        if on_disk_version and self._version_at_least(on_disk_version, self.constants.patcher_version):
+        on_disk_missing_coretrust = (
+            self._needs_coretrust_anchor_opencore()
+            and getattr(self, "_on_disk_has_coretrust_anchor", None) is False
+        )
+        if on_disk_version and self._version_at_least(on_disk_version, self.constants.patcher_version) and not on_disk_missing_coretrust:
             logging.info(
                 f"- {partition} already has OpenCore {on_disk_version} on disk "
                 f"(running {self.constants.patcher_version}), skipping automatic OpenCore update"
@@ -725,6 +801,7 @@ class AutomaticUpdates:
             (detection, "") if the update can run, (None, reason) otherwise.
             Without 'detection.patches', the old root patches only have to be reverted.
         """
+        self._pending_needs_coretrust_anchor = False
         if not auto_root_patch_updates_enabled():
             return None, "Automatic root patch updates are turned off in Settings."
         if self.constants.launcher_script is not None:
@@ -765,9 +842,30 @@ class AutomaticUpdates:
             # no space is needed
             return detection, ""
 
+        needs_coretrust_oc = self._needs_coretrust_anchor_opencore(detection)
+        if needs_coretrust_oc and not self._coretrust_opencore_installed():
+            if not self.opencore_outdated():
+                return None, (
+                    "Root patching now requires OpenCore with CoreTrustAnchor.kext. "
+                    "Build and install OpenCore from BridgePatcher, restart, then update the root patches."
+                )
+            if auto_opencore_updates_enabled():
+                reason = self._opencore_target()[1]
+            else:
+                reason = "Automatic OpenCore updates are turned off in Settings"
+            if reason:
+                return None, (
+                    "Root patching now needs the new OpenCore (with CoreTrustAnchor) before updating the root patches, "
+                    f"and OpenCore can't be updated automatically: {reason}. Update OpenCore first, restart, then update the root patches."
+                )
+
         blockers = self._blocking_validations(detection.device_properties)
+        if needs_coretrust_oc:
+            amfi_blocker = HardwarePatchsetValidation.AMFI_ENABLED.replace("Validation: ", "")
+            blockers = [b for b in blockers if b != amfi_blocker]
         if blockers:
             return None, "Root patching is not possible right now: " + "; ".join(blockers)
+        self._pending_needs_coretrust_anchor = needs_coretrust_oc
 
         needs_kdk = detection.device_properties.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED, False) is True
         required  = MIN_FREE_SPACE_WITH_KDK if needs_kdk else MIN_FREE_SPACE_WITHOUT_KDK
@@ -868,7 +966,7 @@ class AutomaticUpdates:
 
     def _new_state(self, detection: HardwarePatchsetDetection) -> dict:
         manifest = detect.read_root_volume_manifest()
-        return {
+        state = {
             "Format":              STATE_FORMAT,
             "Stage":               Stage.REVERTED,
             "Target Version":      self.constants.patcher_version,
@@ -883,6 +981,9 @@ class AutomaticUpdates:
             "Settings Owner UID":  self._settings_owner_uid(),
             "Reason":              "",
         }
+        if self._pending_needs_coretrust_anchor:
+            state["Needs CoreTrustAnchor"] = True
+        return state
 
 
     def _schedule_restart_deadline(self, state: dict) -> None:
