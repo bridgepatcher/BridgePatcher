@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from ... import constants
 from ...datasets import patcher_support_pkg_data
-from ...support import subprocess_wrapper, network_handler, reroute_payloads
+from ...support import global_settings, subprocess_wrapper, network_handler, reroute_payloads
 
 
 # Fixed passphrase Universal-Binaries.dmg is built with. Not a secret: it ships with
@@ -220,7 +220,7 @@ class PatcherSupportPkgMount:
     def _mount_dortania_internal_resources_dmg(self) -> bool:
         """Mount PatcherSupportPkg's DortaniaInternalResources.dmg"""
         if not Path(self.constants.overlay_psp_path_dmg).exists() or \
-           not Path("~/.dortania_developer").expanduser().exists() or \
+           not global_settings.developer_marker().exists() or \
            self.constants.cli_mode is True:
             return True
 

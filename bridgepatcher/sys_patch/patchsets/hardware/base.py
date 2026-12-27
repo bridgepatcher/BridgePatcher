@@ -8,7 +8,6 @@ except ImportError:
     from enum import Enum
     class StrEnum(str, Enum):
         pass
-from pathlib import Path
 
 from ..base import BasePatchset
 
@@ -18,6 +17,7 @@ from ....datasets.os_data       import os_data
 from ....datasets.sip_data      import system_integrity_protection
 from ....detections.amfi_detect import AmfiConfigDetectLevel
 from ....detections             import device_probe
+from ....support                import global_settings
 
 
 class HardwareVariant(StrEnum):
@@ -219,4 +219,4 @@ class BaseHardware(BasePatchset):
         """
         Determine whether to unlock Dortania Developer mode
         """
-        return Path("~/.dortania_developer").expanduser().exists()
+        return global_settings.developer_marker().exists()

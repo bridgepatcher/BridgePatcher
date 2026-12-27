@@ -143,8 +143,9 @@ class GenerateDefaults:
         for _legacy_property in ("EnableCrashAndAnalyticsReporting", "DisableCrashAndAnalyticsReporting"):
             if global_settings.GlobalEnviromentSettings().read_property(_legacy_property) is not None:
                 global_settings.GlobalEnviromentSettings().delete_property(_legacy_property)
+        global_settings.migrate_legacy_developer_marker()
         # OCLP_DEV_MODE is the variable's name from before the rename, still honoured
-        if Path("~/.dortania_developer").expanduser().exists() or "1" in (os.environ.get("BRIDGEPATCHER_DEV_MODE"), os.environ.get("OCLP_DEV_MODE")):
+        if global_settings.developer_marker().exists() or "1" in (os.environ.get("BRIDGEPATCHER_DEV_MODE"), os.environ.get("OCLP_DEV_MODE")):  # branding: legacy variable name
             self.constants.Experimental_Features = True
         else:
             self.constants.Experimental_Features = False
