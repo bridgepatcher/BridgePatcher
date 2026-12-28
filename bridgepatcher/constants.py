@@ -213,7 +213,7 @@ class Constants:
 
         ## Dortania
         ## https://github.com/dortania
-        self.legacy_wifi_compat_version:     str = "1.0.0"  # LegacyWiFiCompat
+        self.legacy_wifi_compat_version:     str = "1.0.1"  # LegacyWiFiCompat
         self.backlight_injector_version:     str = "1.1.0"  # BacklightInjector
         self.backlight_injectorA_version:    str = "1.0.0"  # BacklightInjector (iMac9,1)
         self.smcspoof_version:               str = "1.0.0"  # SMC-Spoof
