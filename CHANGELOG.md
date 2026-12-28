@@ -1,4 +1,16 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2025000 - 4.0.0 beta 25
+This release fixes Wi-Fi sometimes not finding any networks on macOS Tahoe on Macs with older Broadcom cards, and updates the graphics patches for Nvidia Kepler GPUs.
+
+This release:
+- fixes Wi-Fi sometimes not finding any networks after a restart on macOS Tahoe with Broadcom cards that use the Modern Wireless setup, such as the BCM4360 in the Mac Pro 2013 (MacPro6,1). Depending on the order in which macOS loaded the kexts, `LegacyWiFiCompat.kext` was loaded but didn't do anything. LegacyWiFiCompat is updated to 1.0.1. The cause was found on a Mac Pro 2013 with macOS Tahoe 26.7.3, but the fix hasn't been confirmed on a real Mac yet, so please report any problems. thx [cook0001](https://github.com/cook0001) ([#1282](https://github.com/bridgepatcher/BridgePatcher/pull/1282))
+- updates PatchCraft's PatcherSupportPkg to 0.0.5, with Dortania's updated shader compilers for Nvidia Kepler GPUs on macOS Ventura and newer. The root patches for other GPUs don't change. This hasn't been tested on a Mac with a Kepler GPU yet, so please report any problems. Shader compilers by [Jazzzny](https://github.com/Jazzzny), thx [cook0001](https://github.com/cook0001) for the update ([#1281](https://github.com/bridgepatcher/BridgePatcher/pull/1281))
+- hardens BridgePatcher's GitHub Actions workflows. This doesn't change the app itself:
+  - **Malware scan for pull requests:** a scan that couldn't finish counted as passed. It now fails the check, and files with line breaks in their names can't be left out of the scan anymore.
+  - **Permissions:** several workflows, including the release build, now give each job only the permissions it needs, and the GitHub token is only kept in the checked-out files where a workflow pushes changes.
+  - **Fixed versions:** every action is pinned to an exact commit, so nobody can swap its code by moving a version tag.
+  - **Image checks:** the license check only opens common image formats now, and Pillow, which it uses to read them, is updated to 13.0.0 with many security fixes.
+
 ## 4.0.0.2024000 - 4.0.0 beta 24
 This release fixes kernel panics while booting macOS Tahoe on some T2 Macs since beta 22, and stops root patching from moving third-party kexts that still work.
 
