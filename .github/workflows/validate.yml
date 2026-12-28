@@ -1,8 +1,9 @@
 name: CI - Validation
 
-# Runs BridgePatcher's --validate mode on bridgepatcher/BridgePatcher (forks use
-# validate-external.yml). The steps live in .github/actions/validate so both files run the
-# same thing. Failures are reported in issues by validate-report.yml.
+# Runs BridgePatcher's --validate mode on pull requests and on main, here and in forks (so
+# contributors can check their changes before opening a pull request). The steps live in
+# .github/actions/validate, shared with test-update.yml. Failures are reported in issues by
+# validate-report.yml, in a fork in the fork's own issues (if it has them turned on).
 #
 # Differences to the upstream workflow this is based on:
 #   - Runs on pull requests too. They run on `pull_request` with a read-only token and no
@@ -20,7 +21,8 @@ name: CI - Validation
 #   - Actions pinned to full commit SHAs, so a moved tag can't change what runs here.
 #
 # Pushes only run on main: every other branch is covered by its pull request (or a manual
-# run), which avoids running the same commit twice.
+# run), which avoids running the same commit twice. Releases only run in
+# bridgepatcher/BridgePatcher: a fork's release is not a BridgePatcher release.
 
 on:
   # No `paths` filter for PRs: with one, a PR that doesn't touch the patcher gets no check
@@ -50,7 +52,7 @@ concurrency:
 jobs:
   validate:
     name: Validate (${{ matrix.arch }})
-    if: github.repository_owner == 'bridgepatcher'
+    if: github.event_name != 'release' || github.repository_owner == 'bridgepatcher'
     # Keep both labels on the same macOS version as build-release.yml.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
