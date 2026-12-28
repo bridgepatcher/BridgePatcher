@@ -203,6 +203,10 @@ DRIVE_DEFAULT = (0.72, 0.76)
 # stored in them is checked like a normal image.
 CONTAINER_EXT = (".afdesign", ".afphoto", ".afpub", ".psd", ".psb", ".ai", ".pdf", ".sketch", ".xcf", ".fig")
 IMAGE_EXT = (".png", ".icns", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".bmp", ".ico")
+# Images from strangers are read too (pull requests, issue attachments), and Pillow goes by a file's
+# content, not its name. Only decode the types above, so a "x.png" can't reach Pillow's rarely used
+# decoders (PSD, FITS, FlashPix, EPS, ...), which have had memory-safety bugs.
+IMAGE_FORMATS = ("PNG", "ICNS", "JPEG", "GIF", "WEBP", "TIFF", "BMP", "DIB", "ICO")
 TEXT_EXT = (".md", ".markdown", ".html", ".htm", ".js", ".jsx", ".ts", ".tsx", ".vue", ".css",
             ".scss", ".py", ".plist", ".json", ".yml", ".yaml", ".txt", ".rst")
 # Dortania's images used directly from their repo or website (e.g. the old README logo).
@@ -366,7 +370,7 @@ HOTLINK_RE = re.compile(
 
 def dhash256(data, bg):
     from PIL import Image
-    with Image.open(io.BytesIO(data)) as im:
+    with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as im:
         im.load()
         im = im.convert("RGBA")
     base = Image.new("RGBA", im.size, bg + (255,))
@@ -381,7 +385,7 @@ def dhash256(data, bg):
 
 def _emb_rgba(data):
     from PIL import Image
-    with Image.open(io.BytesIO(data)) as im:
+    with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as im:
         im.load()
         return im.convert("RGBA")
 
@@ -598,7 +602,7 @@ def drive_template(data):
     """Greyscale template of an icon, cropped to its visible part, plus a mask of its opaque pixels."""
     import numpy as np
     from PIL import Image
-    with Image.open(io.BytesIO(data)) as im:
+    with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as im:
         im.load()
         im = im.convert("RGBA")
     ys, xs = np.where(np.array(im)[..., 3] > 10)
@@ -615,7 +619,7 @@ def drive_scores(data, templates):
     import cv2
     import numpy as np
     from PIL import Image
-    with Image.open(io.BytesIO(data)) as im:
+    with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as im:
         im.load()
         im = im.convert("RGBA")
     base = Image.new("RGBA", im.size, (128, 128, 128, 255))
@@ -657,7 +661,7 @@ def ocr_lines(data):
     binarized pass for dim text such as a dark-mode window title: grey ~80 on ~33 is too faint
     for tesseract otherwise)."""
     from PIL import Image, ImageOps
-    with Image.open(io.BytesIO(data)) as im:
+    with Image.open(io.BytesIO(data), formats=IMAGE_FORMATS) as im:
         im.load()
         im = im.convert("RGBA")
     base = Image.new("RGBA", im.size, (255, 255, 255, 255))
