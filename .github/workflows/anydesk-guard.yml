@@ -14,7 +14,7 @@ jobs:
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const isComment = context.eventName === 'issue_comment';
@@ -43,6 +43,10 @@ jobs:
             // Never log the matched values themselves.
             core.warning(`AnyDesk details redacted in #${issue.number} (${isComment ? 'comment' : 'issue body'}) by @${author}`);
 
+            // The copy is posted as github-actions[bot], and the other bots trust its comments: no
+            // hidden markers (<!-- ... -->) and no @mentions from the original may get into it.
+            const copy = redacted.replace(/<!--/g, '&lt;!--').replace(/@/g, '@\u200b');
+
             const note = `> ⚠️ Automated notice: content that looked like AnyDesk access details was removed.`;
 
             if (isComment) {
@@ -50,7 +54,7 @@ jobs:
               await github.rest.issues.deleteComment({ owner, repo, comment_id: target.id });
               await github.rest.issues.createComment({
                 owner, repo, issue_number: issue.number,
-                body: `**@${author} wrote** (redacted copy):\n\n${redacted}\n\n${note}`,
+                body: `**@${author} wrote** (redacted copy):\n\n${copy}\n\n${note}`,
               });
             } else {
               await github.rest.issues.update({

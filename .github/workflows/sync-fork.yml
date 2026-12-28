@@ -75,7 +75,7 @@ jobs:
       HAS_SYNC_TOKEN: ${{ secrets.FORK_SYNC_TOKEN != '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0   # all branches, PR branches included
@@ -105,7 +105,7 @@ jobs:
       RELEASE_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
       HAS_SIGNING: ${{ secrets.BRIDGEPATCHER_SIGNING_P12 != '' && secrets.BRIDGEPATCHER_SIGNING_P12_PASSWORD != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.repository.default_branch }}   # as the sync left it
           fetch-depth: 0   # all tags

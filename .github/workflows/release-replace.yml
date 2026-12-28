@@ -45,7 +45,7 @@ jobs:
       UPSTREAM_REPO: dortania/OpenCore-Legacy-Patcher
     steps:
       - name: Checkout the default branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           path: checker
@@ -53,7 +53,7 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -65,7 +65,7 @@ jobs:
           docker pull -q clamav/clamav:stable
 
       - name: Restore OCR cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/license-guard-art-cache.json
           key: license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py', 'checker/.github/scripts/requirements.txt') }}-${{ github.run_id }}
@@ -84,7 +84,7 @@ jobs:
       - name: Create a token for the bot app
         id: app-token
         if: steps.fix.outputs.status == 'ready' && env.HAS_APP == 'true'
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.UA_APP_ID }}
           private-key: ${{ secrets.app_private_key }}

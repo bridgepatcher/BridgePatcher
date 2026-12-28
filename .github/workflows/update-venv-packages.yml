@@ -73,14 +73,14 @@ jobs:
     outputs:
       cancelled: ${{ steps.cancel.outputs.cancelled }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
       - name: Cancel other macOS runs if no runner is free
         id: cancel
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const { makeRoom } = require('./.github/scripts/macos_runners.js');
@@ -101,20 +101,20 @@ jobs:
       changed: ${{ steps.done.outputs.changed }}
       key: ${{ steps.done.outputs.key }}
     steps: &update-steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       # Installs the python.org framework build in /Library/Frameworks, which
       # .bridgepatcher-venv/bin/python3.13 points to, in the version the build uses
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version-file: .python-version
 
       # delocate (delocate-merge) merges separate x86_64 and arm64 wheels into universal2,
       # like ci_tooling/build_modules/universal2.py does for builds from source
       - name: Install the script's dependencies
-        run: python3 -m pip install --quiet --upgrade pip packaging delocate
+        run: python3 -m pip install --quiet --upgrade pip==26.3.1 packaging==26.4 delocate==0.13.0
 
       - name: Update venv packages
         run: |
@@ -144,7 +144,7 @@ jobs:
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.diff.outputs.changed == 'true'
         with:
           name: venv-update
@@ -189,13 +189,13 @@ jobs:
       actions: write   # re-run workflow runs
       contents: read   # check out the script
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
       - name: Re-run cancelled runs
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           CANCELLED: ${{ needs.make-room.outputs.cancelled }}
         with:
@@ -219,7 +219,7 @@ jobs:
       CHANGED: ${{ needs.update.outputs.changed || needs.update-intel.outputs.changed }}
       KEY: ${{ needs.update.outputs.key || needs.update-intel.outputs.key }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The commit the update job started from, so the patch applies cleanly
           ref: ${{ github.sha }}
@@ -228,7 +228,7 @@ jobs:
       - name: Create a token for the bot app
         id: app-token
         if: env.HAS_APP == 'true'
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.UA_APP_ID }}
           private-key: ${{ secrets.UA_APP_PRIVATE_KEY }}
@@ -237,7 +237,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.CHANGED == 'true'
         with:
           name: venv-update

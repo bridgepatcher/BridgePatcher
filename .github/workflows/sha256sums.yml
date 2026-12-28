@@ -60,8 +60,7 @@ on:
         required: false
         type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 # Runs after a non-release build skip every job; they get a group of their own so they
 # can't replace a pending run of another group.
@@ -121,6 +120,8 @@ jobs:
       always() && github.event_name != 'push' &&
       (github.event_name != 'workflow_run' || needs.build-uploaded.outputs.uploaded == 'true')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # upload SHA256SUMS, edit the release notes, push CHECKSUMS.md
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Asset list must stay unchanged across one poll before hashing starts.
@@ -142,11 +143,12 @@ jobs:
       # taken from there too (a release's own tag may predate it). Full history so the
       # release notes can link the commit that first recorded a release.
       - name: Checkout default branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.repo.outputs.branch }}
           path: repo
           fetch-depth: 0
+          persist-credentials: true   # record_checksums.py pushes CHECKSUMS.md
 
       - name: Determine target releases
         env:
@@ -288,6 +290,8 @@ jobs:
     # A tag-specific run only concerns that release; the job above handles it.
     if: github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.tag == '')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # edit the release notes, push CHECKSUMS.md
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -296,11 +300,12 @@ jobs:
         run: echo "branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)" >> "$GITHUB_OUTPUT"
 
       - name: Checkout default branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.repo.outputs.branch }}
           path: repo
           fetch-depth: 0
+          persist-credentials: true   # record_checksums.py pushes CHECKSUMS.md
 
       - name: Record checksums of every release
         run: |

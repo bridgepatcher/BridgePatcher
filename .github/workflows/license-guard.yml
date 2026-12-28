@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (trusted base code)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Base branch tip, not pull_request.base.sha: that SHA is frozen at the
           # PR's last update, so allow-list entries added to main later were
@@ -72,7 +72,7 @@ jobs:
           fi
 
       - name: Set up Python (for the artwork and image text checks)
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -94,8 +94,10 @@ jobs:
           tesseract --version | head -1
 
       # OCR results are cached per image blob, so only new or changed images are read again.
+      # Restored here and saved at the end, but never by a PR's run: pull_request_target runs share
+      # main's cache, which the build gate and the release audits read.
       - name: Restore OCR cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/license-guard-art-cache.json
           key: license-guard-art-${{ hashFiles('.github/scripts/license_guard.py', '.github/scripts/requirements.txt') }}-${{ github.run_id }}
@@ -143,7 +145,7 @@ jobs:
 
       - name: Comment on PR / update issue
         if: steps.scan.outcome == 'success'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           VIOLATIONS: ${{ steps.scan.outputs.violations }}
           WARNINGS: ${{ steps.scan.outputs.warnings }}
@@ -328,7 +330,7 @@ jobs:
       # that fix violations, never get a PR closed.
       - name: Close PR that adds violations
         if: steps.new.outcome == 'success' && steps.new.outputs.count != '0'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const fs = require('fs');
@@ -377,3 +379,10 @@ jobs:
         run: |
           echo "::error::License Guard found license violation(s) – see the PR comment / issue."
           exit 1
+
+      - name: Save OCR cache
+        if: github.event_name != 'pull_request_target'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/license-guard-art-cache.json
+          key: license-guard-art-${{ hashFiles('.github/scripts/license_guard.py', '.github/scripts/requirements.txt') }}-${{ github.run_id }}

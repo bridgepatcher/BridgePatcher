@@ -107,14 +107,14 @@ jobs:
     steps:
       # Trusted copy: the base branch for PRs, otherwise the pushed/released
       # commit. The check script always comes from here.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: trusted
           persist-credentials: false
 
       # The PR's tree: its bundled kext, version, builder and reviewed list are checked.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request'
         with:
           path: pr
@@ -142,7 +142,7 @@ jobs:
 
       # The kext's source at the bundled version. The script checks it against
       # the bundled binary before trusting any result.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: cook0001/T2TahoeFixup
           ref: v${{ steps.version.outputs.head }}
@@ -150,7 +150,7 @@ jobs:
           persist-credentials: false
 
       # Only when a PR changes the bundled version
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request' && steps.version.outputs.base != '' && steps.version.outputs.base != steps.version.outputs.head
         with:
           repository: cook0001/T2TahoeFixup
@@ -158,7 +158,7 @@ jobs:
           path: t2tahoefixup-base-src
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -213,7 +213,7 @@ jobs:
         if: >-
           always() && matrix.part == 'source-tests' && github.event_name != 'pull_request' &&
           (github.ref == 'refs/heads/main' || github.event_name == 'release')
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           HAS_TOKEN: ${{ secrets.ADVISORY_TOKEN != '' }}
           T2TAHOEFIXUP_AUTHOR: cook0001
@@ -288,7 +288,7 @@ jobs:
 
       - name: Upload part
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: t2tahoefixup-panic-part-${{ matrix.part }}
           path: ${{ runner.temp }}/part/
@@ -303,13 +303,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: trusted
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           pattern: t2tahoefixup-panic-part-*
@@ -342,7 +342,7 @@ jobs:
       # Read by t2tahoefixup-panic-comment.yml (PRs) and the report job
       - name: Upload result
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: t2tahoefixup-panic-result
           path: ${{ runner.temp }}/result/
@@ -372,14 +372,14 @@ jobs:
     permissions:
       issues: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           name: t2tahoefixup-panic-result
           path: ${{ runner.temp }}/result
 
       - name: Update tracking issue
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           RESULT_JOB: ${{ needs.result.result }}
         with:

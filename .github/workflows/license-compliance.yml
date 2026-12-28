@@ -31,7 +31,6 @@ on:
 
 permissions:
   contents: read
-  actions: write   # save the "last checked upstream commit" cache
 
 env:
   WEEKLY_CRON: "0 6 * * 1"
@@ -63,7 +62,7 @@ jobs:
       - name: Already checked this upstream commit?
         id: seen
         if: steps.upstream.outputs.sha != ''
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/license-upstream-sha
           key: dortania-license-${{ steps.upstream.outputs.sha }}
@@ -85,7 +84,7 @@ jobs:
 
       - name: Checkout (trusted base code)
         if: steps.decide.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref || github.sha }}
           # PR files are fetched into this checkout; the public repo needs no token for that
@@ -106,7 +105,7 @@ jobs:
 
       - name: Set up Python
         if: steps.decide.outputs.run == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -121,7 +120,7 @@ jobs:
       # every 15 minutes. The next push to main still fails until it's fixed.
       - name: Remember checked upstream commit
         if: always() && steps.upstream.outputs.sha != '' && steps.seen.outputs.cache-hit != 'true' && (steps.check.conclusion == 'success' || steps.check.conclusion == 'failure')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/license-upstream-sha
           key: dortania-license-${{ steps.upstream.outputs.sha }}

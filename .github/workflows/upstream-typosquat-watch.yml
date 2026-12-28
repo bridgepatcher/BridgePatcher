@@ -36,9 +36,7 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 concurrency:
   # Triage runs get a group of their own: a pending run is replaced by the next one in its group, and
@@ -50,6 +48,9 @@ jobs:
   scan:
     if: ${{ github.event_name != 'issue_comment' && github.event_name != 'issues' }}
     runs-on: windows-latest
+    permissions: &permissions
+      contents: read
+      issues: write
     # A failure here doesn't fail the run on its own: the Linux fallback job below takes over, and
     # the run fails only if that fails too
     continue-on-error: true
@@ -67,9 +68,11 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.eol lf
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -84,7 +87,7 @@ jobs:
       # Results of the fork checks (malicious_forks.py), so later runs only check forks that changed.
       # Losing it only means the forks are checked again, a few per run.
       - name: Restore the fork check results
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .fork-watch-cache
           key: fork-watch-upstream-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -240,7 +243,7 @@ jobs:
 
       - name: Save the fork check results
         if: ${{ always() && hashFiles('.fork-watch-cache/*.json') != '' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .fork-watch-cache
           key: fork-watch-upstream-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
@@ -258,6 +261,7 @@ jobs:
     needs: scan
     if: ${{ !cancelled() && needs.scan.result != 'skipped' && needs.scan.outputs.done != 'true' }}
     runs-on: ubuntu-latest
+    permissions: *permissions
     # a scan may run twice: again through the VPN when a site blocks the runner
     timeout-minutes: 240
     env: *env
@@ -274,6 +278,7 @@ jobs:
        || (github.event_name == 'issues'
            && contains(fromJSON('["false-positive", "allowlisted"]'), github.event.label.name)) }}
     runs-on: ubuntu-latest
+    permissions: *permissions
     timeout-minutes: 15
     env:
       PYTHONUTF8: "1"
@@ -281,9 +286,11 @@ jobs:
       # What labels dismissed, for the reply (a file in the checkout, never committed)
       TRIAGE_REPORT: triage-report.jsonl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 

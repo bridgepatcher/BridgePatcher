@@ -59,7 +59,7 @@ env:
   # What the patcher imports besides the macOS-only modules (pyobjc, wx, ...), which the
   # check scripts replace with inert stubs on Linux only: jobs that use this and run the
   # patcher have to run on Linux.
-  CHECK_DEPS: "requests packaging py_sip_xnu markdown markdown2"
+  CHECK_DEPS: "requests==2.34.2 packaging==26.4 py_sip_xnu==1.0.4 markdown==3.11.5 markdown2==2.5.6"
   BANDIT: "bandit==1.9.4"
   PYFLAKES: "pyflakes==4.0.1"
 
@@ -83,7 +83,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/in
@@ -159,21 +159,21 @@ jobs:
       contents: read
     steps:
       - &checkout-trusted
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
 
       - &checkout-updated
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           path: updated
           persist-credentials: false
 
       - &download-update
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/in
@@ -185,7 +185,7 @@ jobs:
         run: bash trusted/.github/scripts/apply_update.sh updated "$RUNNER_TEMP/in" "$BASE_SHA" "$ALLOWED"
 
       - &setup-python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -203,7 +203,7 @@ jobs:
             echo "::warning::The unmodified EFI builder could not build every Mac - see above"
 
       - name: Upload configs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: opencore-configs
           path: ${{ runner.temp }}/opencore-configs/
@@ -230,7 +230,7 @@ jobs:
       - *apply-update
       - *setup-python
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: opencore-configs
           path: ${{ runner.temp }}/opencore-configs
@@ -296,13 +296,13 @@ jobs:
       contents: read
     steps:
       # The scripts always come from here, never from the updated tree
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           path: updated
@@ -310,7 +310,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/in
@@ -320,7 +320,7 @@ jobs:
           ALLOWED: ${{ inputs.allowed }}
         run: bash trusted/.github/scripts/apply_update.sh updated "$RUNNER_TEMP/in" "$BASE_SHA" "$ALLOWED"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -407,13 +407,13 @@ jobs:
       UPSTREAM_HOLDER: Dortania
       UPSTREAM_REPO: dortania/OpenCore-Legacy-Patcher
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           path: updated
@@ -421,7 +421,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/in
@@ -448,7 +448,7 @@ jobs:
             echo "range=${UP}..HEAD" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
 
@@ -461,7 +461,7 @@ jobs:
 
       # Shares License Guard's OCR cache (read only), so only new or changed images are read again
       - name: Restore OCR cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/license-guard-art-cache.json
           key: license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py', 'trusted/.github/scripts/requirements.txt') }}-${{ github.run_id }}

@@ -7,8 +7,7 @@ on:
     types: [published]
 
 
-permissions:
-  contents: write
+permissions: {}
 
 # macOS runners are limited and GitHub has no job priority, so a pile of nightly builds
 # could keep a release build waiting for hours. Nightlies (push, manual run) therefore
@@ -49,7 +48,7 @@ jobs:
     steps:
       - name: Check the release's packages and their build provenance
         id: check
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           RELEASE_ID: ${{ github.event.release.id }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -143,14 +142,14 @@ jobs:
     outputs:
       cancelled: ${{ steps.cancel.outputs.cancelled }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
       - name: Cancel nightly builds and other macOS runs
         id: cancel
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const { makeRoom } = require('./.github/scripts/macos_runners.js');
@@ -200,14 +199,14 @@ jobs:
       NIGHTLY_BUILD_ARGS: ${{ github.event_name != 'release' && '--nightly-build' || '' }}
     steps: &build-steps
       - name: Checkout BridgePatcher
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Nothing here pushes; keep the write token out of .git/config
           persist-credentials: false
 
       # The exact version is pinned in .python-version and updated by update-python.yml
       - name: Set up Python 3.13
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version-file: .python-version
       
@@ -415,7 +414,7 @@ jobs:
       - name: Attest build provenance
         id: attest
         if: github.event_name == 'release'
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             ./dist/AutoPkg-Assets.pkg
@@ -436,7 +435,7 @@ jobs:
           ./dist/AutoPkg-Assets.pkg ./dist/BridgePatcher.pkg ./dist/BridgePatcher-Uninstaller.pkg
 
       - name: Upload AutoPkg Package to Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: AutoPkg-Assets.pkg
           path: ./dist/AutoPkg-Assets.pkg
@@ -444,7 +443,7 @@ jobs:
           overwrite: true
 
       - name: Upload Installation Package to Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: BridgePatcher.pkg
           path: ./dist/BridgePatcher.pkg
@@ -452,7 +451,7 @@ jobs:
           overwrite: true
 
       - name: Upload Uninstaller Package to Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: BridgePatcher-Uninstaller.pkg
           path: ./dist/BridgePatcher-Uninstaller.pkg
@@ -517,13 +516,13 @@ jobs:
       actions: write   # re-run workflow runs
       contents: read   # check out the script
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
       - name: Re-run cancelled runs
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           CANCELLED: ${{ needs.make-room.outputs.cancelled }}
         with:
@@ -547,7 +546,7 @@ jobs:
       issues: write   # comment on and close the reports
     steps:
       - name: Close open reports for this release
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           SKIPPED: ${{ needs.check-assets.outputs.complete }}
@@ -611,7 +610,7 @@ jobs:
       checks: read      # read their error messages
     steps:
       - name: Take down the release and report why
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           GATE_RESULT: ${{ needs.gate.result }}
           # arm64 built -> success; otherwise the x64 fallback's result, or the arm64 job's

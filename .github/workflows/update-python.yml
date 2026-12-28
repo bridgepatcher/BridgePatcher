@@ -72,7 +72,7 @@ jobs:
       update: ${{ steps.latest.outputs.update }}
       proposed: ${{ steps.open-pr.outputs.proposed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -118,13 +118,13 @@ jobs:
       # Release guard and PatcherSupportPkg lookups of Build-Project.command, see build-release.yml
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       # Installs the python.org framework build in /Library/Frameworks, which
       # .bridgepatcher-venv/bin/python3.13 points to
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.version }}
 
@@ -152,7 +152,7 @@ jobs:
           .bridgepatcher-venv/bin/python .github/scripts/update_python.py check \
             --role "$ROLE" --expected "$VERSION" --report "$RUNNER_TEMP/report/report.json" $APP_ARGS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: report-${{ matrix.role }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/report/report.json
@@ -164,11 +164,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: report-*
           path: ${{ runner.temp }}/reports
@@ -186,7 +186,7 @@ jobs:
           fi
           exit "${status:-0}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-update-summary
           path: ${{ runner.temp }}/out/summary.md
@@ -210,7 +210,7 @@ jobs:
       CURRENT: ${{ needs.detect.outputs.current }}
       LATEST: ${{ needs.detect.outputs.latest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The commit the checks ran on
           ref: ${{ github.sha }}
@@ -219,7 +219,7 @@ jobs:
       - name: Create a token for the bot app
         id: app-token
         if: env.HAS_APP == 'true'
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.UA_APP_ID }}
           private-key: ${{ secrets.UA_APP_PRIVATE_KEY }}
@@ -228,7 +228,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: env.UPDATE == 'true'
         with:
           name: python-update-summary
