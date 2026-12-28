@@ -2,8 +2,8 @@ name: Run BridgePatcher validation
 description: >-
   Runs BridgePatcher's --validate mode (EFI builds for every supported model and the example
   hardware dumps, ocvalidate on each config.plist, and the root patch file checks against
-  Universal-Binaries.dmg). Shared by validate.yml (bridgepatcher/BridgePatcher) and
-  validate-external.yml (forks), so both run exactly the same steps.
+  Universal-Binaries.dmg). Shared by validate.yml and test-update.yml, so both
+  run exactly the same steps.
   Expects the repository to be checked out already, with persist-credentials: false.
   Lists and explains the problems in the run summary, uploads the result as the artifact
   validate-result-<arch> for validate-report.yml and fails the job if validation failed or

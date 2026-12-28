@@ -1,6 +1,6 @@
 name: Report validation result
 
-# Opens an issue when "CI - Validation" or "CI - Validation (External)" fails, keeps it
+# Opens an issue when "CI - Validation" fails, keeps it
 # updated on every later run and closes it automatically once validation passes again.
 # The issue lists every problem found in the log and explains what it means for users and
 # where to fix it (.github/scripts/explain_validation.py), with the end of the log below.
@@ -30,7 +30,7 @@ name: Report validation result
 
 on:
   workflow_run:
-    workflows: ["CI - Validation", "CI - Validation (External)"]
+    workflows: ["CI - Validation"]
     types: [completed]
 
 permissions: {}

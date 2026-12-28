@@ -47,7 +47,7 @@ name: Update PatcherSupportPkg and patch sets
 # open bot PR is closed once main has nothing left to update.
 #
 # Before anything is pushed, test-update.yml tests the update: --validate on arm64 and
-# Intel (the same steps as validate.yml and validate-external.yml), the OpenCore check of
+# Intel (the same steps as validate.yml), the OpenCore check of
 # opencore-check.yml, the kext check of kext-check.yml and the other repository checks
 # (root patching, Python, Bandit, branding), the malware check (malware techniques,
 # ClamAV) and the license check of build-gate.yml (License Guard, license compliance, kext
