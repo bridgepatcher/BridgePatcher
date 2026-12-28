@@ -191,7 +191,7 @@ ANALYSIS & OPERATION OF WI-FI AND AUDIO ON MACOS TAHOE
    • In OpenCore EFI (Kernel -> Block): The native driver
      'com.apple.iokit.IOSkywalkFamily' is blocked.
    • In OpenCore EFI (Kernel -> Add): The following are injected:
-     - 'LegacyWiFiCompat.kext' (v1.0.0)
+     - 'LegacyWiFiCompat.kext' (v1.0.1)
      - 'IOSkywalkFamily.kext' (v1.2.1)
      - 'IO80211FamilyLegacy.kext' (v1.0.1)
      - 'AirPortBrcmNIC-Tahoe.kext' (v1.0.1, replaces the plugin
