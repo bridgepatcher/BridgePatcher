@@ -170,7 +170,7 @@ jobs:
       - name: Install Pillow and tesseract (OCR for attached images)
         if: (steps.check.outputs.ocr == 'true' && steps.collect.outputs.user == 'true') || steps.panic.outputs.photos == 'true'
         run: |
-          python -m pip install --disable-pip-version-check -q "pillow==11.3.0"
+          python -m pip install --disable-pip-version-check -q -c .github/scripts/requirements.txt pillow
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
           tesseract --version | head -1
@@ -245,7 +245,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 20
         run: |
-          python -m pip install --disable-pip-version-check -q "pillow==11.3.0"
+          python -m pip install --disable-pip-version-check -q -c .github/scripts/requirements.txt pillow
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
           python -I .github/scripts/panic_images.py --urls "$RUNNER_TEMP/panic-photos.json" --json "$RUNNER_TEMP/panic-images.json"

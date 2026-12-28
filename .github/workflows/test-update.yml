@@ -455,7 +455,7 @@ jobs:
       # Same tools as build-gate.yml (artwork and image text checks)
       - name: Install Pillow, OpenCV, lzfse and tesseract
         run: |
-          python -m pip install --disable-pip-version-check "pillow==11.3.0" "opencv-python-headless==4.11.0.86" "lzfse==0.4.2.post1"
+          python -m pip install --disable-pip-version-check -r trusted/.github/scripts/requirements.txt
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
 
@@ -464,9 +464,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/license-guard-art-cache.json
-          key: license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py') }}-${{ github.run_id }}
+          key: license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py', 'trusted/.github/scripts/requirements.txt') }}-${{ github.run_id }}
           restore-keys: |
-            license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py') }}-
+            license-guard-art-${{ hashFiles('trusted/.github/scripts/license_guard.py', 'trusted/.github/scripts/requirements.txt') }}-
 
       - name: License Guard full audit
         id: guard

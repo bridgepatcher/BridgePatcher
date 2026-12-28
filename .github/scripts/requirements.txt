@@ -1,0 +1,8 @@
+# Python packages for License Guard's image checks (license_guard.py) and the self-service bot's
+# image text check, which reads images attached to issues and only installs Pillow.
+# After raising a version, check that License Guard still finds the same: its findings can block
+# builds and delete releases. The image cache is keyed on this file, so everything is scanned again.
+pillow==13.0.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+lzfse==0.4.2.post1

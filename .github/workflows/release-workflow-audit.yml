@@ -93,7 +93,7 @@ jobs:
 
       - name: Install the checks' tools
         run: |
-          python -m pip install --disable-pip-version-check "pyyaml==6.0.2" "pillow==11.3.0" "opencv-python-headless==4.11.0.86" "lzfse==0.4.2.post1"
+          python -m pip install --disable-pip-version-check "pyyaml==6.0.2" -r checker/.github/scripts/requirements.txt
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng
           docker pull -q clamav/clamav:stable
@@ -103,9 +103,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/license-guard-art-cache.json
-          key: license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py') }}-${{ github.run_id }}
+          key: license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py', 'checker/.github/scripts/requirements.txt') }}-${{ github.run_id }}
           restore-keys: |
-            license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py') }}-
+            license-guard-art-${{ hashFiles('checker/.github/scripts/license_guard.py', 'checker/.github/scripts/requirements.txt') }}-
 
       - name: List releases
         env:
