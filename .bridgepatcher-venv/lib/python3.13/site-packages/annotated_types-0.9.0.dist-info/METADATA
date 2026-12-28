@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: annotated-types
-Version: 0.8.0
+Version: 0.9.0
 Summary: Reusable constraint types to use with typing.Annotated
 Project-URL: Homepage, https://github.com/annotated-types/annotated-types
 Project-URL: Source, https://github.com/annotated-types/annotated-types
@@ -17,14 +17,14 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Operating System :: Unix
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 
 # annotated-types
@@ -241,7 +241,9 @@ It expects a value that can be statically analyzed, as the main use case is for 
 
 It returns a `DocInfo` class with a single attribute `documentation` containing the value passed to `doc()`.
 
-This is the early adopter's alternative form of the [`typing-doc` proposal](https://github.com/tiangolo/fastapi/blob/typing-doc/typing_doc.md).
+`doc()` was the early adopter's form of the [`typing-doc` proposal (PEP 727)](https://peps.python.org/pep-0727/). PEP 727 was withdrawn, and `Doc` is now maintained in the [`annotated-doc`](https://github.com/fastapi/annotated-doc) package.
+
+We keep `doc()` and `DocInfo` for backward compatibility. For new code, use `annotated-doc`.
 
 ### Integrating downstream types with `GroupedMetadata`
 
@@ -249,10 +251,17 @@ Implementers may choose to provide a convenience wrapper that groups multiple pi
 This can help reduce verbosity and cognitive overhead for users.
 For example, an implementer like Pydantic might provide a `Field` or `Meta` type that accepts keyword arguments and transforms these into low-level metadata:
 
+Here, `Description` is a custom metadata type defined by the consuming library.
+
 ```python
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Iterator
-from annotated_types import GroupedMetadata, Ge
+
+from annotated_types import Ge, GroupedMetadata
+
+@dataclass
+class Description:
+    text: str
 
 @dataclass
 class Field(GroupedMetadata):
