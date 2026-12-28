@@ -15,7 +15,6 @@ name: Test an automated update
 #             Universal-Binaries.dmg. This runs the updated code, so the job can only read.
 #             If GitHub has no macOS 15 runner for it, it runs on the macOS 26 runner of the
 #             same architecture instead.
-#             validate-external.yml runs the same action for forks, so it adds nothing here.
 #   opencore  opencore-check.yml's check (check_opencore.py): which findings of the shipped
 #             ocvalidate on every built config can panic or stop a Mac from booting. The
 #             EFIs are built on Linux, ocvalidate runs on macOS. If GitHub has no arm64
