@@ -231,6 +231,7 @@ class Constants:
         self.coretrust_anchor_compatibility_version: str = "0.1.0"  # Minimum CoreTrustAnchor version required
         self.patchcraft_anchor_version:              str = "0.1.0"  # PatchCraftAnchor (codeless trust anchor for PatchCraft Root CA)
         self.patchcraft_anchor_id:                   str = "dev.patchcraft.root-ca"
+        self.kepler_fixup_version:                   str = "0.1.0"  # KeplerFixup
 
         ## Syncretic
         ## https://forums.macrumors.com/members/syncretic.1173816/
@@ -832,6 +833,10 @@ class Constants:
     @property
     def patchcraft_anchor_path(self):
         return self.payload_kexts_path / Path(f"Misc/PatchCraftAnchor-v{self.patchcraft_anchor_version}.zip")
+
+    @property
+    def kepler_fixup_path(self):
+        return self.payload_kexts_path / Path(f"Misc/KeplerFixup-v{self.kepler_fixup_version}-{self.kext_variant}.zip")
 
     @property
     def innie_path(self):
