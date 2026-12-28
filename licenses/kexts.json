@@ -83,6 +83,14 @@
             "source": "https://github.com/cdf/Innie"
         },
         {
+            "name": "KeplerFixup",
+            "kext": "KeplerFixup.kext",
+            "archives": ["payloads/Kexts/Misc/KeplerFixup-v*.zip"],
+            "license": "BSD-3-Clause",
+            "license_file": "licenses/CoreTrustAnchor.txt",
+            "source": "https://github.com/cook0001/LegacyMacKexts"
+        },
+        {
             "name": "Lilu",
             "kext": "Lilu.kext",
             "archives": ["payloads/Kexts/Acidanthera/Lilu-v*.zip"],

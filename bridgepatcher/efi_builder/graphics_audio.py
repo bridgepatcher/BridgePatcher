@@ -54,6 +54,7 @@ class BuildGraphicsAudio:
         self._firmware_handling()
         self._spoof_handling()
         self._ioaccel_workaround()
+        self._kepler_fixup_handling()
 
 
     def _graphics_handling(self) -> None:
@@ -685,3 +686,38 @@ class BuildGraphicsAudio:
             ]:
                 support.BuildSupport(self.model, self.constants, self.config).enable_kext("KDKlessWorkaround.kext", self.constants.kdkless_version, self.constants.kdkless_path)
                 return
+
+
+    def _has_kepler_gpu(self) -> bool:
+        """
+        Return True when this build targets an NVIDIA Kepler GPU using Apple's
+        GeForce / NVDAResman stack (skipped when NVIDIA Web Drivers are forced).
+        """
+        if self.constants.force_nv_web is True:
+            return False
+        if self.constants.metal_build is True and self.constants.imac_vendor == "Nvidia":
+            return True
+        if self.constants.nvidia_kepler_gop_injection is True:
+            return True
+        if not self.constants.custom_model:
+            if not self.computer or not self.computer.gpus:
+                return False
+            return any(
+                isinstance(gpu, device_probe.NVIDIA) and gpu.arch == device_probe.NVIDIA.Archs.Kepler
+                for gpu in self.computer.gpus
+            )
+        if self.model not in smbios_data.smbios_dictionary:
+            return False
+        return device_probe.NVIDIA.Archs.Kepler in smbios_data.smbios_dictionary[self.model].get("Stock GPUs", [])
+
+
+    def _kepler_fixup_handling(self) -> None:
+        """
+        Enable KeplerFixup.kext on Monterey+ (MinKernel 21.0.0) for NVIDIA Kepler GPUs.
+        """
+        if not self._has_kepler_gpu():
+            return
+
+        support.BuildSupport(self.model, self.constants, self.config).enable_kext(
+            "KeplerFixup.kext", self.constants.kepler_fixup_version, self.constants.kepler_fixup_path
+        )
