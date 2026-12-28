@@ -58,19 +58,6 @@ jobs:
             const { owner, repo } = context.repo;
             const PACKAGES = ['AutoPkg-Assets.pkg', 'BridgePatcher.pkg', 'BridgePatcher-Uninstaller.pkg'];
             const BUNDLE = 'BridgePatcher.pkg.sigstore.json';
-            const T2_EFIS = [
-              'BridgePatcher-T2-Recovery-EFI-MacBookAir8.1.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookAir8.2.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookAir9.1.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookPro15.1.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookPro15.2.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookPro15.3.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookPro15.4.zip',
-              'BridgePatcher-T2-Recovery-EFI-MacBookPro16.3.zip',
-              'BridgePatcher-T2-Recovery-EFI-Macmini8.1.zip',
-              'BridgePatcher-T2-Recovery-EFI-iMacPro1.1.zip',
-            ];
-            const T2_EFI_BUNDLE = 'BridgePatcher-T2-Recovery-EFIs.sigstore.json';
             const tag = process.env.RELEASE_TAG;
             const want = {
               workflow: '.github/workflows/build-release.yml',
@@ -99,12 +86,12 @@ jobs:
               const assets = await github.paginate(github.rest.repos.listReleaseAssets,
                 { owner, repo, release_id: Number(process.env.RELEASE_ID), per_page: 100 });
               const byName = new Map(assets.filter(a => a.state === 'uploaded').map(a => [a.name, a]));
-              const missing = [...PACKAGES, BUNDLE, ...T2_EFIS, T2_EFI_BUNDLE].filter(n => !byName.has(n));
+              const missing = [...PACKAGES, BUNDLE].filter(n => !byName.has(n));
               if (missing.length) { core.info(`Not on the release yet: ${missing.join(', ')}. Building.`); return; }
 
-              // Each package and T2 recovery EFI must have an attestation stored with GitHub for its exact
+              // Each package must have an attestation stored with GitHub for its exact
               // SHA-256, from this workflow, this tag and the commit the tag points to now.
-              for (const name of [...PACKAGES, ...T2_EFIS]) {
+              for (const name of PACKAGES) {
                 const digest = byName.get(name).digest;
                 if (!/^sha256:[0-9a-f]{64}$/.test(digest || '')) { core.info(`No SHA-256 for ${name}. Building.`); return; }
                 let atts = [];
@@ -127,23 +114,14 @@ jobs:
                 core.info(`${BUNDLE} doesn't match the packages on the release. Building.`);
                 return;
               }
-
-              // Same verification for the T2 recovery EFI attestation bundle.
-              const efiRes = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}',
-                { owner, repo, asset_id: byName.get(T2_EFI_BUNDLE).id, headers: { accept: 'application/octet-stream' } });
-              const efiSt = statement(JSON.parse(Buffer.from(efiRes.data).toString('utf8')));
-              if (!efiSt || !T2_EFIS.every(n => covers(efiSt, n, byName.get(n).digest))) {
-                core.info(`${T2_EFI_BUNDLE} doesn't match the T2 recovery EFIs on the release. Building.`);
-                return;
-              }
             } catch (e) {
               core.warning(`Couldn't check the release's packages, building: ${e.message}`);
               return;
             }
 
             core.setOutput('complete', 'true');
-            core.notice(`${tag} already has all packages and T2 recovery EFIs, built from ${want.commit.slice(0, 7)} by this workflow. Skipping the build.`);
-            await core.summary.addRaw(`### Build skipped\n\n${tag} already has ${[...PACKAGES, BUNDLE, T2_EFI_BUNDLE].map(n => '`' + n + '`').join(', ')} and all 10 T2 recovery EFIs, ` +
+            core.notice(`${tag} already has all packages, built from ${want.commit.slice(0, 7)} by this workflow. Skipping the build.`);
+            await core.summary.addRaw(`### Build skipped\n\n${tag} already has ${[...PACKAGES, BUNDLE].map(n => '`' + n + '`').join(', ')}, ` +
               `built by this workflow for this tag from ${want.commit}.`).write();
 
   # Release builds only: make room on the macOS runners. Every nightly build of this
@@ -429,11 +407,6 @@ jobs:
           --installer-signing-identity "$APPLICATION_SIGNING_IDENTITY"
           --notarization-apple-id "${NOTARIZATION_APPLE_ID:-}" --notarization-team-id "${NOTARIZATION_TEAM_ID:-}"
 
-      - name: Build T2 Recovery EFIs
-        run: >
-          source .bridgepatcher-venv/bin/activate && python3 -I ci_tooling/build_t2_backup_efis.py
-          --out-dir ./dist/t2-recovery-efis
-
       # Build provenance of the packages, checked by the in-app updater before it offers
       # or installs an update (bridgepatcher/support/attestation.py). Signed through
       # Sigstore with a certificate for this workflow run, this release's tag and the
@@ -449,14 +422,6 @@ jobs:
             ./dist/BridgePatcher.pkg
             ./dist/BridgePatcher-Uninstaller.pkg
 
-      - name: Attest T2 Recovery EFIs
-        id: attest-t2-efis
-        if: github.event_name == 'release'
-        uses: actions/attest@v4
-        with:
-          subject-path: |
-            ./dist/t2-recovery-efis/BridgePatcher-T2-Recovery-EFI-*.zip
-
       # The app refuses an update whose attestation doesn't verify, so check it here
       # with the app's own code first: if it fails, nothing is uploaded and the release
       # is taken down, instead of users being unable to update in-app.
@@ -464,16 +429,11 @@ jobs:
         if: github.event_name == 'release'
         env:
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          T2_EFI_ATTESTATION_BUNDLE: ${{ steps.attest-t2-efis.outputs.bundle-path }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -euo pipefail
-          .bridgepatcher-venv/bin/python3 -I .github/scripts/verify_attestation.py \
-            --bundle "$ATTESTATION_BUNDLE" --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" \
-            ./dist/AutoPkg-Assets.pkg ./dist/BridgePatcher.pkg ./dist/BridgePatcher-Uninstaller.pkg
-          .bridgepatcher-venv/bin/python3 -I .github/scripts/verify_attestation.py \
-            --bundle "$T2_EFI_ATTESTATION_BUNDLE" --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" \
-            ./dist/t2-recovery-efis/BridgePatcher-T2-Recovery-EFI-*.zip
+        run: >
+          .bridgepatcher-venv/bin/python3 -I .github/scripts/verify_attestation.py
+          --bundle "$ATTESTATION_BUNDLE" --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG"
+          ./dist/AutoPkg-Assets.pkg ./dist/BridgePatcher.pkg ./dist/BridgePatcher-Uninstaller.pkg
 
       - name: Upload AutoPkg Package to Artifacts
         uses: actions/upload-artifact@v4
@@ -499,14 +459,6 @@ jobs:
           # The arm64 attempt may have uploaded it before failing.
           overwrite: true
 
-      - name: Upload T2 Recovery EFIs to Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: T2-Recovery-EFIs
-          path: ./dist/t2-recovery-efis/
-          # The arm64 attempt may have uploaded it before failing.
-          overwrite: true
-
       - name: Upload packages to Release
         if: github.event_name == 'release'
         # Uses the preinstalled GitHub CLI instead of a third-party action,
@@ -516,20 +468,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          T2_EFI_ATTESTATION_BUNDLE: ${{ steps.attest-t2-efis.outputs.bundle-path }}
         run: |
           set -euo pipefail
           # The attestation covers all three packages. It goes next to the installer,
           # where the in-app updater looks for it.
           cp "$ATTESTATION_BUNDLE" ./dist/BridgePatcher.pkg.sigstore.json
-          cp "$T2_EFI_ATTESTATION_BUNDLE" ./dist/t2-recovery-efis/BridgePatcher-T2-Recovery-EFIs.sigstore.json
-
-          shopt -s nullglob
-          T2_EFI_ZIPS=(./dist/t2-recovery-efis/BridgePatcher-T2-Recovery-EFI-*.zip)
-          if [ "${#T2_EFI_ZIPS[@]}" -ne 10 ]; then
-            echo "::error::Expected 10 T2 Recovery EFI archives, found ${#T2_EFI_ZIPS[@]}."
-            exit 1
-          fi
 
           # --clobber: if an earlier attempt was taken down after uploading only some of the
           # packages, publishing the release again replaces them instead of failing.
@@ -538,8 +481,6 @@ jobs:
             ./dist/BridgePatcher.pkg \
             ./dist/BridgePatcher-Uninstaller.pkg \
             ./dist/BridgePatcher.pkg.sigstore.json \
-            "${T2_EFI_ZIPS[@]}" \
-            ./dist/t2-recovery-efis/BridgePatcher-T2-Recovery-EFIs.sigstore.json \
             --clobber \
             --repo "$GITHUB_REPOSITORY"
 

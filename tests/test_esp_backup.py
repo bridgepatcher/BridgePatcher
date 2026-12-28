@@ -3,7 +3,6 @@ import os
 import plistlib
 import sys
 import tempfile
-import time
 import types
 import unittest
 import zipfile
@@ -81,6 +80,7 @@ def _load_modules():
         fake_wx = types.ModuleType("wx")
         fake_wx.Frame = type("Frame", (), {})
         fake_wx.Dialog = type("Dialog", (), {})
+        fake_wx.Event = type("Event", (), {})
         sys.modules["wx"] = fake_wx
         injected_wx = True
 
@@ -100,18 +100,27 @@ def _make_constants(recovery: bool = False):
     return types.SimpleNamespace(recovery_status=recovery)
 
 
-def _populate_esp(mount_path: Path, *, model: str = "MacBookPro15,1", version: str = "4.0.0.2024000") -> None:
+def _populate_esp(
+    mount_path: Path,
+    *,
+    model: str = "MacBookPro15,1",
+    version: str = "4.0.0.2024000",
+    launcher_option: str = "Full",
+    write_flash: bool = True,
+) -> None:
     (mount_path / "EFI" / "OC" / "Kexts").mkdir(parents=True)
     (mount_path / "System" / "Library" / "CoreServices").mkdir(parents=True)
     cfg = {
         "#Revision": {"Original-Model": model, "Build-Version": f"{version} - 2026-12-27"},
+        "Misc": {"Boot": {"LauncherOption": launcher_option}},
         "NVRAM": {
+            "WriteFlash": write_flash,
             "Add": {
                 "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102": {
                     "BridgePatcher-Model": model,
                     "BridgePatcher-Version": version,
                 }
-            }
+            },
         },
     }
     (mount_path / "EFI" / "OC" / "config.plist").write_bytes(plistlib.dumps(cfg))
@@ -154,6 +163,7 @@ class TestAutomaticEspBackup(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertIn("BACKUP-INFO.txt", names)
                 self.assertIn("EFI/OC/config.plist", names)
+                self.assertIn("EFI/OC/config.original.plist", names)
                 self.assertIn("EFI/OC/OpenCore.efi", names)
                 self.assertIn("System/Library/CoreServices/boot.efi", names)
                 self.assertIn("boot.efi", names)
@@ -163,6 +173,59 @@ class TestAutomaticEspBackup(unittest.TestCase):
                 info = zf.read("BACKUP-INFO.txt").decode("utf-8")
                 self.assertIn("MacBookPro15.1", info)
                 self.assertIn("4.0.0.2024000", info)
+                self.assertIn("LauncherOption = Disabled", info)
+                self.assertIn("NVRAM -> Delete", info)
+
+                usb_cfg = plistlib.loads(zf.read("EFI/OC/config.plist"))
+                self.assertEqual(usb_cfg["Misc"]["Boot"]["LauncherOption"], "Disabled")
+                self.assertIs(usb_cfg["NVRAM"]["WriteFlash"], False)
+
+                orig_cfg = plistlib.loads(zf.read("EFI/OC/config.original.plist"))
+                self.assertEqual(orig_cfg["Misc"]["Boot"]["LauncherOption"], "Full")
+                self.assertIs(orig_cfg["NVRAM"]["WriteFlash"], True)
+                self.assertEqual(zf.read("EFI/OC/config.original.plist"), (esp / "EFI" / "OC" / "config.plist").read_bytes())
+
+    def test_unparseable_config_archived_verbatim_with_manual_usb_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            esp = root / "esp"
+            backup_dir = root / "backups"
+            backup_dir.mkdir()
+            _populate_esp(esp)
+            corrupt = b"<plist><not-valid-xml"
+            (esp / "EFI" / "OC" / "config.plist").write_bytes(corrupt)
+
+            installer = self.install_mod.tui_disk_installation(_make_constants())
+            with mock.patch.object(installer, "_resolve_efi_backup_directory", return_value=backup_dir):
+                backup_path = installer._backup_existing_esp(esp, "disk0s1")
+
+            self.assertIsNotNone(backup_path)
+            with zipfile.ZipFile(backup_path) as zf:
+                names = set(zf.namelist())
+                self.assertIn("EFI/OC/config.plist", names)
+                self.assertNotIn("EFI/OC/config.original.plist", names)
+                self.assertEqual(zf.read("EFI/OC/config.plist"), corrupt)
+                info = zf.read("BACKUP-INFO.txt").decode("utf-8")
+                self.assertIn("Manual adjustment required before booting from USB", info)
+
+    def test_re_backing_up_esp_with_existing_config_original_avoids_duplicate_zip_members(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            esp = root / "esp"
+            backup_dir = root / "backups"
+            backup_dir.mkdir()
+            _populate_esp(esp, launcher_option="Full", write_flash=True)
+            (esp / "EFI" / "OC" / "config.original.plist").write_bytes(b"stale-original")
+
+            installer = self.install_mod.tui_disk_installation(_make_constants())
+            with mock.patch.object(installer, "_resolve_efi_backup_directory", return_value=backup_dir):
+                backup_path = installer._backup_existing_esp(esp, "disk0s1")
+
+            self.assertIsNotNone(backup_path)
+            with zipfile.ZipFile(backup_path) as zf:
+                namelist = zf.namelist()
+                self.assertEqual(len(namelist), len(set(namelist)))
+                self.assertEqual(zf.read("EFI/OC/config.original.plist"), (esp / "EFI" / "OC" / "config.plist").read_bytes())
 
     def test_returns_none_when_no_existing_oc_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -197,6 +260,82 @@ class TestAutomaticEspBackup(unittest.TestCase):
             self.assertNotIn(created[1].name, remaining)
             self.assertIn(created[-1].name, remaining)
             self.assertTrue(unrelated.exists())
+
+    def test_pruning_preserves_older_working_version_across_repeated_broken_reinstalls_and_other_disks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup_dir = Path(tmp)
+            # Older working beta 21 on disk0s1
+            working = backup_dir / "EFI-Backup_disk0s1_MacBookPro15.1_v4.0.0.2021000_2026-12-25_10-00-00.zip"
+            working.write_bytes(b"PK")
+            os.utime(working, (1700000000, 1700000000))
+
+            # 6 repeated reinstalls of broken beta 23 on disk0s1
+            broken = []
+            for idx in range(6):
+                p = backup_dir / f"EFI-Backup_disk0s1_MacBookPro15.1_v4.0.0.2023000_2026-12-27_10-00-0{idx}.zip"
+                p.write_bytes(b"PK")
+                mtime = 1700001000 + idx * 10
+                os.utime(p, (mtime, mtime))
+                broken.append(p)
+
+            # Separate USB disk backups should not evict internal disk0s1 backups
+            usb_backups = []
+            for idx in range(4):
+                p = backup_dir / f"EFI-Backup_disk4s1_MacBookPro15.1_v4.0.0.2024000_2026-12-27_11-00-0{idx}.zip"
+                p.write_bytes(b"PK")
+                mtime = 1700002000 + idx * 10
+                os.utime(p, (mtime, mtime))
+                usb_backups.append(p)
+
+            self.install_mod._prune_old_efi_backups(backup_dir, keep=5, max_total=15)
+            disk0_remaining = sorted(p.name for p in backup_dir.glob("EFI-Backup_disk0s1_*.zip"))
+            disk4_remaining = sorted(p.name for p in backup_dir.glob("EFI-Backup_disk4s1_*.zip"))
+
+            self.assertEqual(len(disk0_remaining), 5)
+            self.assertIn(working.name, disk0_remaining)
+            self.assertNotIn(broken[0].name, disk0_remaining)
+            self.assertNotIn(broken[1].name, disk0_remaining)
+            self.assertIn(broken[-1].name, disk0_remaining)
+            self.assertEqual(len(disk4_remaining), 4)
+
+    def test_pruning_enforces_max_total_across_multiple_disks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            backup_dir = Path(tmp)
+            for disk_idx in range(4):
+                for copy_idx in range(3):
+                    p = backup_dir / f"EFI-Backup_disk{disk_idx}s1_Macmini8.1_v4.0.0.2024000_2026-12-27_10-0{disk_idx}-0{copy_idx}.zip"
+                    p.write_bytes(b"PK")
+                    mtime = 1700000000 + disk_idx * 100 + copy_idx * 10
+                    os.utime(p, (mtime, mtime))
+
+            self.install_mod._prune_old_efi_backups(backup_dir, keep=5, max_total=6)
+            remaining = sorted(p.name for p in backup_dir.glob("EFI-Backup_*.zip"))
+            self.assertEqual(len(remaining), 6)
+            # Every disk keeps at least its newest representative before duplicates fill the remaining 2 slots.
+            for disk_idx in range(4):
+                self.assertTrue(any(name.startswith(f"EFI-Backup_disk{disk_idx}s1_") for name in remaining))
+
+    def test_aborts_backup_when_subdirectory_is_unreadable(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses chmod 0o000 directory permissions")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            esp = root / "esp"
+            backup_dir = root / "backups"
+            backup_dir.mkdir()
+            _populate_esp(esp)
+            locked_dir = esp / "EFI" / "OC" / "Kexts" / "Unreadable.kext"
+            locked_dir.mkdir()
+            (locked_dir / "Info.plist").write_bytes(b"plist")
+            locked_dir.chmod(0o000)
+            try:
+                installer = self.install_mod.tui_disk_installation(_make_constants())
+                with mock.patch.object(installer, "_resolve_efi_backup_directory", return_value=backup_dir):
+                    result = installer._backup_existing_esp(esp, "disk0s1")
+                self.assertIsNone(result)
+                self.assertEqual(list(backup_dir.iterdir()), [])
+            finally:
+                locked_dir.chmod(0o700)
 
     def test_skips_backup_when_size_exceeds_safety_cap(self):
         with tempfile.TemporaryDirectory() as tmp:

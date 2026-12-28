@@ -34,9 +34,16 @@ _LEGACY_NVRAM_PREFIX: str = getattr(constants, "LEGACY_NVRAM_PREFIX", "OCLP-")  
 EFI_BACKUP_DIRECTORY: Path = Path(f"~/Library/Application Support/albert-mueller/{_APP_NAME}/EFI-Backups")
 EFI_BACKUP_PREFIX: str = "EFI-Backup_"
 EFI_BACKUP_KEEP_COUNT: int = 5
+EFI_BACKUP_MAX_TOTAL: int = 15
 EFI_BACKUP_MAX_BYTES: int = 128 * 1024 * 1024  # 128 MB safety cap
 _BACKUP_PLIST_MAX_BYTES: int = 1024 * 1024
 _ESP_BACKUP_TARGETS: tuple = ("EFI/OC", "System", "boot.efi", "BridgeVersion.bin")
+_BACKUP_CONFIG_ARCNAME: str = "EFI/OC/config.plist"
+_BACKUP_ORIGINAL_CONFIG_ARCNAME: str = "EFI/OC/config.original.plist"
+_EFI_BACKUP_NAME_RE = re.compile(
+    r"^EFI-Backup_(?P<disk>[^_]+)_(?P<model>.+?)_v(?P<version>.+?)"
+    r"_(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:_\d+)?|[^_]+)\.zip$"
+)
 
 
 # GPT partition type GUID of the EFI System Partition (diskutil may report either the name or the GUID)
@@ -207,9 +214,86 @@ def _read_existing_esp_metadata(mount_path: Path) -> tuple[str, str]:
     )
 
 
-def _prune_old_efi_backups(backup_dir: Path, keep: int = EFI_BACKUP_KEEP_COUNT) -> None:
+def _make_usb_safe_config_bytes(raw_bytes: bytes) -> Optional[bytes]:
     """
-    Keep only the newest 'keep' regular EFI-Backup_*.zip archives in backup_dir.
+    Return a copy of an OpenCore config.plist adjusted for safe USB recovery:
+      - Misc -> Boot -> LauncherOption = "Disabled"
+      - NVRAM -> WriteFlash = False
+
+    Returns None if the plist cannot be parsed or expected sections are not dicts.
+    """
+    if len(raw_bytes) > _BACKUP_PLIST_MAX_BYTES:
+        return None
+    try:
+        cfg = plistlib.loads(raw_bytes)
+    except Exception:
+        return None
+    if not isinstance(cfg, dict):
+        return None
+
+    nvram = cfg.get("NVRAM")
+    if nvram is None:
+        nvram = {}
+        cfg["NVRAM"] = nvram
+    elif not isinstance(nvram, dict):
+        return None
+    nvram["WriteFlash"] = False
+
+    misc = cfg.get("Misc")
+    if misc is None:
+        misc = {}
+        cfg["Misc"] = misc
+    elif not isinstance(misc, dict):
+        return None
+
+    boot = misc.get("Boot")
+    if boot is None:
+        boot = {}
+        misc["Boot"] = boot
+    elif not isinstance(boot, dict):
+        return None
+    boot["LauncherOption"] = "Disabled"
+
+    try:
+        return plistlib.dumps(cfg, sort_keys=True)
+    except Exception:
+        return None
+
+
+def _parse_backup_filename(name: str) -> tuple[str, str, str]:
+    match = _EFI_BACKUP_NAME_RE.match(name)
+    if match:
+        return match.group("disk"), match.group("model"), match.group("version")
+    return "_other", "", name
+
+
+def _select_backups_to_keep(items: list[tuple], limit: int, key_fn) -> list[tuple]:
+    """
+    Keep up to 'limit' newest backups, prioritizing one representative per distinct
+    key_fn(item) before filling remaining slots with newer duplicates.
+    """
+    representatives = []
+    duplicates = []
+    seen = set()
+    for item in items:
+        key = key_fn(item)
+        if key not in seen:
+            seen.add(key)
+            representatives.append(item)
+        else:
+            duplicates.append(item)
+    return representatives[:limit] + duplicates[: max(0, limit - len(representatives))]
+
+
+def _prune_old_efi_backups(
+    backup_dir: Path,
+    keep: int = EFI_BACKUP_KEEP_COUNT,
+    max_total: int = EFI_BACKUP_MAX_TOTAL,
+) -> None:
+    """
+    Keep up to 'keep' regular EFI-Backup_*.zip archives per target disk (bounded by
+    'max_total' overall), pruning older duplicate (model, version) archives before
+    evicting the sole remaining backup of an earlier working version.
     """
     if keep < 1 or not backup_dir.is_dir():
         return
@@ -227,9 +311,29 @@ def _prune_old_efi_backups(backup_dir: Path, keep: int = EFI_BACKUP_KEEP_COUNT) 
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
-        backups.append((st.st_mtime, entry.name, entry))
-    backups.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    for _, _, old_path in backups[keep:]:
+        disk, model, version = _parse_backup_filename(entry.name)
+        backups.append((st.st_mtime, entry.name, entry, disk, model, version))
+
+    by_disk: dict[str, list[tuple]] = {}
+    for item in backups:
+        by_disk.setdefault(item[3], []).append(item)
+
+    survivors: list[tuple] = []
+    for disk_items in by_disk.values():
+        disk_items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        survivors.extend(_select_backups_to_keep(disk_items, keep, lambda item: (item[4], item[5])))
+
+    if max_total > 0:
+        effective_max_total = max(keep, max_total)
+        if len(survivors) > effective_max_total:
+            survivors.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            survivors = _select_backups_to_keep(survivors, effective_max_total, lambda item: (item[3], item[4], item[5]))
+
+    keep_paths = {item[2] for item in survivors}
+    for item in backups:
+        old_path = item[2]
+        if old_path in keep_paths:
+            continue
         try:
             old_path.unlink(missing_ok=True)
         except OSError as exc:
@@ -580,12 +684,20 @@ class tui_disk_installation:
 
         files_to_archive: list[tuple[Path, str]] = []
         total_bytes = 0
+        walk_errors: list[OSError] = []
+
+        def _on_walk_error(exc: OSError) -> None:
+            walk_errors.append(exc)
+
         for rel_target in _ESP_BACKUP_TARGETS:
             target = mount_path / rel_target
             try:
                 st = os.lstat(target)
-            except OSError:
+            except FileNotFoundError:
                 continue
+            except OSError as exc:
+                logging.warning(f"Skipping automatic EFI backup: could not read {rel_target}: {exc}")
+                return None
             if stat.S_ISLNK(st.st_mode):
                 logging.warning(f"Skipping symlink on ESP during backup: {rel_target}")
                 continue
@@ -596,23 +708,34 @@ class tui_disk_installation:
                     return None
                 files_to_archive.append((target, rel_target))
             elif stat.S_ISDIR(st.st_mode):
-                for root, dirs, files in os.walk(target, followlinks=False):
+                for root, dirs, files in os.walk(target, followlinks=False, onerror=_on_walk_error):
+                    if walk_errors:
+                        logging.warning(f"Skipping automatic EFI backup: unreadable directory during scan: {walk_errors[0]}")
+                        return None
                     root_path = Path(root)
                     safe_dirs = []
                     for d in sorted(dirs):
                         d_path = root_path / d
                         try:
                             d_st = os.lstat(d_path)
-                        except OSError:
+                        except OSError as exc:
+                            logging.warning(f"Skipping automatic EFI backup: could not stat directory {d_path}: {exc}")
+                            return None
+                        if stat.S_ISLNK(d_st.st_mode):
+                            logging.warning(f"Skipping symlink directory on ESP during backup: {d_path.relative_to(mount_path).as_posix()}")
                             continue
-                        if stat.S_ISDIR(d_st.st_mode) and not stat.S_ISLNK(d_st.st_mode):
+                        if stat.S_ISDIR(d_st.st_mode):
                             safe_dirs.append(d)
                     dirs[:] = safe_dirs
                     for fname in sorted(files):
                         f_path = root_path / fname
                         try:
                             f_st = os.lstat(f_path)
-                        except OSError:
+                        except OSError as exc:
+                            logging.warning(f"Skipping automatic EFI backup: could not stat file {f_path}: {exc}")
+                            return None
+                        if stat.S_ISLNK(f_st.st_mode):
+                            logging.warning(f"Skipping symlink on ESP during backup: {f_path.relative_to(mount_path).as_posix()}")
                             continue
                         if not stat.S_ISREG(f_st.st_mode):
                             continue
@@ -621,12 +744,59 @@ class tui_disk_installation:
                             logging.warning(f"Skipping automatic EFI backup: existing files exceed {EFI_BACKUP_MAX_BYTES // (1024 * 1024)} MB limit")
                             return None
                         files_to_archive.append((f_path, f_path.relative_to(mount_path).as_posix()))
+                if walk_errors:
+                    logging.warning(f"Skipping automatic EFI backup: unreadable directory during scan: {walk_errors[0]}")
+                    return None
 
         if not files_to_archive:
             return None
 
         tmp_path: Optional[Path] = None
         try:
+            config_src = next((src for src, arc in files_to_archive if arc == _BACKUP_CONFIG_ARCNAME), None)
+            original_config_bytes: Optional[bytes] = None
+            usb_safe_config_bytes: Optional[bytes] = None
+            if config_src is not None:
+                original_config_bytes = config_src.read_bytes()
+                usb_safe_config_bytes = _make_usb_safe_config_bytes(original_config_bytes)
+                if usb_safe_config_bytes is not None and total_bytes + len(usb_safe_config_bytes) > EFI_BACKUP_MAX_BYTES:
+                    logging.warning(f"Skipping automatic EFI backup: existing files exceed {EFI_BACKUP_MAX_BYTES // (1024 * 1024)} MB limit")
+                    return None
+
+            usb_safe_rewritten = usb_safe_config_bytes is not None
+            if usb_safe_rewritten:
+                usb_note = (
+                    "USB recovery safety:\n"
+                    "  EFI/OC/config.plist in this archive has been adjusted with\n"
+                    "  Misc -> Boot -> LauncherOption = Disabled and NVRAM -> WriteFlash = false\n"
+                    "  so booting it from a USB drive will not register the USB drive as the\n"
+                    "  top firmware boot entry and will not persist NVRAM -> Add entries to\n"
+                    "  flash (NVRAM -> Delete entries still clear listed variables on boot).\n"
+                    "  The unmodified original config is preserved as EFI/OC/config.original.plist.\n\n"
+                    "How to boot from a FAT32 USB drive for recovery:\n"
+                    "  1. Extract this archive.\n"
+                    "  2. Copy EFI and System (plus boot.efi and BridgeVersion.bin if present)\n"
+                    "     to the root of a FAT32 USB flash drive.\n"
+                    "  3. Hold Option (Alt) at startup and choose EFI Boot for the USB drive.\n"
+                    "  4. Once booted back into macOS, rebuild and reinstall OpenCore onto your\n"
+                    "     internal EFI partition with BridgePatcher.\n\n"
+                    "How to restore directly to your internal EFI partition:\n"
+                    "  Copy EFI and System (plus boot.efi and BridgeVersion.bin if present) back\n"
+                    "  onto the mounted internal EFI partition. The archived EFI/OC/config.plist\n"
+                    "  boots normally; rename EFI/OC/config.original.plist to EFI/OC/config.plist\n"
+                    "  only if you also want the original LauncherOption and WriteFlash values.\n"
+                )
+            else:
+                usb_note = (
+                    "WARNING - Manual adjustment required before booting from USB:\n"
+                    "  EFI/OC/config.plist could not be parsed automatically and was archived\n"
+                    "  verbatim. Before booting this backup from a USB drive, edit\n"
+                    "  EFI/OC/config.plist to set Misc -> Boot -> LauncherOption to Disabled and\n"
+                    "  NVRAM -> WriteFlash to false (otherwise OpenCore may register the USB\n"
+                    "  drive as the primary boot entry and write added NVRAM variables to flash),\n"
+                    "  or restore the files directly back onto the original internal EFI partition.\n"
+                )
+
             fd, tmp_name = tempfile.mkstemp(prefix=".EFI-Backup-", suffix=".tmp", dir=str(backup_dir))
             os.close(fd)
             tmp_path = Path(tmp_name)
@@ -638,15 +808,18 @@ class tui_disk_installation:
                     f"Source partition: {full_disk_identifier}\n"
                     f"Detected model:   {model_token}\n"
                     f"Detected version: {version_token}\n\n"
-                    f"How to restore onto a FAT32 USB drive for recovery:\n"
-                    f"  1. Extract this archive.\n"
-                    f"  2. Copy EFI and System (plus boot.efi and BridgeVersion.bin if present)\n"
-                    f"     to the root of a FAT32 USB flash drive.\n"
-                    f"  3. Hold Option (Alt) at startup and choose EFI Boot for the USB drive.\n"
+                    f"{usb_note}"
                 )
                 zf.writestr("BACKUP-INFO.txt", info_text)
                 for src_path, arcname in files_to_archive:
-                    zf.write(src_path, arcname)
+                    if usb_safe_rewritten and arcname == _BACKUP_CONFIG_ARCNAME:
+                        zf.writestr(_BACKUP_CONFIG_ARCNAME, usb_safe_config_bytes)
+                        zf.writestr(_BACKUP_ORIGINAL_CONFIG_ARCNAME, original_config_bytes)
+                    elif usb_safe_rewritten and arcname == _BACKUP_ORIGINAL_CONFIG_ARCNAME:
+                        # Replaced with the active config.plist snapshot above to avoid duplicate ZIP members.
+                        continue
+                    else:
+                        zf.write(src_path, arcname)
             os.chmod(tmp_path, 0o600)
             os.replace(tmp_path, backup_path)
             tmp_path = None
