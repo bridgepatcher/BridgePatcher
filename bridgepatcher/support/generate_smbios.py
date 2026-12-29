@@ -110,6 +110,9 @@ def find_board_off_model(model):
 def check_firewire(model):
     # MacBooks never supported FireWire
     # Pre-Thunderbolt MacBook Airs as well
+    # T2 Macs are only supported on macOS Tahoe, which dropped FireWire
+    if utilities.is_t2_mac(model):
+        return False
     if model.startswith("MacBookPro"):
         return True
     elif model.startswith("MacBookAir"):
