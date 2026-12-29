@@ -139,6 +139,7 @@ class GeneratePackage:
         else:
             _welcome += "\n\nWhen you click Install, this package checks its own SHA256 checksum against the ones published on the official release. If a Wi-Fi login page answers instead, the installer offers to open it in your browser and checks again once you're signed in. If the checksum doesn't match, or can't be checked, a warning appears and you can cancel the installation. You can also check it yourself in Terminal with `shasum -a 256` and compare it with SHA256SUMS on the release page."
         _welcome += "\n\nThe installer also checks whether a newer version of BridgePatcher is available. If there is one with a valid SHA256 checksum and build attestation, it recommends installing the newer version instead, and you can open its release page, install this version anyway or cancel."
+        _welcome += "\n\nIf BridgePatcher is open, you are asked whether to quit it or cancel the installation."
         _welcome += f"\n\nFor more information on BridgePatcher usage, see our [documentation]({constants.Constants().guide_link}) and [GitHub repository]({constants.Constants().repo_link})."
         _welcome += "\n\nA copy of LICENSE.txt, including the upstream BSD 4-Clause terms and the additional terms for this fork, is included in the application and can be found in the Settings Tab."
         _welcome += "\n\n"
