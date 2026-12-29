@@ -71,9 +71,57 @@ class TestOpenVerifiedUninstaller(unittest.TestCase):
                     self._open(**values)
                 self.launch.assert_not_called()
 
+    def test_missing_uninstaller_is_told_apart(self) -> None:
+        """Only a 404 asks to update first, not a failed download or verification"""
+        with self.assertRaises(uninstaller.UninstallerNotAvailableError):
+            self._open(status=updates._FETCH_ABSENT)
+        for values in ({"status": updates._FETCH_UNREACHABLE}, {"published": (None, "no checksum")}, {"attested": (False, "not attested")}):
+            with self.subTest(values):
+                with self.assertRaises(uninstaller.UninstallerError) as raised:
+                    self._open(**values)
+                self.assertNotIsInstance(raised.exception, uninstaller.UninstallerNotAvailableError)
+
     def test_cancelled_administrator_prompt(self) -> None:
         self.assertFalse(self._open(stage_error="User canceled the request"))
         self.launch.assert_not_called()
+
+
+class TestFindUpdate(unittest.TestCase):
+    """The installed version has no uninstaller on GitHub"""
+
+    def _find(self, update: dict | None = None, last_error: str | None = None, unsupported: dict | None = None, error: Exception | None = None, prereleases: bool = True) -> tuple[str, str]:
+        checker = mock.Mock(last_error=last_error, unsupported_version=unsupported)
+        checker.check_binary_updates.side_effect = error
+        checker.check_binary_updates.return_value = update
+        with mock.patch.object(updates, "CheckBinaryUpdates", return_value=checker), \
+             mock.patch.object(updates, "unsupported_version_message", return_value="unsupported"), \
+             mock.patch.object(uninstaller.global_settings, "GlobalEnviromentSettings") as settings:
+            settings.return_value.read_property.return_value = prereleases
+            result = uninstaller.find_update(CONSTANTS)
+        # Ignores a snooze: the user is waiting for an answer
+        checker.check_binary_updates.assert_called_once_with(manual=True)
+        return result
+
+    def test_update_offered(self) -> None:
+        self.assertEqual(self._find({"Version": "1.2.4"}), ("1.2.4", ""))
+        self.assertEqual(self._find({"Version": "1.0.0", "ChannelSwitch": True}), ("1.0.0", ""))
+
+    def test_no_update_offered(self) -> None:
+        self.assertEqual(self._find(), ("", ""))
+        self.assertEqual(self._find({"Version": "1.2.3"}), ("", ""))
+        self.assertEqual(self._find({"Version": "1.0.0"}), ("", ""))
+
+    def test_prerelease_hint(self) -> None:
+        self.assertIn("Include pre-releases", self._find(prereleases=False)[1])
+        self.assertEqual(self._find({"Version": "1.2.4"}, prereleases=False), ("1.2.4", ""))
+        self.assertEqual(self._find(last_error="offline", prereleases=False), ("", "offline"))
+
+    def test_reason(self) -> None:
+        self.assertEqual(self._find(last_error="offline"), ("", "offline"))
+        self.assertEqual(self._find(last_error="no package", unsupported={"Version": "2"}), ("", "unsupported"))
+        version, reason = self._find(error=ValueError("bad JSON"))
+        self.assertEqual(version, "")
+        self.assertIn("bad JSON", reason)
 
 
 class TestVerifyCommand(unittest.TestCase):

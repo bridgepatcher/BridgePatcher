@@ -742,7 +742,9 @@ Hardware Information:
         # Previously this looked for 'self.update_button', which never existed -
         # '_generate_elements()' only kept its buttons as locals, so the lookup
         # always returned None and the progress feedback silently did nothing.
-        button = self._buttons.get("Check for updates")
+        # A button that was destroyed with the dialog is False: on_uninstall() can get here
+        # after Settings was closed.
+        button = self._buttons.get("Check for updates") or None
         original_label = button.GetLabel() if button is not None else None
         if button is not None:
             button.SetLabel("Checking...")
@@ -905,6 +907,8 @@ Hardware Information:
         Downloads and verifies the uninstaller of this version (support/uninstaller.py),
         opens it in the macOS Installer and quits the app. Runs on a worker thread so
         the download cannot freeze the GUI.
+
+        If GitHub has no uninstaller for this version (anymore), offers to update first.
         """
         dlg = wx.MessageDialog(
             self.frame_modal,
@@ -929,7 +933,7 @@ Hardware Information:
         button.SetLabel("Verifying...")
         button.Disable()
 
-        def _finish(opened: bool, error: str) -> None:
+        def _finish(opened: bool, error: str, update_version: str) -> None:
             if opened:
                 gui_support.quit_app()
                 return
@@ -938,7 +942,9 @@ Hardware Information:
             if button:
                 button.SetLabel(original_label)
                 button.Enable()
-            if error:
+            if update_version:
+                self._ask_to_update_before_uninstalling(update_version)
+            elif error:
                 wx.MessageDialog(
                     self.frame_modal if self.frame_modal else None,
                     f"BridgePatcher was not uninstalled.\n\n{error}",
@@ -947,9 +953,13 @@ Hardware Information:
                 ).ShowModal()
 
         def _run() -> None:
-            opened, error = False, ""
+            opened, error, update_version = False, "", ""
             try:
                 opened = uninstaller.open_verified_uninstaller(self.constants)
+            except uninstaller.UninstallerNotAvailableError as e:
+                logging.error(f"Uninstaller not opened: {e}")
+                update_version, reason = uninstaller.find_update(self.constants)
+                error = f"{e}\n\n{reason}" if reason else str(e)
             except uninstaller.UninstallerError as e:
                 logging.error(f"Uninstaller not opened: {e}")
                 error = str(e)
@@ -957,9 +967,32 @@ Hardware Information:
                 logging.exception("Uninstaller not opened")
                 error = f"An unexpected error occurred: {e}"
             if not gui_support.is_app_exiting():
-                wx.CallAfter(_finish, opened, error)
+                wx.CallAfter(_finish, opened, error, update_version)
 
         threading.Thread(target=_run, daemon=True).start()
+
+
+    def _ask_to_update_before_uninstalling(self, update_version: str) -> None:
+        """
+        The installed version's uninstaller isn't on GitHub: offer the update, which goes
+        through the same window as "Check for updates"
+        """
+        dlg = wx.MessageDialog(
+            self.frame_modal if self.frame_modal else None,
+            (
+                "Update BridgePatcher before uninstalling?\n\n"
+                f"The uninstaller of your version ({self.constants.patcher_version_label}) isn't available on GitHub, "
+                "so BridgePatcher can't be uninstalled with it.\n\n"
+                f"Update to {update_version} first, then open Settings and click \"Uninstall BridgePatcher...\" again."
+            ),
+            "Update Required to Uninstall",
+            wx.YES_NO | wx.ICON_WARNING,
+        )
+        dlg.SetYesNoLabels("Update...", "Cancel")
+        response = dlg.ShowModal()
+        dlg.Destroy()
+        if response == wx.ID_YES:
+            self.on_check_for_updates()
 
 
     def _toggle_automatic_update_setting(self, variable: str, value: bool, constants_variable: str = None) -> None:
