@@ -489,7 +489,7 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self.snooze_updates,
                 },
-            }
+            },
             "Statistics": {
                 "Statistics": {
                     "type": "title",
