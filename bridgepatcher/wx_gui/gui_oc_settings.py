@@ -601,6 +601,8 @@ class OCSettingsFrame(wx.Frame):
                         "Only disable if your host lacks",
                         "a GOP ROM.",
                     ],
+                    # T2 Macs don't get AppleALC, except the Mac Pro (2019), see BuildGraphicsAudio._audio_handling()
+                    "condition": not target_is_t2_mac or (self.constants.custom_model or self.constants.computer.real_model) == "MacPro7,1"
                 },
                 # Only listed when building for an iMac (2019): it does nothing on other Macs
                 **({
