@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
 import subprocess
 import tempfile
 import types
@@ -13,6 +15,7 @@ from unittest import mock
 
 from bridgepatcher import constants
 from bridgepatcher.support import uninstaller, updates
+from ci_tooling.build_modules import package_scripts
 
 PACKAGE   = b"uninstaller"
 SHA256    = hashlib.sha256(PACKAGE).hexdigest()
@@ -143,6 +146,73 @@ class TestVerifyCommand(unittest.TestCase):
             with self.subTest(values):
                 self.assertEqual(self._verify(**values), 1)
                 self.printed.assert_called_once()
+
+
+@unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+class TestUninstallScriptResult(unittest.TestCase):
+    """The uninstaller's script only succeeds if it uninstalled something"""
+
+    USER_FILE = f"Users/someone/{package_scripts.USER_FILES[0]}"
+
+    def _uninstall(self, *files: str, undeletable: str = "") -> subprocess.CompletedProcess:
+        """
+        Run the script on a temporary folder instead of a disk, without checking the package
+        """
+        script = package_scripts.GenerateScripts().uninstall()
+        self.assertIn("\n_verifyPackage || exit 1\n", script)
+        script = script.replace("\n_verifyPackage || exit 1\n", "\n")
+        with tempfile.TemporaryDirectory() as directory:
+            volume = Path(directory, "volume")
+            volume.mkdir()
+            # Neither root nor a second user is needed: every home belongs to user 501,
+            # and rm fails for paths that contain 'undeletable'
+            tools = {
+                "/usr/bin/stat": "echo 501",
+                "/usr/bin/sudo": 'shift 2; exec "$@"',
+                "/bin/rm": f'case "$*" in *"{undeletable or "/nothing/"}"*) exit 1;; esac; exec rm "$@"',
+            }
+            for path, body in tools.items():
+                tool = Path(directory, Path(path).name)
+                tool.write_text(f"#!/bin/sh\n{body}\n")
+                tool.chmod(0o755)
+                script = script.replace(f"{path} ", f"{tool} ")
+            for file in files:
+                (volume / file).parent.mkdir(parents=True, exist_ok=True)
+                (volume / file).touch()
+            script_path = Path(directory, "preinstall")
+            script_path.write_text(script, encoding="utf-8")
+            result = subprocess.run(
+                ["zsh", "--no-rcs", str(script_path), "package", "/", str(volume), "/"],
+                capture_output=True, text=True, check=False, env={**os.environ, "COMMAND_LINE_INSTALL": "1"},
+            )
+            self.remaining = [file for file in files if (volume / file).exists()]
+        self.assertEqual(result.stderr, "")
+        return result
+
+    def test_nothing_to_uninstall(self) -> None:
+        result = self._uninstall()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Nothing to uninstall", result.stdout)
+
+    def test_uninstalled(self) -> None:
+        # The app, a leftover setting or a legacy install alone is enough
+        for file in (package_scripts.MAIN_APP_PATH, self.USER_FILE, package_scripts.LEGACY_MAIN_APP_PATH):
+            with self.subTest(file):
+                result = self._uninstall(file)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.remaining, [])
+
+    def test_app_not_removed(self) -> None:
+        result = self._uninstall(package_scripts.MAIN_APP_PATH, package_scripts.HELPER_PATH, undeletable=package_scripts.MAIN_APP_PATH)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not completely uninstalled", result.stdout)
+        self.assertEqual(self.remaining, [package_scripts.MAIN_APP_PATH])
+
+    def test_user_file_not_removed(self) -> None:
+        self.assertEqual(self._uninstall(package_scripts.MAIN_APP_PATH, self.USER_FILE, undeletable=self.USER_FILE).returncode, 0)
+        result = self._uninstall(self.USER_FILE, undeletable=self.USER_FILE)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not completely uninstalled", result.stdout)
 
 
 if __name__ == "__main__":
