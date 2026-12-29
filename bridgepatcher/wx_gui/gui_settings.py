@@ -527,6 +527,9 @@ class SettingsFrame(wx.Frame):
                     ],
                     "condition": self.constants.True_Developer_Mode
                 },
+                "wrap_around 1": {
+                    "type": "wrap_around",
+                },
                 "Simulate Missing Package": {
                     "type": "button",
                     "function": self.on_simulate_missing_package,
@@ -539,15 +542,15 @@ class SettingsFrame(wx.Frame):
                 "Misc": {
                     "type": "title",
                 },
-                "wrap_around 1": {
-                    "type": "wrap_around",
-                },
                 "Export constants": {
                     "type": "button",
                     "function": self.on_export_constants,
                     "description": [
                         "Export constants.py values to a txt file.",
                     ],
+                },
+                "wrap_around 2": {
+                    "type": "wrap_around",
                 },
                 "Rebuild KDK Cache": {
                     "type": "button",
