@@ -341,7 +341,7 @@ class BuildMiscellaneous:
             return
         else:
             # Enable FireWire Boot Support
-            # Applicable for both native FireWire and Thunderbolt to FireWire adapters
+            # Only applicable for Macs with a built-in FireWire port
             logging.info("- Enabling FireWire Boot Support")
             support.BuildSupport(self.model, self.constants, self.config).enable_kext("IOFireWireFamily.kext", self.constants.fw_kext, self.constants.fw_family_path)
             support.BuildSupport(self.model, self.constants, self.config).enable_kext("IOFireWireSBP2.kext", self.constants.fw_kext, self.constants.fw_sbp2_path)

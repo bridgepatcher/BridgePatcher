@@ -9,7 +9,7 @@ from . import utilities
 from ..datasets import (
     smbios_data,
     os_data,
-    cpu_data
+    model_array
 )
 
 
@@ -108,17 +108,8 @@ def find_board_off_model(model):
 
 
 def check_firewire(model):
-    # MacBooks never supported FireWire
-    # Pre-Thunderbolt MacBook Airs as well
-    if model.startswith("MacBookPro"):
-        return True
-    elif model.startswith("MacBookAir"):
-        if smbios_data.smbios_dictionary[model]["CPU Generation"] < cpu_data.CPUGen.sandy_bridge.value:
-            return False
-    elif model.startswith("MacBook"):
-        return False
-    else:
-        return True
+    # Thunderbolt to FireWire adapters are not covered
+    return model in model_array.FireWireBoot
 
 def determine_best_board_id_for_sandy(current_board_id, gpus):
     # This function is mainly for users who are either spoofing or using hackintoshes
