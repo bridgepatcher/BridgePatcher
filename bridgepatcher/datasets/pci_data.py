@@ -4,7 +4,7 @@ pci_data.py: PCI Device IDs for different vendors and devices
 
 
 class nvidia_ids:
-    # Courteous of envytools as well as MacRumors:
+    # Courtesy of envytools as well as MacRumors:
     # https://envytools.readthedocs.io/en/latest/hw/pciid.html
     # https://forums.macrumors.com/threads/2011-imac-graphics-card-upgrade.1596614/
     # https://pci-ids.ucw.cz/read/PC/10de
@@ -476,7 +476,7 @@ class nvidia_ids:
         0x11E3,  # GK106M [GTX 760M]
         0x11E7,  # GK106M
         0x11FA,  # GK106GL [Quadro K4000]
-        0x11FC,  # GL106GLM [Quadro K2100M]
+        0x11FC,  # GK106GLM [Quadro K2100M]
         # GK107
         0x0FC0,  # GK107 [GT 640]
         0x0FC1,  # GK107 [GT 640]
@@ -556,8 +556,8 @@ class nvidia_ids:
         # GK208
         0x1280,  # GK208 [GT 635]
         0x1281,  # GK208 [GT 710]
-        0x1282,  # GK208 [GT 640 REv. 2]
-        0x1284,  # GK208 [GT 630 REv. 2]
+        0x1282,  # GK208 [GT 640 Rev. 2]
+        0x1284,  # GK208 [GT 630 Rev. 2]
         0x1286,  # GK208 [GT 720]
         0x1287,  # GK208B [GT 730]
         0x1288,  # GK208B [GT 720]
@@ -917,7 +917,7 @@ class amd_ids:
         0x731B,  # Unknown
         0x731F,  # RX 5600/5600 XT / 5700/5700 XT
         # AMDNavi12GraphicsAccelerator
-        0x7360,  # 5600M
+        0x7360,  # Pro 5600M
         # AMDNavi14GraphicsAccelerator
         0x7340,  # 5500/5500M / Pro 5500M
         0x7341,  # Pro W5500
@@ -976,7 +976,7 @@ class amd_ids:
         0x954F,  # HD 4350/4550
         0x9552,  # HD 4330/4350/4550 (mobile)
         0x9553,  # HD 4530/4570/545v (mobile)
-        0x94A0,  # HD 4830
+        0x94A0,  # HD 4830 (mobile)
     ]
 
     terascale_2_ids = [
@@ -989,7 +989,7 @@ class amd_ids:
         0x6779,  # HD 6450/7450/8450 / R5 230 OEM
         0x6760,  # HD 6400M/7400M
         0x6761,  # HD 6430M
-        0x68E0,  # HD 5430/5450/547
+        0x68E0,  # HD 5430/5450/5470
         0x6898,  # HD 5870
         0x6899,  # HD 5850
         0x68B8,  # HD 5770
@@ -1148,7 +1148,7 @@ class intel_ids:
         0x5502,  # I225
         0x0D9F,  # I225
         0x15F8,  # I225
-        0x15F7,  # I225
+        0x15F7,  # I220
         0x15FD,  # I225
     ]
 
@@ -1196,15 +1196,15 @@ class broadcom_ids:
     AppleAirPortBrcm43224 = [
         # AppleAirPortBrcm43224 IDs
         0x4311,  # BCM4311 - never used by Apple
-        0x4312,  # BCM4311 - never used by Apple
+        0x4312,  # BCM4311 (BCM94311MCAG)
         0x4313,  # BCM4311 - never used by Apple
         0x4318,  # BCM4318 - never used by Apple
         0x4319,  # BCM4318 - never used by Apple
         0x431A,  # Unknown - never used by Apple
-        0x4320,  # BCM4306 - never used by Apple
+        0x4320,  # BCM4306
         0x4324,  # BCM4309 - never used by Apple
         0x4325,  # BCM4306 - never used by Apple
-        0x4328,  # BCM4328
+        0x4328,  # BCM4321
         0x432C,  # BCM4322 - never used by Apple
         0x432D,  # BCM4322 - never used by Apple
     ]
@@ -1225,16 +1225,16 @@ class aquantia_ids:
         0x0001,  # AQC107
         0xD107,  # AQC107
         0x07B1,  # AQC107
-        0x80B1,  # AQC107
+        0x80B1,  # AQC100
         0x87B1,  # AQC107
-        0x88B1,  # AQC107
-        0x89B1,  # AQC107
-        0x91B1,  # AQC107
-        0x92B1,  # AQC107
+        0x88B1,  # AQC108
+        0x89B1,  # AQC109
+        0x91B1,  # AQC111
+        0x92B1,  # AQC112
         0x00C0,  # AQC113
         0x04C0,  # AQC113
         0x94C0,  # AQC113
-        0x93C0,  # AQC113
+        0x93C0,  # AQC114
     ]
 
 
