@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from .. import constants
-from . import subprocess_wrapper, system_lock, updates, utilities
+from . import global_settings, subprocess_wrapper, system_lock, updates, utilities
 
 # Not system_lock.STATE_DIRECTORY: the uninstaller removes it, and with it the package
 # the macOS Installer is still working with. macOS cleans this one up itself.
@@ -22,6 +22,12 @@ _STAGING_PARENT: Path = Path("/private/tmp")
 class UninstallerError(Exception):
     """
     The uninstaller couldn't be downloaded, verified or opened
+    """
+
+
+class UninstallerNotAvailableError(UninstallerError):
+    """
+    GitHub has no uninstaller for the installed version (anymore)
     """
 
 
@@ -45,7 +51,7 @@ def _download(url: str) -> bytes:
         if api_url:
             status, response, reason = updates._fetch_release_file(api_url, accept=updates.API_ASSET_DOWNLOAD_HEADERS["Accept"])
     if status == updates._FETCH_ABSENT:
-        raise UninstallerError(
+        raise UninstallerNotAvailableError(
             "There is no uninstaller for this version on GitHub. Nightly builds and builds you made yourself "
             "don't have one until their version is released."
         )
@@ -72,6 +78,39 @@ def _verify(url: str, actual: str) -> None:
     if not attested:
         raise UninstallerError(error)
     logging.info(f"Uninstaller verified: {actual}")
+
+
+def find_update(global_constants: constants.Constants) -> tuple[str, str]:
+    """
+    Newer version to update to if the installed one has no uninstaller on GitHub, e.g.
+    because its release was deleted
+
+    Never opens the newer version's uninstaller instead: every version only verifies the
+    uninstaller of its own release.
+
+    Returns:
+        (version, "") if an update is offered, otherwise ("", reason). The reason is empty
+        if there simply is no newer version, pre-releases included.
+    """
+    checker = updates.CheckBinaryUpdates(global_constants)
+    try:
+        update_dict = checker.check_binary_updates(manual=True)
+    except Exception as e:
+        logging.exception("Update check failed")
+        return "", f"BridgePatcher couldn't check for a newer version: {e}"
+
+    if update_dict and updates.is_newer_build(update_dict, global_constants.patcher_version):
+        return str(update_dict["Version"]), ""
+    if checker.unsupported_version:
+        return "", updates.unsupported_version_message(global_constants, checker.unsupported_version)
+    if checker.last_error:
+        return "", checker.last_error
+    if global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is not True:
+        return "", (
+            "There is no newer stable version to update to. If you use a pre-release, tick \"Include pre-releases\" "
+            "in Settings and try again."
+        )
+    return "", ""
 
 
 def verify_command(global_constants: constants.Constants, sha256: str) -> int:
@@ -102,6 +141,7 @@ def open_verified_uninstaller(global_constants: constants.Constants) -> bool:
         administrator prompt
 
     Raises:
+        UninstallerNotAvailableError if GitHub has no uninstaller for this version
         UninstallerError if the uninstaller can't be downloaded, verified or opened
     """
     url = uninstaller_url(global_constants)

@@ -75,7 +75,7 @@ To protect yourself against homoglyph attacks (e.g., lookalike repository names 
 
    Do this before you open the package. The installer and uninstaller also check themselves when they run, but that can't prove that a package is genuine, because a forged one would leave that check out.
 
-To uninstall BridgePatcher, use **Settings > Uninstall BridgePatcher...**. It downloads the uninstaller of your version, checks its SHA-256 checksum and build attestation, and only opens it if both are valid.
+To uninstall BridgePatcher, use **Settings > Uninstall BridgePatcher...**. It downloads the uninstaller of your version, checks its SHA-256 checksum and build attestation, and only opens it if both are valid. If the uninstaller of your version isn't available on GitHub, it asks you to update BridgePatcher first.
 
 This is an example of typosquatting:
 <img width="1712" height="910" alt="image" src="https://github.com/user-attachments/assets/cce043f6-90bd-478a-a4dd-edab048cb79e" />
