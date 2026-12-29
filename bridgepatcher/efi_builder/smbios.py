@@ -192,7 +192,7 @@ class BuildSMBIOS:
                 self.config["PlatformInfo"]["UpdateDataHub"] = True
                 self.config["PlatformInfo"]["UpdateNVRAM"] = True
                 self.config["PlatformInfo"]["UpdateSMBIOS"] = True
-                self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = True
+                self._set_datahub_override()
                 self.config["PlatformInfo"]["Generic"]["SystemSerialNumber"] = self.constants.custom_serial_number
                 self.config["PlatformInfo"]["Generic"]["MLB"] = self.constants.custom_board_serial_number
                 self.config["PlatformInfo"]["Generic"]["MaxBIOSVersion"] = False
@@ -347,14 +347,20 @@ class BuildSMBIOS:
 
     def _set_datahub_override(self) -> None:
         """
-        Replace Apple's DataHub protocol with OpenCore's when spoofing, except on T2 Macs
+        Replace Apple's DataHub protocol with OpenCore's when spoofing, except on T1 and T2 Macs
 
-        OpenCore's DataHub starts empty and never gets apple-coprocessor-version, so macOS no
-        longer sees the T2 and panics while authenticating the root hash (issue #1215).
+        OpenCore's DataHub starts empty and never populates apple-coprocessor-version:
+        - On T2 Macs, macOS loses the T2 and panics while authenticating the root hash (issue #1215).
+        - On T1 Macs, EmbeddedOSSupportHost's eos_device_is_supported() returns false, so remoted
+          never exposes the T1 bridge device, breaking Touch ID (biometrickitd: No remote device)
+          and SPiBridgeDataType on Sequoia and Tahoe.
         With the override off, UpdateDataHub adds the spoofed values to Apple's DataHub instead.
         """
 
-        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = self.model not in model_array.T2Macs
+        self.config["UEFI"]["ProtocolOverrides"]["DataHub"] = (
+            self.model not in model_array.T1Macs
+            and self.model not in model_array.T2Macs
+        )
 
 
     def _moderate_serial_patch(self) -> None:
