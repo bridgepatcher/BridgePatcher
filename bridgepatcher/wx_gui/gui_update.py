@@ -57,7 +57,12 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
     try:
         if dialog.ShowModal() != wx.ID_OK:
             return False, None
-        release = older_releases[dialog.GetSelection()]
+        selection = dialog.GetSelection()
+        # -1, which would pick the last (oldest) entry of the list
+        if selection == wx.NOT_FOUND:
+            logging.warning("No older version was selected")
+            return False, None
+        release = older_releases[selection]
     finally:
         dialog.Destroy()
 
@@ -153,9 +158,6 @@ class UpdateFrame(wx.Frame):
         # (updates.py only offers updates that have one). Checked again before the
         # download starts and against the downloaded file before installing.
         self.expected_sha256: str = str(sha256 or "").lower()
-        # Release notes of the version being installed, shown in the download window.
-        # gui_main_menu.py passes them already prepared; that's a no-op then.
-        self.changelog = updates.changelog_from_release_notes(changelog, self.expected_sha256, self.url)
 
         # Our own releases ship a raw "BridgePatcher.pkg" asset (the only name
         # updates.py accepts, see there),
@@ -251,6 +253,11 @@ class UpdateFrame(wx.Frame):
                 return
             sys.exit(3)
         self.expected_sha256 = published
+        # Release notes of the version being installed, shown in the download window.
+        # Only prepared now because an older version is picked without a SHA256, and
+        # release notes without a checksum section get it from here.
+        # gui_main_menu.py passes them already prepared; that's a no-op then.
+        self.changelog = updates.changelog_from_release_notes(changelog, self.expected_sha256, self.url)
 
         # github.com's ".../releases/download/..." redirect is often slow and sometimes
         # answers 504; the API asset URL serves the same file without it. The download
