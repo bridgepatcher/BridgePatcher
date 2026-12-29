@@ -1,4 +1,6 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2029000 - 4.0.0 beta 29
+
 ## 4.0.0.2028000 - 4.0.0 beta 28
 This release fixes a kernel panic on T2 Macs caused by the "FireWire Booting" setting, and greys out OpenCore settings that don't do anything on your Mac.
 
