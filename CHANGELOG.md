@@ -1,4 +1,15 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2030000 - 4.0.0 beta 30
+This release stops the installer from replacing BridgePatcher while it's open, makes the uninstaller tell you if it didn't remove anything, and updates the tools for "OpenCore Vaulting".
+
+This release:
+- fixes a bug where opening `BridgePatcher.pkg` replaced BridgePatcher while it was still open, even during root patching. The installer now asks you to quit BridgePatcher or cancel the installation, and refuses to install while BridgePatcher is root patching or installing OpenCore. Updates from within the app work as before. Installers that are already released don't have this check ([#1306](https://github.com/bridgepatcher/BridgePatcher/pull/1306))
+- fixes a bug where the uninstaller always reported a success, even if BridgePatcher wasn't installed or some of its files couldn't be deleted. It now tells you what went wrong, and the macOS Installer reports a failure. If you run the uninstaller from the command line or with MDM, it now exits with an error in these cases ([#1307](https://github.com/bridgepatcher/BridgePatcher/pull/1307))
+- updates the tools that "OpenCore Vaulting" uses ([#1305](https://github.com/bridgepatcher/BridgePatcher/pull/1305)):
+  - **OpenSSL:** updated from 3.1.3, which no longer gets updates, to 4.1.1. BridgePatcher only uses this copy to calculate SHA256 checksums and encode them as base64. None of the CVEs that OpenSSL lists for 3.1.3 are in those parts
+  - **sign.command:** now matches OpenCore 1.0.9. It works the same as before
+  - **strings:** removed, because nothing used it anymore
+
 ## 4.0.0.2029000 - 4.0.0 beta 29
 This version:
 - now allows the 3rd Party NVMe power management setting when building for another model
