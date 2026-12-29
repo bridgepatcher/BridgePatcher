@@ -566,6 +566,7 @@ class OCSettingsFrame(wx.Frame):
                         "Allow iGPU to be exposed in Windows",
                         "for dGPU-based MacBooks.",
                     ],
+                    "condition": gui_support.CheckProperties(self.constants).host_has_gmux()
                 },
                 "Disable CPUFriend": {
                     "type": "checkbox",
@@ -635,6 +636,7 @@ class OCSettingsFrame(wx.Frame):
                         "Enable non-stock NVMe power",
                         "management in macOS.",
                     ],
+                    "condition": gui_support.CheckProperties(self.constants).host_has_3rd_party_nvme()
                 },
                 "3rd Party SATA PM": {
                     "type": "checkbox",

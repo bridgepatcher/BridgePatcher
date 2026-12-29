@@ -774,6 +774,28 @@ class CheckProperties:
 
         return False
 
+    def host_has_gmux(self) -> bool:
+        """
+        Check if either host, or override model, uses a GMUX (iGPU + dGPU MacBooks)
+        """
+        model = self.constants.custom_model if self.constants.custom_model else self.constants.computer.real_model
+        return "Switchable GPUs" in smbios_data.smbios_dictionary.get(model, {})
+
+    def host_has_3rd_party_nvme(self) -> bool:
+        """
+        Check if host has an NVMe SSD without Apple's vendor ID
+
+        Matches efi_builder/storage.py, which only applies NVMe power management
+        to detected drives and thus never when building for another model
+        """
+        if self.constants.custom_model:
+            return False
+
+        return any(
+            isinstance(controller, device_probe.NVMeController) and controller.vendor_id != 0x106b
+            for controller in self.constants.computer.storage
+        )
+
 class PayloadMount:
 
     def __init__(self, global_constants: constants.Constants, frame: wx.Frame) -> None:
