@@ -368,6 +368,42 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self._update_global_settings,
                 },
+                "Reset All Settings": {
+                    "type": "button",
+                    "function": self.on_reset_settings,
+                    "description": [
+                        "Restores the default of every setting,",
+                        "including OpenCore and root patching,",
+                        "and restarts the app.",
+                    ],
+                },
+                "wrap_around 1": {
+                    "type": "wrap_around",
+                },
+                "Enable Experimental Features": {
+                    "type": "checkbox",
+                    "override_function": self._toggle_developer_mode,
+                    "variable": "Experimental_Features",
+                    "value": self.constants.Experimental_Features,
+                    "warning": "You are about to enable Experimental Features. This reveals advanced configuration options and unvalidated test builds.\n\nWARNING: Modifying experimental settings without understanding them can render your system unbootable or damage your root volume. Do not proceed unless you know exactly what you are doing.",
+                    "description": [
+                        "Enables experimental features and build settings.",
+                        "Requires restarting the app to take effect."
+                    ],
+                },
+                "Uninstall BridgePatcher...": {
+                    "type": "button",
+                    "function": self.on_uninstall,
+                    "description": [
+                        "Downloads the uninstaller of this version,",
+                        "checks that it is genuine and opens it.",
+                    ],
+                },
+            },
+            "Software updates": {
+                "Software updates": {
+                    "type": "title",
+                },
                 "Turn Off Auto Root Patch Updates": {
                     "type": "checkbox",
                     "value": not auto_update.auto_root_patch_updates_enabled(),
@@ -405,29 +441,6 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self.toggle_auto_updates,
                     "warning": "Disabling automatic updates will make your system more vulnerable to security issues that attackers may exploit for malware delivery to steal your personal information or harm your computer. You will need to manually check for updates via the application or GitHub. Procceed at your own risk.",
-                },
-                "Reset All Settings": {
-                    "type": "button",
-                    "function": self.on_reset_settings,
-                    "description": [
-                        "Restores the default of every setting,",
-                        "including OpenCore and root patching,",
-                        "and restarts the app.",
-                    ],
-                },
-                "wrap_around 1": {
-                    "type": "wrap_around",
-                },
-                "Enable Experimental Features": {
-                    "type": "checkbox",
-                    "override_function": self._toggle_developer_mode,
-                    "variable": "Experimental_Features",
-                    "value": self.constants.Experimental_Features,
-                    "warning": "You are about to enable Experimental Features. This reveals advanced configuration options and unvalidated test builds.\n\nWARNING: Modifying experimental settings without understanding them can render your system unbootable or damage your root volume. Do not proceed unless you know exactly what you are doing.",
-                    "description": [
-                        "Enables experimental features and build settings.",
-                        "Requires restarting the app to take effect."
-                    ],
                 },
                 "Update Channel": {
                     "type": "choice",
@@ -476,15 +489,7 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self.snooze_updates,
                 },
-                "Uninstall BridgePatcher...": {
-                    "type": "button",
-                    "function": self.on_uninstall,
-                    "description": [
-                        "Downloads the uninstaller of this version,",
-                        "checks that it is genuine and opens it.",
-                    ],
-                },
-            },
+            }
             "Statistics": {
                 "Statistics": {
                     "type": "title",
