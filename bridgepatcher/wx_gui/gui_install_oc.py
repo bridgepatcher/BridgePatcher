@@ -364,17 +364,17 @@ class InstallOCFrame(wx.Frame):
         """
         if not self._should_open_t2_guide():
             return
-
-        logging.info(f"Now building OpenCore EFI is done for {self.constants.custom_model or self.constants.computer.real_model}. A new browser tab will open automatically in your default browser of your choice that explains how to disable Secure Boot and SIP exactly. Make sure to follow the guide.")
-        url = "https://bridgepatcher.github.io/T2.html"
-        # /usr/bin/open instead of webbrowser.open(): on macOS webbrowser runs
-        # osascript through a shell from inside the GUI process; open(1) just
-        # hands the URL to Launch Services. The app crashed ("bus error") right
-        # here after installing OpenCore on a Mac mini 2018.
-        try:
-            subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
+        elif self._should_open_t2_guide():
+            logging.info(f"Now building OpenCore EFI is done for {self.constants.custom_model or self.constants.computer.real_model}. A new browser tab will open automatically in your default browser of your choice that explains how to disable Secure Boot and SIP exactly. Make sure to follow the guide.")
+            url = "https://bridgepatcher.github.io/T2.html"
+            # /usr/bin/open instead of webbrowser.open(): on macOS webbrowser runs
+            # osascript through a shell from inside the GUI process; open(1) just
+            # hands the URL to Launch Services. The app crashed ("bus error") right
+            # here after installing OpenCore on a Mac mini 2018.
+            try:
+                subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
 
 
     def _invoke_install_oc(self, partition: dict) -> None:
