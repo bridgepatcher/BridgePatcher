@@ -92,7 +92,7 @@ class Constants:
         self.bundle_identifier:               str = "com.bridgepatcher.bridgepatcher"
 
         # URLs
-        self.patcher_support_pkg_version:     str = "0.0.5"
+        self.patcher_support_pkg_version:     str = "0.0.6"
         self.url_patcher_support_pkg:         str = "https://github.com/cook0001/PatcherSupportPkg/releases/download/"
         self.guide_link:                      str = "https://bridgepatcher.github.io/"
         self.repo_link:                       str = "https://github.com/bridgepatcher/BridgePatcher/"
@@ -232,6 +232,7 @@ class Constants:
         self.patchcraft_anchor_version:              str = "0.1.0"  # PatchCraftAnchor (codeless trust anchor for PatchCraft Root CA)
         self.patchcraft_anchor_id:                   str = "dev.patchcraft.root-ca"
         self.kepler_fixup_version:                   str = "0.1.0"  # KeplerFixup
+        self.anglemetalfixup_version:                str = "0.1.2"  # AngleMetalFixup (ANGLE Metal browser SMBIOS gating)
 
         ## Syncretic
         ## https://forums.macrumors.com/members/syncretic.1173816/
@@ -837,6 +838,10 @@ class Constants:
     @property
     def kepler_fixup_path(self):
         return self.payload_kexts_path / Path(f"Misc/KeplerFixup-v{self.kepler_fixup_version}-{self.kext_variant}.zip")
+
+    @property
+    def anglemetalfixup_path(self):
+        return self.payload_kexts_path / Path(f"Misc/AngleMetalFixup-v{self.anglemetalfixup_version}-{self.kext_variant}.zip")
 
     @property
     def innie_path(self):

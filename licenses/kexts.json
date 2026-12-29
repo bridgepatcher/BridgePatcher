@@ -18,6 +18,14 @@
             "source": "https://github.com/acidanthera/AirportBrcmFixup"
         },
         {
+            "name": "AngleMetalFixup",
+            "kext": "AngleMetalFixup.kext",
+            "archives": ["payloads/Kexts/Misc/AngleMetalFixup-v*.zip"],
+            "license": "BSD-3-Clause",
+            "license_file": "licenses/CoreTrustAnchor.txt",
+            "source": "https://github.com/cook0001/LegacyMacKexts"
+        },
+        {
             "name": "AppleALC",
             "kext": "AppleALC.kext",
             "archives": ["payloads/Kexts/Acidanthera/AppleALC-v*.zip"],
