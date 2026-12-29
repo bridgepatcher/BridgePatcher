@@ -1,4 +1,4 @@
-"""Unit tests for "Older Versions...": never a downgrade, never while updates are forced, never without a SHA256."""
+"""Unit tests for "Older Versions...": never a downgrade, never while updates are forced, never unverified."""
 
 from __future__ import annotations
 
@@ -70,13 +70,19 @@ class TestOlderReleases(unittest.TestCase):
 class TestOlderVersionsOffered(unittest.TestCase):
     """When older_versions_offered() lets the update dialogs show the button"""
 
-    def _offered(self, auto_update: bool = False, forced: bool = False, unpublished: tuple = (), **update_dict) -> list:
+    def _offered(self, auto_update: bool = False, forced: bool = False, unpublished: tuple = (), unattested: tuple = (), **update_dict) -> list:
         def published_sha256(link: str, release: dict) -> tuple:
             self.assertIn(release["tag_name"], link)
             return (None, "no checksum") if release["tag_name"] in unpublished else (SHA256, "")
 
+        def verify_package_attestation(link: str, sha256: str, release: dict) -> tuple:
+            self.assertIn(release["tag_name"], link)
+            self.assertEqual(sha256, SHA256)
+            return (False, "not attested") if release["tag_name"] in unattested else (True, "")
+
         with mock.patch.object(updates.endpoint_health, "updates_forced", return_value=forced), \
-             mock.patch.object(updates, "published_sha256", side_effect=published_sha256) as self.lookup:
+             mock.patch.object(updates, "published_sha256", side_effect=published_sha256) as self.lookup, \
+             mock.patch.object(updates, "verify_package_attestation", side_effect=verify_package_attestation):
             offered = updates.older_versions_offered(
                 types.SimpleNamespace(auto_update=auto_update), {"Older Releases": RELEASES, **update_dict}
             )
@@ -89,6 +95,10 @@ class TestOlderVersionsOffered(unittest.TestCase):
     def test_not_offered_without_published_sha256(self) -> None:
         self.assertEqual(self._offered(unpublished=("4.0.0.2023000",)), ["4.0.0.2024000", "4.0.0.2022000"])
         self.assertEqual(self._offered(unpublished=tuple(entry["Version"] for entry in RELEASES)), [])
+
+    def test_not_offered_without_valid_attestation(self) -> None:
+        self.assertEqual(self._offered(unattested=("4.0.0.2023000",)), ["4.0.0.2024000", "4.0.0.2022000"])
+        self.assertEqual(self._offered(unattested=tuple(entry["Version"] for entry in RELEASES)), [])
 
     def test_not_offered_with_auto_updates_on(self) -> None:
         self.assertEqual(self._offered(auto_update=True), [])

@@ -47,7 +47,7 @@ _CHECKSUM_TIMEOUT = 20
 # The releases request had no timeout: a connection that dropped mid-request left
 # the update check hanging for good, and with it every later check of the session.
 _RELEASES_TIMEOUT = 20
-# Releases whose checksums are looked up at the same time, see older_versions_offered()
+# Releases that are verified at the same time, see older_versions_offered()
 _OLDER_RELEASES_WORKERS = 8
 # A release is published before build-release.yml has built and attached its packages.
 # Only a release that still has no installer package after this time counts as one this
@@ -579,6 +579,21 @@ def is_newer_build(update_dict: dict, local_version: str) -> bool:
         return False
 
 
+def _verified_sha256(download_url: str, release: dict) -> tuple[Optional[str], str]:
+    """
+    SHA256 a release publishes for its package, if the package's build attestation
+    verifies for it
+
+    Returns:
+        (sha256, "") if both are valid, (None, reason) otherwise
+    """
+    sha256, error = published_sha256(download_url, release=release)
+    if sha256 is None:
+        return None, error
+    attested, error = verify_package_attestation(download_url, sha256, release=release)
+    return (sha256, "") if attested else (None, error)
+
+
 def older_versions_offered(global_constants: constants.Constants, update_dict: dict) -> list:
     """
     Older versions the update dialog lets the user pick instead of the newest one
@@ -588,9 +603,10 @@ def older_versions_offered(global_constants: constants.Constants, update_dict: d
     (endpoint_health.updates_forced()), and not for a channel switch, because versions
     of different repositories are not comparable.
 
-    Releases without a valid published SHA256 for their package are left out, same as for
-    the newest release. Looked up here and not in CheckBinaryUpdates._older_releases(), so
-    that checks that never show the list don't download the checksums of every release.
+    Releases whose package has no valid published SHA256 or build attestation are left out,
+    same as for the newest release. Checked here and not in
+    CheckBinaryUpdates._older_releases(), so that checks that never show the list don't
+    download the checksums and attestation of every release.
 
     Parameters:
         update_dict: Result of check_binary_updates()
@@ -608,12 +624,12 @@ def older_versions_offered(global_constants: constants.Constants, update_dict: d
         return []
 
     with ThreadPoolExecutor(max_workers=_OLDER_RELEASES_WORKERS) as pool:
-        published = list(pool.map(lambda entry: published_sha256(entry["Link"], release=entry["Release"]), older_releases))
+        verified = list(pool.map(lambda entry: _verified_sha256(entry["Link"], entry["Release"]), older_releases))
 
     offered = []
-    for entry, (sha256, checksum_error) in zip(older_releases, published, strict=True):
+    for entry, (sha256, error) in zip(older_releases, verified, strict=True):
         if sha256 is None:
-            logging.warning(f"Not offering older version {entry['Version']}: {checksum_error}")
+            logging.warning(f"Not offering older version {entry['Version']}: {error}")
             continue
         offered.append({**{key: value for key, value in entry.items() if key != "Release"}, "SHA256": sha256})
     return offered
@@ -1069,9 +1085,9 @@ class CheckBinaryUpdates:
 
         Never installed without the user picking one, see older_versions_offered(). Same
         rules as for the newest release: only INSTALLER_PKG_NAME is accepted, and only
-        with checksums and a build attestation attached. older_versions_offered() then
-        looks up the published SHA256. The attestation is verified by
-        gui_update.UpdateFrame, for the one release that was picked.
+        with checksums and a build attestation attached. Whether those verify is checked
+        by older_versions_offered(), and again by gui_update.UpdateFrame for the one
+        release that was picked.
 
         Parameters:
             releases:           GitHub API entries of the update channel's releases
