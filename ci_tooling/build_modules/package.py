@@ -160,6 +160,11 @@ class GeneratePackage:
         _welcome += "# Application Uninstaller\n"
         _welcome += "This package will uninstall the BridgePatcher application, its Privileged Helper Tool and background services, and remove its settings and logs from your system. If BridgePatcher is open, you are asked whether to quit it or stop uninstalling."
         _welcome += "\n\n"
+        if self._nightly:
+            _welcome += "**This is the uninstaller of a nightly build.** No checksum is published for it and it has no build attestation, so a warning appears when you click Install and you can cancel."
+        else:
+            _welcome += "Before anything is removed, this package checks its own SHA256 checksum against the ones published on the official release, and the installed BridgePatcher checks its build attestation. If either can't be verified, a warning appears and you can cancel."
+        _welcome += "\n\n"
         _welcome += "This will not remove any root patches or OpenCore configurations that you may have installed using BridgePatcher."
         _welcome += "\n\n"
         _welcome += f"For more information on BridgePatcher, see our [documentation]({constants.Constants().guide_link}) and [GitHub repository]({constants.Constants().repo_link})."
@@ -215,6 +220,9 @@ class GeneratePackage:
         # could otherwise end up on a release by accident.
         Path("./dist", constants.LEGACY_UNINSTALLER_PKG_NAME).unlink(missing_ok=True)
 
+        # The installer's and uninstaller's scripts send their requests with Safari's TLS handshake (curl_impersonate.py)
+        curl_binary = curl_impersonate.build_universal_binary(Path(tempfile.mkdtemp(prefix="pkg-scripts-")))
+
         self._build_package(
             constants.UNINSTALLER_PKG_NAME,
             pkg_output=f"./dist/{constants.UNINSTALLER_PKG_NAME}",
@@ -222,6 +230,7 @@ class GeneratePackage:
             pkg_version=constants.Constants().patcher_version,
             pkg_background="./ci_tooling/pkg_assets/PkgBackground-Uninstaller.png",
             pkg_preinstall_script=self._write_temp_script(GenerateScripts(nightly=self._nightly).uninstall()),
+            pkg_script_resources=[str(curl_binary)],
             pkg_as_distribution=True,
             pkg_title="BridgePatcher Uninstaller",
             pkg_welcome=self._generate_uninstaller_welcome(),
@@ -231,9 +240,6 @@ class GeneratePackage:
         # formerly built with --legacy-installer) could otherwise end up on a release
         # by accident.
         Path("./dist", f"{constants.LEGACY_APP_NAME}.pkg").unlink(missing_ok=True)
-
-        # The installer's scripts send their requests with Safari's TLS handshake (curl_impersonate.py)
-        curl_binary = curl_impersonate.build_universal_binary(Path(tempfile.mkdtemp(prefix="pkg-scripts-")))
 
         for _package in self.installer_packages:
             self._build_package(
