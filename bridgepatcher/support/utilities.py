@@ -972,6 +972,8 @@ def check_cli_args():
     parser.add_argument("--auto_root_patch_restart", help="Restart the Mac once a prepared automatic root patch update was postponed for too long (only run by its one-shot LaunchDaemon, as root)", action="store_true", required=False)
     parser.add_argument("--update_installed", help="Prompt user to finish updating via GUI", action="store_true", required=False)
     parser.add_argument("--check_updates", help="Check for patcher updates in the background (update-check LaunchAgent), opens the patcher only if one is found", action="store_true", required=False)
+    # Handled in application_entry.py main() before anything else, only listed here
+    parser.add_argument("--verify_uninstaller", action="store", metavar="SHA256", help="Check that this is the SHA256 of this version's genuine uninstaller (only run by the uninstaller)", required=False)
     # Both of these are GUI-side switches, not CLI-mode triggers: they are
     # deliberately absent from the "did the user ask for CLI mode" check below,
     # so passing them still opens the normal GUI. They only need to exist here
@@ -1363,7 +1365,7 @@ def verify_apple_pkg_signature(pkg_path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Callable[[], bool]] = None):
+def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Callable[[], bool]] = None, parent: Optional[Path] = None):
     """
     Create a unique root:wheel 0755 staging directory under system_lock.STATE_DIRECTORY.
 
@@ -1376,6 +1378,10 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
     in-app updates once /usr/sbin/installer has replaced BridgePatcher.app on disk,
     after which the old process's code signature no longer matches disk and any
     privileged helper call would fail and fall back to a password prompt).
+
+    'parent' replaces STATE_DIRECTORY. It has to exist already and be owned by root,
+    and may only be writable by others if it is sticky: they can't rename or remove
+    the staging directory then.
     """
     from . import subprocess_wrapper, system_lock
 
@@ -1387,8 +1393,12 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
             text = str(raw or "").strip()
         return f" ({text})" if text else ""
 
-    state_dir = Path(system_lock.STATE_DIRECTORY)
-    if state_dir.exists() or state_dir.is_symlink():
+    state_dir = parent or Path(system_lock.STATE_DIRECTORY)
+    if parent is not None:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
+            raise PermissionError(f"Other users could replace files in {parent}")
+    elif state_dir.exists() or state_dir.is_symlink():
         if not system_lock.path_is_root_only(state_dir):
             raise PermissionError(f"State directory is not root-only: {state_dir}")
     else:

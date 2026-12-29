@@ -25,6 +25,7 @@ from ..support import (
     update_channel_availability,
     endpoint_health,
     updates,
+    uninstaller,
     utilities,
 )
 from ..datasets import (
@@ -475,6 +476,14 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self.snooze_updates,
                 },
+                "Uninstall BridgePatcher...": {
+                    "type": "button",
+                    "function": self.on_uninstall,
+                    "description": [
+                        "Downloads the uninstaller of this version,",
+                        "checks that it is genuine and opens it.",
+                    ],
+                },
             },
             "Statistics": {
                 "Statistics": {
@@ -886,6 +895,68 @@ Hardware Information:
                 return
 
         self._restart_app("All settings were reset to their defaults.")
+
+
+    def on_uninstall(self, event: wx.Event = None) -> None:
+        """
+        Downloads and verifies the uninstaller of this version (support/uninstaller.py),
+        opens it in the macOS Installer and quits the app. Runs on a worker thread so
+        the download cannot freeze the GUI.
+        """
+        dlg = wx.MessageDialog(
+            self.frame_modal,
+            (
+                "Uninstall BridgePatcher?\n\n"
+                "This removes the app, its settings and its logs. OpenCore and the root patches stay installed. "
+                "If you want to remove the root patches too, revert them in BridgePatcher first.\n\n"
+                "BridgePatcher downloads the uninstaller, checks its SHA256 checksum and build attestation, "
+                "and opens it in the macOS Installer. BridgePatcher then quits."
+            ),
+            "Uninstall BridgePatcher",
+            wx.YES_NO | wx.ICON_WARNING | wx.NO_DEFAULT,
+        )
+        dlg.SetYesNoLabels("Uninstall", "Cancel")
+        response = dlg.ShowModal()
+        dlg.Destroy()
+        if response != wx.ID_YES:
+            return
+
+        button = self._buttons["Uninstall BridgePatcher..."]
+        original_label = button.GetLabel()
+        button.SetLabel("Verifying...")
+        button.Disable()
+
+        def _finish(opened: bool, error: str) -> None:
+            if opened:
+                gui_support.quit_app()
+                return
+            # The user can hit Return while the uninstaller is still being checked,
+            # which destroys the dialog and the button with it
+            if button:
+                button.SetLabel(original_label)
+                button.Enable()
+            if error:
+                wx.MessageDialog(
+                    self.frame_modal if self.frame_modal else None,
+                    f"BridgePatcher was not uninstalled.\n\n{error}",
+                    "Uninstaller Not Opened",
+                    wx.OK | wx.ICON_ERROR,
+                ).ShowModal()
+
+        def _run() -> None:
+            opened, error = False, ""
+            try:
+                opened = uninstaller.open_verified_uninstaller(self.constants)
+            except uninstaller.UninstallerError as e:
+                logging.error(f"Uninstaller not opened: {e}")
+                error = str(e)
+            except Exception as e:
+                logging.exception("Uninstaller not opened")
+                error = f"An unexpected error occurred: {e}"
+            if not gui_support.is_app_exiting():
+                wx.CallAfter(_finish, opened, error)
+
+        threading.Thread(target=_run, daemon=True).start()
 
 
     def _toggle_automatic_update_setting(self, variable: str, value: bool, constants_variable: str = None) -> None:

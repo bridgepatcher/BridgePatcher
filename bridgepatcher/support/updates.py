@@ -336,7 +336,7 @@ def published_sha256(download_url: str, release: Optional[dict] = None) -> tuple
     return digests.pop(), ""
 
 
-def verify_package_attestation(download_url: str, sha256: str, release: Optional[dict] = None) -> tuple[bool, str]:
+def verify_package_attestation(download_url: str, sha256: str, release: Optional[dict] = None, bundle_asset: Optional[str] = None) -> tuple[bool, str]:
     """
     Check that a release package was built by the release workflow of the
     repository it's downloaded from (see attestation.py)
@@ -354,17 +354,21 @@ def verify_package_attestation(download_url: str, sha256: str, release: Optional
         download_url (str): browser_download_url of the package
         sha256 (str):       the package's SHA256 (published, or computed from the download)
         release (dict):     the release's GitHub API entry, if the caller already has it
+        bundle_asset (str): package whose attestation bundle to use, if it isn't the
+                            package's own: build-release.yml attests all packages of a
+                            release together, but only uploads the bundle next to the
+                            installer
 
     Returns:
         (True, "") if the attestation verifies, (False, reason) otherwise
     """
-    error = _package_attestation_error(download_url, sha256, release)
+    error = _package_attestation_error(download_url, sha256, release, bundle_asset)
     if error is not None:
         return False, error
     return True, ""
 
 
-def _package_attestation_error(download_url: str, sha256: str, release: Optional[dict]) -> Optional[str]:
+def _package_attestation_error(download_url: str, sha256: str, release: Optional[dict], bundle_asset: Optional[str] = None) -> Optional[str]:
     """
     Why a package's build attestation doesn't verify, None if it does
     """
@@ -375,7 +379,7 @@ def _package_attestation_error(download_url: str, sha256: str, release: Optional
         return f"Not a GitHub release download link: {download_url}"
     owner, repo, tag = match.groups()
 
-    bundle_file = attestation.bundle_name(asset_name)
+    bundle_file = attestation.bundle_name(bundle_asset or asset_name)
     bundle_url = f"{base_url}/{quote(bundle_file)}"
     status, response, reason = _fetch_release_file(bundle_url)
     if status == _FETCH_UNREACHABLE:

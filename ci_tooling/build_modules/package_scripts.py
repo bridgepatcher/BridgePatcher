@@ -94,6 +94,47 @@ _VERIFY_NIGHTLY_BODY = '    local packageHash=""\n    if [[ -f $pathToPackage ]]
 # Arguments: dialog title, headline, reason, advice, the package's SHA256.
 _CONFIRM_UNVERIFIED_BODY = '    local title=$1 headline=$2 reason=$3 advice=$4 packageHash=$5\n    echo "WARNING: this package is not verified. $headline $reason"\n\n    # \'installer\' on the command line (the app\'s own updater, MDM): nobody to ask\n    if [[ -n $COMMAND_LINE_INSTALL ]]; then\n        echo "Command line install, continuing without asking"\n        return 0\n    fi\n\n    local consoleUser\n    if ! consoleUser=$(_consoleUser); then\n        echo "No logged-in user to confirm installing an unverified package, cancelling"\n        return 1\n    fi\n\n    local answer\n    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$title" "$headline" "$reason" "$advice" "${packageHash:-unknown}" 2>/dev/null <<\'APPLESCRIPT\'\non run argv\n    set msg to (item 2 of argv) & return & return & (item 3 of argv) & return & return & (item 4 of argv) & return & return & "SHA256: " & (item 5 of argv)\n    try\n        set r to display dialog msg with title (item 1 of argv) buttons {"Cancel Installation", "Install Anyway"} default button "Cancel Installation" cancel button "Cancel Installation" with icon caution giving up after 600\n        if gave up of r then return "cancel"\n        return button returned of r\n    on error\n        return "cancel"\n    end try\nend run\nAPPLESCRIPT\n)\n    if [[ $answer == "Install Anyway" ]]; then\n        echo "User chose to install the unverified package"\n        return 0\n    fi\n    echo "Installation of the unverified package cancelled"\n    return 1\n'
 
+# The uninstaller checks its own package with the same functions as the installer. Wording
+# that differs, applied by generate_verify_uninstaller().
+_UNINSTALLER_WORDING = {
+    "Cancel Installation": "Cancel Uninstalling",
+    "Install Anyway": "Uninstall Anyway",
+    "and the installation continues": "and uninstalling continues",
+    "then run the installer again": "then run the uninstaller again",
+    "The installer needs": "The uninstaller needs",
+    "The installer couldn't": "The uninstaller couldn't",
+    "This build of BridgePatcher @VERSION@": "This uninstaller of BridgePatcher @VERSION@",
+    "This is a nightly build of BridgePatcher @VERSION@.": "This is the uninstaller of a nightly build of BridgePatcher @VERSION@.",
+    "Only continue if you need a change that isn't released yet and you trust where you downloaded this package. Otherwise, install the latest release instead.": "Only continue if you trust where you downloaded this package.",
+    # The published checksum matches: check the build attestation too
+    'echo "Verified: checksum matches $url"\n                return 0': 'echo "Verified: checksum matches $url"\n                _verifyAttestation "$packageHash"\n                return',
+}
+
+# Lets the installed app check the uninstaller's build attestation: macOS has no tool for it.
+# Runs before anything is removed. Argument: the package's SHA256.
+# Only an app of the same version is asked: older ones don't know the option, and every
+# version only looks at its own release.
+# As the logged-in user, not as root: the check needs no rights. -H: Sigstore keeps its trust
+# root in the home folder.
+_VERIFY_ATTESTATION_BODY = """    local packageHash=$1 installedApp="/@MAIN_APP_PATH@" consoleUser installedVersion output reason
+    installedVersion=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$installedApp/Contents/Info.plist" 2>/dev/null)
+    if [[ $installedVersion != "@VERSION@" ]]; then
+        reason="BridgePatcher checks the attestation, but version @VERSION@ isn't installed on this Mac. Use the uninstaller of the installed version, if there is one."
+    elif ! consoleUser=$(_consoleUser); then
+        reason="No user is logged in to check the attestation."
+    elif output=$(/usr/bin/sudo -H -u "$consoleUser" "/@EXECUTABLE_PATH@" --verify_uninstaller "$packageHash" 2>/dev/null); then
+        echo "Verified: build attestation"
+        return 0
+    else
+        reason=${output:-"BridgePatcher couldn't check the attestation."}
+    fi
+    _confirmUnverifiedPackage "Unverified BridgePatcher uninstaller" \\
+        "The build attestation of this uninstaller could not be verified. It could include malware." \\
+        "$reason" \\
+        "Official builds are only published on @SOURCES@. Only continue if you fully trust where you downloaded it." \\
+        "$packageHash"
+"""
+
 # Asks the logged-in user to quit BridgePatcher before it is uninstalled. Returns 0 to go on
 # (_quitApp closes it), 1 to stop uninstalling.
 # Only asks while the app is open: it then holds the GUI lock file in the user's Caches folder
@@ -948,6 +989,34 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_verify_uninstaller(self, nightly: bool = False) -> str:
+        """
+        ZSH functions that check the uninstaller's own package: its SHA256 like the
+        installer (generate_verify_package()), then its build attestation. If either
+        doesn't verify, the user has to confirm uninstalling in a warning dialog.
+
+        This only helps with a genuine package that was damaged or belongs to another
+        version: a forged uninstaller wouldn't contain this check.
+        """
+        version, _, sources = self._version_and_sources()
+
+        _script = "\n".join([
+            self.generate_sign_in_to_network(),
+            self.generate_connect_to_internet(),
+            self.generate_confirm_unverified_package(),
+            self.generate_verify_package(nightly=nightly),
+        ])
+        for installer_text, uninstaller_text in _UNINSTALLER_WORDING.items():
+            _script = _script.replace(installer_text.replace("@VERSION@", version), uninstaller_text.replace("@VERSION@", version))
+
+        _script += "\n"
+        _script += "function _verifyAttestation() {\n"
+        _script += _VERIFY_ATTESTATION_BODY.replace("@MAIN_APP_PATH@", MAIN_APP_PATH).replace("@EXECUTABLE_PATH@", EXECUTABLE_PATH).replace("@VERSION@", version).replace("@SOURCES@", sources)
+        _script += "}\n"
+
+        return _script
+
+
     def generate_curl(self) -> str:
         """
         ZSH function _curl: curl with Safari's TLS and HTTP/2 handshake where possible (see _CURL_BODY)
@@ -1561,6 +1630,10 @@ class GenerateScripts:
         _script += "\n"
         _script += self.zsh_functions.generate_console_user_functions()
         _script += "\n"
+        _script += self.zsh_functions.generate_curl()
+        _script += "\n"
+        _script += self.zsh_functions.generate_verify_uninstaller(nightly=self.nightly)
+        _script += "\n"
         _script += self.zsh_functions.generate_check_system_change()
         _script += "\n"
         _script += self.zsh_functions.generate_confirm_quit_app()
@@ -1583,6 +1656,7 @@ class GenerateScripts:
         _script += "\n"
 
         _script += "echo \"Starting uninstall script...\"\n"
+        _script += "_verifyPackage || exit 1\n"
         _script += "_checkSystemChange || exit 1\n"
         _script += "_confirmQuitApp || exit 1\n"
         # Again: root patching may have started while the question was open
