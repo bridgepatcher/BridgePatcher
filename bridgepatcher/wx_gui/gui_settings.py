@@ -442,6 +442,10 @@ class SettingsFrame(wx.Frame):
                     "override_function": self.toggle_auto_updates,
                     "warning": "Disabling automatic updates will make your system more vulnerable to security issues that attackers may exploit for malware delivery to steal your personal information or harm your computer. You will need to manually check for updates via the application or GitHub. Procceed at your own risk.",
                 },
+                # Two columns, otherwise "Snooze Updates" is cut off at the bottom
+                "wrap_around 1": {
+                    "type": "wrap_around",
+                },
                 "Update Channel": {
                     "type": "choice",
                     # Only forks confirmed reachable this session are offered,
