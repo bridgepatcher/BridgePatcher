@@ -1363,7 +1363,7 @@ def verify_apple_pkg_signature(pkg_path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Callable[[], bool]] = None):
+def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Callable[[], bool]] = None, parent: Optional[Path] = None):
     """
     Create a unique root:wheel 0755 staging directory under system_lock.STATE_DIRECTORY.
 
@@ -1376,6 +1376,10 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
     in-app updates once /usr/sbin/installer has replaced BridgePatcher.app on disk,
     after which the old process's code signature no longer matches disk and any
     privileged helper call would fail and fall back to a password prompt).
+
+    'parent' replaces STATE_DIRECTORY. It has to exist already and be owned by root,
+    and may only be writable by others if it is sticky: they can't rename or remove
+    the staging directory then.
     """
     from . import subprocess_wrapper, system_lock
 
@@ -1387,8 +1391,12 @@ def root_owned_staging_dir(prefix: str = "stage-", defer_cleanup: Optional[Calla
             text = str(raw or "").strip()
         return f" ({text})" if text else ""
 
-    state_dir = Path(system_lock.STATE_DIRECTORY)
-    if state_dir.exists() or state_dir.is_symlink():
+    state_dir = parent or Path(system_lock.STATE_DIRECTORY)
+    if parent is not None:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
+            raise PermissionError(f"Other users could replace files in {parent}")
+    elif state_dir.exists() or state_dir.is_symlink():
         if not system_lock.path_is_root_only(state_dir):
             raise PermissionError(f"State directory is not root-only: {state_dir}")
     else:
