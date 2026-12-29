@@ -140,16 +140,20 @@ _VERIFY_ATTESTATION_BODY = """    local packageHash=$1 installedApp="/@MAIN_APP_
         "$packageHash"
 """
 
-# Asks the logged-in user to quit BridgePatcher before it is uninstalled. Returns 0 to go on
-# (_quitApp closes it), 1 to stop uninstalling.
-# Only asks while the app is open: it then holds the GUI lock file in the user's Caches folder
-# (utilities.py hold_gui_lock()). Background checks don't, and are closed without asking.
-_CONFIRM_QUIT_APP_BODY = """    local processName="@PROCESS_NAME@"
-    if [[ $pathToTargetVolume != "/" ]]; then
-        return 0
+# Returns 0 while the app is open: it then holds the GUI lock file in the user's Caches folder
+# (utilities.py hold_gui_lock()). Background checks don't.
+_APP_IS_OPEN_BODY = """    if [[ $pathToTargetVolume != "/" ]]; then
+        return 1
     fi
     local -a guiLocks=(/Users/*/@GUI_LOCK@(N))
-    if (( ! $#guiLocks )) || [[ -z $(/usr/sbin/lsof -t -- $guiLocks 2>/dev/null) ]]; then
+    (( $#guiLocks )) && [[ -n $(/usr/sbin/lsof -t -- $guiLocks 2>/dev/null) ]]
+"""
+
+# Asks the logged-in user to quit BridgePatcher before it is uninstalled. Returns 0 to go on
+# (_quitApp closes it), 1 to stop uninstalling.
+# Only asks while the app is open. Background checks are closed without asking.
+_CONFIRM_QUIT_APP_BODY = """    local processName="@PROCESS_NAME@"
+    if ! _appIsOpen; then
         return 0
     fi
 
@@ -182,6 +186,36 @@ APPLESCRIPT
     fi
     echo "Uninstalling stopped, $processName is still open"
     return 1
+"""
+
+# The installer asks to quit an open app with the same functions as the uninstaller. Wording
+# that differs, applied by generate_close_open_app().
+_INSTALLER_WORDING = {
+    "before it can be uninstalled": "before this version can be installed",
+    "Stop Uninstalling keeps BridgePatcher and its settings.": "Cancel Installation leaves BridgePatcher open and changes nothing.",
+    "Stop Uninstalling": "Cancel Installation",
+    "Uninstalling stopped": "Installation cancelled",
+    "Command line uninstall": "Command line install",
+    "not uninstalling": "not installing",
+    "run the uninstaller again": "run the installer again",
+}
+
+# Has an open app quit before the installer replaces it. Returns 0 to go on installing, 1 to
+# cancel. Background processes stay open unless the user chose to quit the app.
+_CLOSE_OPEN_APP_BODY = """    # 'installer' on the command line: the app's own updater stays open while it installs the
+    # update, then starts the new version and quits itself. MDM: nobody to ask.
+    if [[ -n $COMMAND_LINE_INSTALL ]]; then
+        return 0
+    fi
+
+    _checkSystemChange || return 1
+    if ! _appIsOpen; then
+        return 0
+    fi
+    _confirmQuitApp || return 1
+    # Again: root patching may have started while the question was open
+    _checkSystemChange || return 1
+    _quitApp
 """
 
 # Find the logged-in user and run a command as them (dialogs, opening a browser).
@@ -1235,7 +1269,8 @@ class ZSHFunctions:
     def generate_check_system_change(self) -> str:
         """
         ZSH function that returns 1 while BridgePatcher is root patching or installing
-        OpenCore: the uninstaller closes the app, which must not happen halfway through
+        OpenCore: the installer and uninstaller close the app, which must not happen
+        halfway through
 
         The process changing the system keeps the lock file open for as long as it holds
         the lock (support/system_lock.py), and nothing else does.
@@ -1265,12 +1300,15 @@ class ZSHFunctions:
 
     def generate_confirm_quit_app(self) -> str:
         """
-        ZSH function that asks the logged-in user to quit BridgePatcher if it is open.
-        Returns 1 (stop uninstalling) unless they choose "Quit BridgePatcher".
+        ZSH functions that ask the logged-in user to quit BridgePatcher if it is open.
+        _confirmQuitApp returns 1 (stop uninstalling) unless they choose "Quit BridgePatcher".
         """
         _script = ""
+        _script += "function _appIsOpen() {\n"
+        _script += _APP_IS_OPEN_BODY.replace("@GUI_LOCK@", GUI_LOCK_FILE)
+        _script += "}\n\n"
         _script += "function _confirmQuitApp() {\n"
-        _script += _CONFIRM_QUIT_APP_BODY.replace("@PROCESS_NAME@", constants.APP_EXECUTABLE_NAME).replace("@GUI_LOCK@", GUI_LOCK_FILE)
+        _script += _CONFIRM_QUIT_APP_BODY.replace("@PROCESS_NAME@", constants.APP_EXECUTABLE_NAME)
         _script += "}\n"
 
         return _script
@@ -1279,7 +1317,7 @@ class ZSHFunctions:
     def generate_quit_app(self) -> str:
         """
         ZSH function to close BridgePatcher (the app and its background processes)
-        before uninstalling
+        before uninstalling, or before installing if the user agreed to quit it
 
         Any process still running creates the settings file again the next time it reads
         a setting (global_settings.py), after the uninstaller already removed it.
@@ -1304,6 +1342,28 @@ class ZSHFunctions:
         _script += "    /usr/bin/pkill -9 -x \"$processName\"\n"
         _script += "    /bin/sleep 1\n"
         _script += "    return 0\n"
+        _script += "}\n"
+
+        return _script
+
+
+    def generate_close_open_app(self) -> str:
+        """
+        ZSH functions that keep the installer from replacing BridgePatcher while it is
+        open: the user has to quit it or cancel the installation. The app's own updater
+        isn't affected.
+        """
+        _script = "\n".join([
+            self.generate_check_system_change(),
+            self.generate_confirm_quit_app(),
+            self.generate_quit_app(),
+        ])
+        for uninstaller_text, installer_text in _INSTALLER_WORDING.items():
+            _script = _script.replace(uninstaller_text, installer_text)
+
+        _script += "\n"
+        _script += "function _closeOpenApp() {\n"
+        _script += _CLOSE_OPEN_APP_BODY
         _script += "}\n"
 
         return _script
@@ -1536,6 +1596,8 @@ class GenerateScripts:
             _script += self.zsh_functions.generate_verify_package(nightly=self.nightly)
             _script += "\n"
             _script += self.zsh_functions.generate_check_newer_version()
+            _script += "\n"
+            _script += self.zsh_functions.generate_close_open_app()
         _script += "\n\n"
 
         _script += "# MARK: Main\n"
@@ -1547,6 +1609,8 @@ class GenerateScripts:
             _script += "_verifyPackage || exit 1\n"
             # After the checksum check: by then a Wi-Fi login page has been dealt with
             _script += "_checkNewerVersion || exit 1\n"
+            # Last, so the app isn't closed for an installation the user cancels above
+            _script += "_closeOpenApp || exit 1\n"
         _script += "_main\n"
 
         return _script
