@@ -25,7 +25,8 @@ from .support import (
     commit_info,
     logging_handler,
     uninstaller,
-    update_channel_availability
+    update_channel_availability,
+    updates
 )
 
 
@@ -326,4 +327,7 @@ def main():
     # no payloads and no log file the uninstaller would have to remove again
     if len(sys.argv) == 3 and sys.argv[1] == "--verify_uninstaller":
         sys.exit(uninstaller.verify_command(constants.Constants(), sys.argv[2]))
+    # Same for the installer, which runs the app from its own package before it is installed
+    if len(sys.argv) >= 3 and sys.argv[1] == "--newest_verified_package":
+        sys.exit(updates.newest_verified_package_command(sys.argv[2:]))
     BridgePatcher()
