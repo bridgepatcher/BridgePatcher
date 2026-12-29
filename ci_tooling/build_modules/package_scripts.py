@@ -6,7 +6,12 @@ package_scripts.py: Generate pre/postinstall scripts for PKG and AutoPkg
 import os
 
 from bridgepatcher import constants
-from bridgepatcher.support import global_settings, network_handler, system_lock
+from bridgepatcher.support import (
+    attestation,
+    global_settings,
+    network_handler,
+    system_lock,
+)
 
 from . import curl_impersonate
 
@@ -230,12 +235,45 @@ _NETWORK_HELP_BODY = '    # Wi-Fi port and its device (en0, en1, ...): "Wi-Fi", 
 # @VERSION@ / @SOURCES@: this version and where official builds are published.
 _CONNECT_TO_INTERNET_BODY = '    # \'installer\' on the command line (the app\'s own updater, MDM): nobody to ask\n    if [[ -n $COMMAND_LINE_INSTALL ]]; then\n        return 1\n    fi\n\n    local consoleUser\n    if ! consoleUser=$(_consoleUser); then\n        echo "No logged-in user to help connect to the internet"\n        return 1\n    fi\n\n    local help=$(_networkHelp)\n    echo "No internet connection. $help"\n\n    local answer\n    answer=$(_runAsConsoleUser $consoleUser /usr/bin/osascript - "$help" "$1" 2>/dev/null <<\'APPLESCRIPT\'\non run argv\n    set intro to "The installer needs an internet connection to check that this BridgePatcher package is genuine: it compares it with the checksums published for version @VERSION@."\n    if (item 2 of argv) is "again" then set intro to "Still no internet connection. " & intro\n    set msg to intro & return & return & (item 1 of argv) & return & return & "Then click Check Again, and the installation continues." & return & return & "Install Anyway skips the check. The package could then include malware without anyone noticing: only do that if you built it yourself or downloaded it from @SOURCES@."\n    try\n        set r to display dialog msg with title "No internet connection" buttons {"Cancel Installation", "Install Anyway", "Check Again"} default button "Check Again" cancel button "Cancel Installation" with icon caution giving up after 600\n        if gave up of r then return "cancel"\n        return button returned of r\n    on error\n        return "cancel"\n    end try\nend run\nAPPLESCRIPT\n)\n    case $answer in\n        "Check Again")\n            echo "Checking the published checksums again"\n            return 0\n            ;;\n        "Install Anyway")\n            echo "User chose to install without checking the package (no internet connection)"\n            return 2\n            ;;\n        *)\n            echo "Installation cancelled (no internet connection)"\n            return 3\n            ;;\n    esac\n'
 
+# Prints the first of the given packages (download URLs, newest version first) that is on its
+# release and has a valid SHA256 and build attestation, or fails if none is.
+# macOS has no tool for the attestation and the installed app may be missing or too old, so
+# the app inside this package checks them. It's unpacked without its disk images (about 1 GB),
+# which the check doesn't need.
+# As the logged-in user, not as root: neither unpacking nor the check needs rights. Only
+# reading the package stays with root, the user may not have access to where it is.
+# -H: Sigstore keeps its trust root in the home folder.
+# Arguments: the logged-in user, the download URLs. Messages go to stderr (the install log).
+_NEWEST_VERIFIED_PACKAGE_BODY = """    local consoleUser=$1 appDirectory verifiedUrl
+    shift
+    if ! appDirectory=$(/usr/bin/sudo -H -u "$consoleUser" /usr/bin/mktemp -d "/private/tmp/bridgepatcher-verify.XXXXXXXXXX"); then
+        echo "Couldn't create a folder to check newer versions in" >&2
+        return 1
+    fi
+    /usr/bin/sudo -H -u "$consoleUser" /usr/bin/tar -xOf - "*/Payload" < "$pathToPackage" | /usr/bin/sudo -H -u "$consoleUser" /usr/bin/tar -xf - -C "$appDirectory" --exclude "*.dmg"
+    if [[ -x "$appDirectory/@EXECUTABLE_PATH@" ]]; then
+        verifiedUrl=$(/usr/bin/sudo -H -u "$consoleUser" "$appDirectory/@EXECUTABLE_PATH@" --newest_verified_package "$@")
+    else
+        echo "Couldn't unpack BridgePatcher to check newer versions" >&2
+    fi
+    /usr/bin/sudo -H -u "$consoleUser" /bin/rm -rf "$appDirectory"
+
+    # Only ever one of the given URLs, whatever was printed
+    if [[ -z $verifiedUrl ]] || (( ! ${@[(Ie)$verifiedUrl]} )); then
+        return 1
+    fi
+    print -r -- "$verifiedUrl"
+"""
+
 # Looks for a release newer than this package in every update channel's repository and,
 # if there is one, recommends installing it instead. Returns 0 to go on installing (no
 # newer release, the check failed, nobody to ask or "Install Anyway"), 1 to cancel.
 # Only stable releases that carry the installer package count, the same releases the
-# app's own updater offers by default. A failed check never blocks the installation.
+# app's own updater offers by default, and only if the package's SHA256 and build
+# attestation are valid (_newestVerifiedPackage). Otherwise a tampered release would be
+# recommended over a genuine package. A failed check never blocks the installation.
 # @VERSION@: this version. @USER_AGENT@: the app's user agent. @PKG_NAME@: the installer package.
+# @ATTESTATION_NAME@: its build attestation.
 _CHECK_NEWER_VERSION_BODY = """    # 'installer' on the command line (the app's own updater, MDM): nobody to ask, and
     # the app's updater picks the newest release itself
     if [[ -n $COMMAND_LINE_INSTALL ]]; then
@@ -248,13 +286,14 @@ _CHECK_NEWER_VERSION_BODY = """    # 'installer' on the command line (the app's 
         return 0
     fi
 
-    local repo releasesFile found newestVersion="" newestRepo=""
+    local repo releasesFile found newerVersion
+    local -a newerPackages=()
     for repo in $releaseRepos; do
         releasesFile=$(/usr/bin/mktemp) || return 0
         if _curl --fail --silent --location --proto '=https' --max-time 20 --user-agent "@USER_AGENT@" --header "Accept: application/vnd.github+json" --output "$releasesFile" "https://api.github.com/repos/${repo#https://github.com/}/releases?per_page=100" 2>/dev/null; then
             # Parsed with JavaScript for Automation (JSON.parse), never run: prints the
-            # highest stable release newer than the given version, or nothing.
-            found=$(/usr/bin/osascript -l JavaScript - "$releasesFile" "${newestVersion:-@VERSION@}" "@PKG_NAME@" 2>/dev/null <<'JAVASCRIPT'
+            # stable releases newer than this version that have all the given files.
+            found=$(/usr/bin/osascript -l JavaScript - "$releasesFile" "@VERSION@" "@PKG_NAME@" "SHA256SUMS" "@ATTESTATION_NAME@" 2>/dev/null <<'JAVASCRIPT'
 ObjC.import("Foundation");
 function compareVersions(a, b) {
     var x = a.split("."), y = b.split(".");
@@ -270,30 +309,43 @@ function run(argv) {
     var releases;
     try { releases = JSON.parse(text.js); } catch (e) { return ""; }
     if (!Array.isArray(releases)) return "";
-    var numeric = /^[0-9]+([.][0-9]+)*$/, newest = argv[1], found = "";
-    releases.forEach(function (r) {
-        if (!r || r.draft || r.prerelease || typeof r.tag_name !== "string" || !numeric.test(r.tag_name)) return;
-        if (!Array.isArray(r.assets) || !r.assets.some(function (a) { return a && a.name === argv[2]; })) return;
-        if (compareVersions(r.tag_name, newest) > 0) { newest = r.tag_name; found = r.tag_name; }
-    });
-    return found;
+    var numeric = /^[0-9]+([.][0-9]+)*$/;
+    return releases.filter(function (r) {
+        if (!r || r.draft || r.prerelease || typeof r.tag_name !== "string" || !numeric.test(r.tag_name)) return false;
+        return compareVersions(r.tag_name, argv[1]) > 0 && Array.isArray(r.assets) && argv.slice(2).every(function (name) {
+            return r.assets.some(function (a) { return a && a.name === name && a.state === "uploaded"; });
+        });
+    }).map(function (r) { return r.tag_name; }).join("\\n");
 }
 JAVASCRIPT
 )
-            # Only a plain version number ever ends up in the URL that gets opened
-            if [[ $found =~ '^[0-9]+([.][0-9]+)*$' ]]; then
-                newestVersion=$found newestRepo=$repo
-            fi
+            for newerVersion in ${(f)found}; do
+                # Only a plain version number ever ends up in a URL
+                if [[ $newerVersion =~ '^[0-9]+([.][0-9]+)*$' ]]; then
+                    newerPackages+=("$newerVersion ${repo}/releases/download/${newerVersion}/@PKG_NAME@")
+                fi
+            done
         else
             echo "Couldn't look for a newer version in $repo, skipping it"
         fi
         /bin/rm -f "$releasesFile"
     done
 
-    if [[ -z $newestVersion ]]; then
+    if (( ! $#newerPackages )); then
         echo "No newer version than @VERSION@ found"
         return 0
     fi
+
+    # Newest version first (sorted by number), then only the URLs. No more than three, or the
+    # installer could wait for minutes if the connection drops while they're checked.
+    newerPackages=(${${(On)newerPackages}[1,3]})
+    newerPackages=(${newerPackages#* })
+    local newestPackage
+    if ! newestPackage=$(_newestVerifiedPackage "$consoleUser" $newerPackages); then
+        echo "WARNING: there is a newer version than @VERSION@, but no SHA256 and build attestation could be verified for it, not recommending it"
+        return 0
+    fi
+    local newestVersion=${newestPackage:h:t} newestRepo=${newestPackage%/releases/download/*}
 
     local releasePage="${newestRepo}/releases/tag/${newestVersion}"
     echo "Newer version available: $newestVersion ($releasePage)"
@@ -1088,19 +1140,23 @@ class ZSHFunctions:
 
     def generate_check_newer_version(self) -> str:
         """
-        ZSH function that looks for a release newer than this package in every update
-        channel's repository. If there is one, the user is recommended to install it
-        instead and can download it, install this version anyway or cancel.
+        ZSH functions that look for a release newer than this package in every update
+        channel's repository. If there is one with a valid SHA256 and build attestation,
+        the user is recommended to install it instead and can download it, install this
+        version anyway or cancel.
         """
         version, repos, _ = self._version_and_sources()
 
         _script = ""
+        _script += "function _newestVerifiedPackage() {\n"
+        _script += _NEWEST_VERIFIED_PACKAGE_BODY.replace("@EXECUTABLE_PATH@", EXECUTABLE_PATH)
+        _script += "}\n\n"
         _script += "function _checkNewerVersion() {\n"
         _script += "    local -a releaseRepos=(\n"
         for repo in repos:
             _script += f"        \"{repo}\"\n"
         _script += "    )\n\n"
-        _script += _CHECK_NEWER_VERSION_BODY.replace("@VERSION@", version).replace("@USER_AGENT@", network_handler.USER_AGENT).replace("@PKG_NAME@", constants.INSTALLER_PKG_NAME)
+        _script += _CHECK_NEWER_VERSION_BODY.replace("@VERSION@", version).replace("@USER_AGENT@", network_handler.USER_AGENT).replace("@PKG_NAME@", constants.INSTALLER_PKG_NAME).replace("@ATTESTATION_NAME@", attestation.bundle_name(constants.INSTALLER_PKG_NAME))
         _script += "}\n"
 
         return _script

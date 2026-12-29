@@ -972,8 +972,9 @@ def check_cli_args():
     parser.add_argument("--auto_root_patch_restart", help="Restart the Mac once a prepared automatic root patch update was postponed for too long (only run by its one-shot LaunchDaemon, as root)", action="store_true", required=False)
     parser.add_argument("--update_installed", help="Prompt user to finish updating via GUI", action="store_true", required=False)
     parser.add_argument("--check_updates", help="Check for patcher updates in the background (update-check LaunchAgent), opens the patcher only if one is found", action="store_true", required=False)
-    # Handled in application_entry.py main() before anything else, only listed here
+    # Both handled in application_entry.py main() before anything else, only listed here
     parser.add_argument("--verify_uninstaller", action="store", metavar="SHA256", help="Check that this is the SHA256 of this version's genuine uninstaller (only run by the uninstaller)", required=False)
+    parser.add_argument("--newest_verified_package", action="store", nargs="+", metavar="URL", help="Print the first of these release packages with a valid SHA256 and build attestation (only run by the installer)", required=False)
     # Both of these are GUI-side switches, not CLI-mode triggers: they are
     # deliberately absent from the "did the user ask for CLI mode" check below,
     # so passing them still opens the normal GUI. They only need to exist here

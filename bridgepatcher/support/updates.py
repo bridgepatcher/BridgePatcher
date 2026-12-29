@@ -598,6 +598,33 @@ def _verified_sha256(download_url: str, release: dict) -> tuple[Optional[str], s
     return (sha256, "") if attested else (None, error)
 
 
+def newest_verified_package_command(download_urls: list) -> int:
+    """
+    "--newest_verified_package <url>...": run by the installer's preinstall script before it
+    recommends a newer version (ci_tooling/build_modules/package_scripts.py,
+    generate_check_newer_version())
+
+    Prints the first of the given packages that is on its release and has a valid published
+    SHA256 and build attestation, and returns 0. Prints nothing and returns 1 if none is.
+
+    Parameters:
+        download_urls (list): browser_download_url of the packages, newest version first
+    """
+    for download_url in download_urls:
+        base_url, _, asset_name = str(download_url).rpartition("/")
+        release = _release_metadata(base_url)
+        if _api_asset_digest(release, unquote(asset_name)) is None:
+            logging.warning(f"Not recommending {download_url}: GitHub doesn't list this package with a SHA256")
+            continue
+        sha256, error = _verified_sha256(download_url, release)
+        if sha256 is None:
+            logging.warning(f"Not recommending {download_url}: {error}")
+            continue
+        print(download_url)
+        return 0
+    return 1
+
+
 def older_versions_offered(global_constants: constants.Constants, update_dict: dict) -> list:
     """
     Older versions the update dialog lets the user pick instead of the newest one
