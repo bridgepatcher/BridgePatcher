@@ -547,6 +547,7 @@ class OCSettingsFrame(wx.Frame):
                         "Only applies to BCM943224, 331,",
                         "360 and 3602 chipsets.",
                     ],
+                    "condition": gui_support.CheckProperties(self.constants).host_supports_wake_on_wlan()
                 },
                 "Disable Thunderbolt": {
                     "type": "checkbox",

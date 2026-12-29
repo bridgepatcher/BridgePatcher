@@ -796,6 +796,28 @@ class CheckProperties:
             for controller in self.constants.computer.storage
         )
 
+    def host_supports_wake_on_wlan(self) -> bool:
+        """
+        Check if either host, or override model, has a Wi-Fi card that supports Wake on WLAN
+
+        Matches efi_builder/networking/wireless.py, which only applies Wake on WLAN
+        to cards that use AirportBrcmFixup
+        """
+        wifi = self.constants.computer.wifi
+        if not self.constants.custom_model and wifi:
+            if not isinstance(wifi, device_probe.Broadcom):
+                return False
+            if wifi.chipset == device_probe.Broadcom.Chipsets.AirportBrcmNIC:
+                # AirportBrcmFixup is only added if the country code was detected
+                return bool(wifi.country_code)
+            return wifi.chipset == device_probe.Broadcom.Chipsets.AirPortBrcm4360
+
+        model = self.constants.custom_model if self.constants.custom_model else self.constants.computer.real_model
+        return smbios_data.smbios_dictionary.get(model, {}).get("Wireless Model") in [
+            device_probe.Broadcom.Chipsets.AirportBrcmNIC,
+            device_probe.Broadcom.Chipsets.AirPortBrcm4360,
+        ]
+
 class PayloadMount:
 
     def __init__(self, global_constants: constants.Constants, frame: wx.Frame) -> None:
