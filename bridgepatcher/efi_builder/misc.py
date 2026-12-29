@@ -158,22 +158,39 @@ class BuildMiscellaneous:
                 "EFICheckDisabler.kext", "", self.constants.efi_disabler_path
             )
 
+    def _is_non_t2_angle_target(self) -> bool:
+        """
+        Return True only when every target-identity signal confirms a non-T2 build
+        (fail-closed if opencore_build_for_t2 was not explicitly set to False).
+        """
+        if self._is_t2_mac() or self.model in _T2_MODELS:
+            return False
+        if getattr(self.constants, "opencore_build_for_t2", True) is not False:
+            return False
+        if not self.constants.custom_model and self.computer is not None:
+            if getattr(self.computer, "real_model", None) in _T2_MODELS:
+                return False
+        return True
+
     def _angle_metal_fixup_handling(self) -> None:
         """
         Enable AngleMetalFixup.kext on Monterey+ (MinKernel 21.0.0) when the boot
-        SMBIOS falls under ANGLE's pre-2016 Metal blacklist on a Metal-capable Mac.
+        SMBIOS falls under ANGLE's pre-2016 Metal blacklist on a non-T2 Metal-capable Mac.
         """
-        if self._is_t2_mac():
-            return
-
-        effective_model = self._effective_smbios_model()
-        if self._has_metal_gpu() and self._is_angle_blacklisted_smbios(effective_model):
-            logging.info(f"- Enabling AngleMetalFixup for ANGLE Metal SMBIOS gating ({effective_model})")
-            support.BuildSupport(self.model, self.constants, self.config).enable_kext(
-                "AngleMetalFixup.kext",
-                self.constants.anglemetalfixup_version,
-                self.constants.anglemetalfixup_path,
-            )
+        if self._is_non_t2_angle_target():
+            effective_model = self._effective_smbios_model()
+            if (
+                effective_model not in _T2_MODELS
+                and self._has_metal_gpu()
+                and self._is_angle_blacklisted_smbios(effective_model)
+            ):
+                logging.info(f"- Enabling AngleMetalFixup for ANGLE Metal SMBIOS gating ({effective_model})")
+                support.BuildSupport(self.model, self.constants, self.config).enable_kext(
+                    "AngleMetalFixup.kext",
+                    self.constants.anglemetalfixup_version,
+                    self.constants.anglemetalfixup_path,
+                    check=self._is_non_t2_angle_target,
+                )
 
     def _effective_smbios_model(self) -> str:
         """
@@ -206,7 +223,7 @@ class BuildMiscellaneous:
         """
         Return True when model falls below ANGLE's minimum Metal SMBIOS table.
         """
-        match = re.match(r"^([A-Za-z]+)(\d+),(\d+)", model or "")
+        match = re.match(r"^([A-Za-z]+)(\d+),(\d+)$", model or "")
         if not match:
             return False
         prefix = match.group(1)
@@ -680,6 +697,15 @@ class BuildMiscellaneous:
             logging.info(f"{self.model} is a T2 Mac.")
             builder = support.BuildSupport(self.model, self.constants, self.config)
             self.config.setdefault("Kernel", {}).setdefault("Patch", [])
+
+            for forbidden_kext in support.T2_FORBIDDEN_KEXTS:
+                kext_entry = builder.get_kext_by_bundle_path(forbidden_kext)
+                if kext_entry and kext_entry.get("Enabled"):
+                    logging.warning(f"- Disabling forbidden kext {forbidden_kext} on T2 Mac")
+                    kext_entry["Enabled"] = False
+                staged_kext = self.constants.kexts_path / forbidden_kext
+                if staged_kext.exists():
+                    shutil.rmtree(staged_kext, ignore_errors=True)
 
             # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
             # only enable WhateverGreen / agdpmod on T2 Macs when OpenCore will actually spoof

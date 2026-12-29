@@ -14,9 +14,9 @@ import zipfile
 from pathlib import Path
 
 from bridgepatcher import constants
-from bridgepatcher.datasets import example_data, os_data
+from bridgepatcher.datasets import example_data, model_array, os_data
 from bridgepatcher.detections import device_probe
-from bridgepatcher.efi_builder import build, misc
+from bridgepatcher.efi_builder import build, misc, support
 from bridgepatcher.support import generate_smbios, utilities
 from bridgepatcher.sys_patch.patchsets.base import PatchType
 from bridgepatcher.sys_patch.patchsets.hardware.graphics import (
@@ -36,7 +36,7 @@ class TestAngleMetalFixupPayload(unittest.TestCase):
         for variant in ("RELEASE", "DEBUG"):
             c = constants.Constants()
             c.kext_variant = variant
-            self.assertEqual(c.anglemetalfixup_version, "0.1.2")
+            self.assertEqual(c.anglemetalfixup_version, "0.1.3")
 
             zip_path = c.anglemetalfixup_path
             self.assertTrue(zip_path.is_file(), f"Missing payload: {zip_path}")
@@ -80,6 +80,11 @@ class TestAngleMetalFixupPayload(unittest.TestCase):
                 end = macho.index(b"\x00", stroff + n_strx)
                 names_set.add(macho[stroff + n_strx : end].decode("ascii", errors="ignore"))
             self.assertIn("___stack_chk_fail", names_set)
+            self.assertIn("__ZN14BaseDeviceInfo3getEv", names_set)
+            self.assertIn("_gIODTPlane", names_set)
+            self.assertIn(b"bridge-model", macho)
+            self.assertIn(b"Mac-937A206F2EE63C01", macho)
+            self.assertIn(b"MacBookPro15,1", macho)
 
         self.assertNotEqual(exe_hashes["RELEASE"], exe_hashes["DEBUG"])
 
@@ -139,6 +144,7 @@ class TestAngleMetalFixupEFIBuilder(unittest.TestCase):
             "MacPro5,1",
             "MacPro6,1",
             "MacPro7,1",
+            "MacBookPro11,3x",
             "",
         )
         for model in blacklisted:
@@ -158,6 +164,7 @@ class TestAngleMetalFixupEFIBuilder(unittest.TestCase):
         override_smbios: str = "Default",
         metal_build: bool = False,
         kext_variant: str = "RELEASE",
+        opencore_build_for_t2: bool | None = None,
     ) -> tuple[dict, bytes | None]:
         with tempfile.TemporaryDirectory() as tmp:
             c = constants.Constants()
@@ -169,6 +176,7 @@ class TestAngleMetalFixupEFIBuilder(unittest.TestCase):
             c.override_smbios = override_smbios
             c.metal_build = metal_build
             c.kext_variant = kext_variant
+            c.opencore_build_for_t2 = (model in model_array.T2Macs) if opencore_build_for_t2 is None else opencore_build_for_t2
 
             c.kexts_path.mkdir(parents=True, exist_ok=True)
             with c.plist_template.open("rb") as f:
@@ -223,6 +231,120 @@ class TestAngleMetalFixupEFIBuilder(unittest.TestCase):
         entry_mod, exe_mod = self._run_misc_angle_only("MacBookPro11,3", custom_model="MacBookPro11,3", serial_settings="Moderate")
         self.assertFalse(entry_mod["Enabled"])
         self.assertIsNone(exe_mod)
+
+    def test_t2_defense_in_depth_across_all_layers(self) -> None:
+        # Layer 1: every T2 model is rejected with stock and spoofed pre-2016 SMBIOS
+        for t2_model in model_array.T2Macs:
+            with self.subTest(t2_stock=t2_model):
+                entry, exe_bytes = self._run_misc_angle_only(t2_model, custom_model=t2_model)
+                self.assertFalse(entry["Enabled"])
+                self.assertIsNone(exe_bytes)
+            with self.subTest(t2_spoofed=t2_model):
+                entry, exe_bytes = self._run_misc_angle_only(
+                    t2_model,
+                    custom_model=t2_model,
+                    serial_settings="Moderate",
+                    override_smbios="MacBookPro11,3",
+                )
+                self.assertFalse(entry["Enabled"])
+                self.assertIsNone(exe_bytes)
+
+        # Layer 1b: on-host build on a T2 Mac is rejected even if self.model is mismatched
+        t2_host = copy.deepcopy(example_data.iMac.iMac201_Stock)
+        t2_host.real_model = "MacBookPro15,1"
+        entry_mismatch, exe_mismatch = self._run_misc_angle_only(
+            "MacBookPro11,3", custom_model="", computer=t2_host, opencore_build_for_t2=False
+        )
+        self.assertFalse(entry_mismatch["Enabled"])
+        self.assertIsNone(exe_mismatch)
+
+        # Layer 1c: fail-closed when opencore_build_for_t2 was left at default True
+        entry_uninit, exe_uninit = self._run_misc_angle_only(
+            "MacBookPro11,3", custom_model="MacBookPro11,3", opencore_build_for_t2=True
+        )
+        self.assertFalse(entry_uninit["Enabled"])
+        self.assertIsNone(exe_uninit)
+
+        # Layer 2: BuildSupport.enable_kext centrally blocks AngleMetalFixup on T2 targets
+        with tempfile.TemporaryDirectory() as tmp:
+            c = constants.Constants()
+            c.oc_build_path = Path(tmp) / "OpenCore-Build"
+            c.custom_model = "MacBookPro15,1"
+            c.opencore_build_for_t2 = False  # prove model-based block still fires even if flag is tampered
+            c.computer = copy.deepcopy(example_data.iMac.iMac201_Stock)
+            c.kexts_path.mkdir(parents=True, exist_ok=True)
+            with c.plist_template.open("rb") as f:
+                config = plistlib.load(f)
+
+            entry = next(k for k in config["Kernel"]["Add"] if k["BundlePath"] == "AngleMetalFixup.kext")
+            entry["Enabled"] = True
+            support.BuildSupport("MacBookPro15,1", c, config).enable_kext(
+                "AngleMetalFixup.kext", c.anglemetalfixup_version, c.anglemetalfixup_path
+            )
+            self.assertFalse(entry["Enabled"])
+            self.assertFalse((c.kexts_path / "AngleMetalFixup.kext").exists())
+
+            # Also blocked via opencore_build_for_t2 flag even on a non-T2 model name
+            c.custom_model = "MacBookPro11,3"
+            c.opencore_build_for_t2 = True
+            entry["Enabled"] = True
+            support.BuildSupport("MacBookPro11,3", c, config).enable_kext(
+                "AngleMetalFixup.kext", c.anglemetalfixup_version, c.anglemetalfixup_path
+            )
+            self.assertFalse(entry["Enabled"])
+            self.assertFalse((c.kexts_path / "AngleMetalFixup.kext").exists())
+
+        # Layer 3: _t2_handling strips pre-enabled and pre-staged AngleMetalFixup on T2
+        with tempfile.TemporaryDirectory() as tmp:
+            c = constants.Constants()
+            c.oc_build_path = Path(tmp) / "OpenCore-Build"
+            c.custom_model = "MacBookPro15,1"
+            c.opencore_build_for_t2 = False  # prove model-based block still fires even if flag is tampered
+            c.computer = copy.deepcopy(example_data.iMac.iMac201_Stock)
+            c.detected_os = os_data.os_data.tahoe
+            c.kexts_path.mkdir(parents=True, exist_ok=True)
+            with c.plist_template.open("rb") as f:
+                config = plistlib.load(f)
+
+            entry = next(k for k in config["Kernel"]["Add"] if k["BundlePath"] == "AngleMetalFixup.kext")
+            entry["Enabled"] = True
+            staged = c.kexts_path / "AngleMetalFixup.kext" / "Contents"
+            staged.mkdir(parents=True, exist_ok=True)
+            (staged / "Info.plist").write_bytes(b"stub")
+
+            builder = object.__new__(misc.BuildMiscellaneous)
+            builder.model = "MacBookPro15,1"
+            builder.config = config
+            builder.constants = c
+            builder.computer = c.computer
+            builder._t2_handling()
+
+            self.assertFalse(entry["Enabled"])
+            self.assertFalse((c.kexts_path / "AngleMetalFixup.kext").exists())
+
+        # Layer 4: BuildOpenCore post-build T2 invariant raises on enabled or staged AngleMetalFixup
+        with tempfile.TemporaryDirectory() as tmp:
+            c = constants.Constants()
+            c.oc_build_path = Path(tmp) / "OpenCore-Build"
+            c.kexts_path.mkdir(parents=True, exist_ok=True)
+            with c.plist_template.open("rb") as f:
+                config = plistlib.load(f)
+
+            oc = object.__new__(build.BuildOpenCore)
+            oc.model = "MacBookPro15,1"
+            oc.constants = c
+            oc.config = config
+            oc._enforce_t2_kext_invariants()  # clean config passes
+
+            entry = next(k for k in config["Kernel"]["Add"] if k["BundlePath"] == "AngleMetalFixup.kext")
+            entry["Enabled"] = True
+            with self.assertRaises(RuntimeError):
+                oc._enforce_t2_kext_invariants()
+
+            entry["Enabled"] = False
+            (c.kexts_path / "AngleMetalFixup.kext").mkdir(parents=True, exist_ok=True)
+            with self.assertRaises(RuntimeError):
+                oc._enforce_t2_kext_invariants()
 
     def test_debug_variant_stages_debug_binary(self) -> None:
         c = constants.Constants()
