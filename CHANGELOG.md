@@ -3,6 +3,9 @@
 This version:
 - now allows the 3rd Party NVMe power management setting when building for another model
 - stops opening the guide for T2 Macs that Mac has already Secure Boot disabled, is booted via OpenCorePkg and isn't built on a different Mac computer than the target Mac
+- fixes a vulnerability where the installer recommended a newer version without checking that it's genuine. It only checked that the release listed a file named `BridgePatcher.pkg`, not whether its SHA256 and build attestation were valid, or there at all. The installer now only recommends a newer version if both are valid. Otherwise it writes a warning to the install log and installs its own version ([#1302](https://github.com/bridgepatcher/BridgePatcher/pull/1302))
+
+Impact: an attacker who could publish a BridgePatcher release or replace its files could have made a genuine installer of alpha 20.6.2 to beta 28 recommend a tampered version. It was never downloaded or installed automatically: you would have had to click "Download Newer Version", then download and open the package yourself. Installers that are already released keep the old check, so please download the newest version.
 
 ## 4.0.0.2028000 - 4.0.0 beta 28
 This release fixes a kernel panic on T2 Macs caused by the "FireWire Booting" setting, and greys out OpenCore settings that don't do anything on your Mac.
