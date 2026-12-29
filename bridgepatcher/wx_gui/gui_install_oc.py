@@ -334,6 +334,49 @@ class InstallOCFrame(wx.Frame):
         return_button.Enable()
 
 
+    def _should_open_t2_guide(self) -> bool:
+        """
+        Whether to open the guide on disabling Secure Boot and SIP on T2 Macs
+
+        If another model is selected, this Mac's Secure Boot and boot loader say
+        nothing about the target, so the guide is opened for every T2 target.
+        """
+        if self.constants.custom_model:
+            return self.constants.custom_model in model_array.T2Macs
+
+        computer = self.constants.computer
+        if computer.real_model not in model_array.T2Macs:
+            return False
+        # OpenCore doesn't always expose boot-path on T2 Macs, so check its version too
+        if computer.opencore_version or computer.opencore_path:
+            logging.info("- Already booted from OpenCore, not opening the T2 guide")
+            return False
+        # 0 is No Security, 1 is Medium Security, 2 is Full Security
+        if not computer.secure_boot_policy:
+            logging.info("- Secure Boot isn't enabled, not opening the T2 guide")
+            return False
+        return True
+
+
+    def _open_t2_guide(self) -> None:
+        """
+        Open the guide on disabling Secure Boot and SIP in the browser, if it's needed
+        """
+        if not self._should_open_t2_guide():
+            return
+        elif self._should_open_t2_guide():
+            logging.info(f"Now building OpenCore EFI is done for {self.constants.custom_model or self.constants.computer.real_model}. A new browser tab will open automatically in your default browser of your choice that explains how to disable Secure Boot and SIP exactly. Make sure to follow the guide.")
+            url = "https://bridgepatcher.github.io/T2.html"
+            # /usr/bin/open instead of webbrowser.open(): on macOS webbrowser runs
+            # osascript through a shell from inside the GUI process; open(1) just
+            # hands the URL to Launch Services. The app crashed ("bus error") right
+            # here after installing OpenCore on a Mac mini 2018.
+            try:
+                subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
+
+
     def _invoke_install_oc(self, partition: dict) -> None:
         """
         Invoke OpenCore installation
@@ -392,17 +435,7 @@ class InstallOCFrame(wx.Frame):
                 return
 
             elif not self.constants.custom_model:
-                if self.constants.computer.real_model in model_array.T2Macs:
-                    logging.info(f"Now building OpenCore EFI is done for {self.constants.computer.real_model}. A new browser tab will open automatically in your default browser of your choice that explains how to disable Secure Boot and SIP exactly. Make sure to follow the guide.")
-                    url = "https://bridgepatcher.github.io/T2.html"
-                    # /usr/bin/open instead of webbrowser.open(): on macOS webbrowser runs
-                    # osascript through a shell from inside the GUI process; open(1) just
-                    # hands the URL to Launch Services. The app crashed ("bus error") right
-                    # here after installing OpenCore on a Mac mini 2018.
-                    try:
-                        subprocess.run(["/usr/bin/open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-                    except (OSError, subprocess.TimeoutExpired) as error:
-                        logging.warning(f"Could not open {url} in the browser ({error}), please open it manually")
+                self._open_t2_guide()
                 gui_t2_wifi.prompt_if_t2_wifi_unstaged(self, self.constants)
                 gui_support.RestartHost(self).restart(
                     message=self._format_install_complete_message(
@@ -412,6 +445,7 @@ class InstallOCFrame(wx.Frame):
                     )
                 )
             else:
+                self._open_t2_guide()
                 popup_message = wx.MessageDialog(
                     self,
                     self._format_install_complete_message(
