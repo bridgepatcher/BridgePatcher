@@ -2,7 +2,8 @@
 uninstaller.py: Download, verify and open the uninstaller of this version
 
 The check has to happen here, in the installed app: a forged uninstaller would
-simply leave out a check of its own.
+simply leave out a check of its own. A genuine one that was opened by hand asks the
+installed app to check it too (verify_command()).
 """
 
 import logging
@@ -36,7 +37,7 @@ def uninstaller_url(global_constants: constants.Constants) -> str:
 
 def _download(url: str) -> bytes:
     """
-    Contents of the uninstaller package (about 0.5 MB)
+    Contents of the uninstaller package (a few MB)
     """
     status, response, reason = updates._fetch_release_file(url)
     if status == updates._FETCH_UNREACHABLE:
@@ -53,24 +54,17 @@ def _download(url: str) -> bytes:
     return response.content
 
 
-def _download_verified(url: str, destination: Path) -> str:
+def _verify(url: str, actual: str) -> None:
     """
-    Download the uninstaller to 'destination' and return its SHA256
-
-    Raises UninstallerError unless it matches the SHA256 its release publishes and its
-    build attestation verifies. There is no way to continue without either.
+    Raises UninstallerError unless 'actual' is the SHA256 the release publishes for the
+    uninstaller and its build attestation verifies
     """
-    destination.write_bytes(_download(url))
-    # Kept by /bin/cp, see open_verified_uninstaller()
-    destination.chmod(0o644)
-
     published, error = updates.published_sha256(url)
     if published is None:
         raise UninstallerError(error)
-    actual = updates.sha256_of_file(destination)
     if actual != published:
         raise UninstallerError(
-            "The downloaded uninstaller doesn't match the SHA256 checksum published for this release "
+            "The uninstaller doesn't match the SHA256 checksum published for this release "
             f"(expected: {published}, got: {actual}). It may have been corrupted or tampered with."
         )
 
@@ -78,7 +72,22 @@ def _download_verified(url: str, destination: Path) -> str:
     if not attested:
         raise UninstallerError(error)
     logging.info(f"Uninstaller verified: {actual}")
-    return actual
+
+
+def verify_command(global_constants: constants.Constants, sha256: str) -> int:
+    """
+    "--verify_uninstaller <sha256>": run by the uninstaller's own script before it removes
+    anything (ci_tooling/build_modules/package_scripts.py, generate_verify_uninstaller())
+
+    Returns 0 if an uninstaller with this SHA256 is the genuine one of this version,
+    otherwise prints the reason and returns 1.
+    """
+    try:
+        _verify(uninstaller_url(global_constants), sha256.lower())
+    except UninstallerError as e:
+        print(e)
+        return 1
+    return 0
 
 
 def open_verified_uninstaller(global_constants: constants.Constants) -> bool:
@@ -102,7 +111,11 @@ def open_verified_uninstaller(global_constants: constants.Constants) -> bool:
     try:
         with tempfile.TemporaryDirectory(prefix=f"{constants.APP_NAME}-uninstall-") as work_dir:
             download_path = Path(work_dir) / constants.UNINSTALLER_PKG_NAME
-            sha256 = _download_verified(url, download_path)
+            download_path.write_bytes(_download(url))
+            # Kept by /bin/cp below
+            download_path.chmod(0o644)
+            sha256 = updates.sha256_of_file(download_path)
+            _verify(url, sha256)
 
             # Checked again once only root can change it: until then, another process of
             # this user could replace the package after it was verified

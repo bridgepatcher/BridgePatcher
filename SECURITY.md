@@ -73,7 +73,7 @@ To protect yourself against homoglyph attacks (e.g., lookalike repository names 
    gh attestation verify BridgePatcher-Uninstaller.pkg --repo bridgepatcher/BridgePatcher
    ```
 
-   Do this before you open the package. A package can't prove by itself that it is genuine, because a forged one would leave that check out.
+   Do this before you open the package. The installer and uninstaller also check themselves when they run, but that can't prove that a package is genuine, because a forged one would leave that check out.
 
 To uninstall BridgePatcher, use **Settings > Uninstall BridgePatcher...**. It downloads the uninstaller of your version, checks its SHA-256 checksum and build attestation, and only opens it if both are valid.
 

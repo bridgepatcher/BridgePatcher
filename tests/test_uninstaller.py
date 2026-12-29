@@ -76,5 +76,26 @@ class TestOpenVerifiedUninstaller(unittest.TestCase):
         self.launch.assert_not_called()
 
 
+class TestVerifyCommand(unittest.TestCase):
+    """"--verify_uninstaller", run by the uninstaller's own script"""
+
+    def _verify(self, sha256: str = SHA256, published: tuple = (SHA256, ""), attested: tuple = (True, "")) -> int:
+        with mock.patch.object(updates, "published_sha256", return_value=published), \
+             mock.patch.object(updates, "verify_package_attestation", return_value=attested), \
+             mock.patch("builtins.print") as self.printed:
+            return uninstaller.verify_command(CONSTANTS, sha256)
+
+    def test_genuine(self) -> None:
+        self.assertEqual(self._verify(), 0)
+        self.assertEqual(self._verify(sha256=SHA256.upper()), 0)
+        self.printed.assert_not_called()
+
+    def test_not_genuine(self) -> None:
+        for values in ({"sha256": "0" * 64}, {"published": (None, "no checksum")}, {"attested": (False, "not attested")}):
+            with self.subTest(values):
+                self.assertEqual(self._verify(**values), 1)
+                self.printed.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

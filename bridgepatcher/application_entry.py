@@ -24,6 +24,7 @@ from .support import (
     reroute_payloads,
     commit_info,
     logging_handler,
+    uninstaller,
     update_channel_availability
 )
 
@@ -321,4 +322,8 @@ def main():
     """
     Main entry point
     """
+    # Only answers whether the uninstaller is genuine, so nothing else may start: no GUI,
+    # no payloads and no log file the uninstaller would have to remove again
+    if len(sys.argv) == 3 and sys.argv[1] == "--verify_uninstaller":
+        sys.exit(uninstaller.verify_command(constants.Constants(), sys.argv[2]))
     BridgePatcher()
