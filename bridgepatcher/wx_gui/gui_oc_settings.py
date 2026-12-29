@@ -399,7 +399,7 @@ class OCSettingsFrame(wx.Frame):
                         "Enable booting macOS from",
                         "FireWire drives.",
                     ],
-                    "condition": generate_smbios.check_firewire(self.constants.custom_model or self.constants.computer.real_model)
+                    "condition": not (generate_smbios.check_firewire(self.constants.custom_model or self.constants.computer.real_model) is False)
                 },
                 "XHCI Booting": {
                     "type": "checkbox",
