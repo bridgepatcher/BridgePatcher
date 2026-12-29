@@ -254,8 +254,8 @@ class UpdateFrame(wx.Frame):
             sys.exit(3)
         self.expected_sha256 = published
         # Release notes of the version being installed, shown in the download window.
-        # Only prepared now because an older version is picked without a SHA256, and
-        # release notes without a checksum section get it from here.
+        # Prepared after the lookup above, so release notes without a checksum section
+        # get the published SHA256, also those of an older version.
         # gui_main_menu.py passes them already prepared; that's a no-op then.
         self.changelog = updates.changelog_from_release_notes(changelog, self.expected_sha256, self.url)
 
