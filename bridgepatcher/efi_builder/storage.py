@@ -147,6 +147,13 @@ class BuildStorage:
                 # - APPLE SSD AP0128H, AP0256H, etc
                 # - APPLE SSD AP0128J, AP0256J, etc
                 support.BuildSupport(self.model, self.constants, self.config).enable_kext("IOS3XeFamily.kext", self.constants.s3x_nvme_version, self.constants.s3x_nvme_path)
+        elif self.constants.allow_nvme_fixing is True:
+            # Drives and their device paths are unknown when building for another model, so ASPM can't be set per device
+            # NVMeFix ignores Apple controllers, including for -nvmefaspm
+            # https://github.com/acidanthera/NVMeFix/blob/1.1.3/NVMeFix/NVMeFix.cpp
+            logging.info("- Enabling 3rd Party NVMe power management")
+            self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"] += " -nvmefaspm"
+            support.BuildSupport(self.model, self.constants, self.config).enable_kext("NVMeFix.kext", self.constants.nvmefix_version, self.constants.nvmefix_path)
 
         # Restore S1X/S3X NVMe support removed in 14.0 Beta 2
         # Apple's usage of the S1X and S3X is quite sporadic and inconsistent, so we'll try a catch all for units with NVMe drives

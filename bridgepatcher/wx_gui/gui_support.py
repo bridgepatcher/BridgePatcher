@@ -785,11 +785,11 @@ class CheckProperties:
         """
         Check if host has an NVMe SSD without Apple's vendor ID
 
-        Matches efi_builder/storage.py, which only applies NVMe power management
-        to detected drives and thus never when building for another model
+        Always True when building for another model, as its drives can't be detected.
+        Matches efi_builder/storage.py
         """
         if self.constants.custom_model:
-            return False
+            return True
 
         return any(
             isinstance(controller, device_probe.NVMeController) and controller.vendor_id != 0x106b
