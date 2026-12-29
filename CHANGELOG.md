@@ -1,4 +1,30 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2026000 - 4.0.0 beta 26
+This release lets you uninstall BridgePatcher safely from its settings, and improves browsers and graphics on older Macs with Intel HD 4000 to Broadwell graphics or an Nvidia Kepler GPU.
+
+**If you have one of these GPUs:** build and install OpenCore with this version, restart, and then update the root patches. Some of the changes below need both.
+
+This release:
+- fixes a vulnerability where nothing checked that the uninstaller is genuine before it ran as root. `BridgePatcher-Uninstaller.pkg` could only be downloaded by hand, and unlike the installer, it didn't even check its own SHA256 ([#1292](https://github.com/bridgepatcher/BridgePatcher/pull/1292))
+  - **New button:** Settings > "Uninstall BridgePatcher..." downloads the uninstaller of your version and only opens it if its SHA256 and build attestation are valid.
+  - **If you open the uninstaller yourself:** it now checks itself before it removes anything. If something can't be verified, it warns you and you can cancel.
+
+Impact: an attacker who got you to download a fake uninstaller, for example from a typosquatting site, could have run their own code as root once you opened it and entered your password. Neither BridgePatcher nor the uninstaller would have warned you. A fake uninstaller can still leave out the check in the package, so please use the button in Settings, or verify the package as described in [SECURITY.md](https://github.com/bridgepatcher/BridgePatcher/blob/main/SECURITY.md) before you open it.
+
+- fixes a vulnerability where "Older Versions..." listed releases without checking that they're genuine. It only checked that a checksum file and a build attestation were attached, not that they were valid. Releases without a valid SHA256 and build attestation aren't listed anymore, and a package that changes after it was offered is refused ([#1291](https://github.com/bridgepatcher/BridgePatcher/pull/1291))
+
+Impact: beta 24 and 25 could offer a tampered release as if it were a normal older version. It couldn't be installed this way, because both versions already checked the SHA256 and build attestation after the download and refused the package if they weren't valid. Only Macs with "Turn Off Auto Updates" enabled show this list.
+
+- fixes a vulnerability in the GitHub Actions workflow that scans pull requests for malware and comments on them. A file name with a line break hid that file from ClamAV, and the check still passed. Beta 25 fixed this only in the other malware check. If ClamAV found malware, the comment naming the infected file was also missing. The app itself isn't affected
+
+Impact: someone who opened a pull request could have hidden a file from one of the two ClamAV scans. The other one has blocked such file names since beta 25, so the pull request would still have failed.
+
+- lets browsers use Metal for web graphics such as WebGL on macOS Monterey and newer, on Macs whose model they block for being too old. This adds AngleMetalFixup 0.1.3 to OpenCore and a small library to the root patches for Intel Ivy Bridge, Haswell and Broadwell and Nvidia Kepler GPUs. It's never used on T2 Macs, and Firefox isn't supported. Please report any problems. thx [cook0001](https://github.com/cook0001) ([#1290](https://github.com/bridgepatcher/BridgePatcher/pull/1290))
+- adds KeplerFixup 0.1.0 for Nvidia Kepler GPUs on macOS Monterey and newer. Each time the GPU changed its speed, macOS wrote many errors to the system log and briefly locked the GPU for no reason. It isn't used if Nvidia Web Drivers are forced. So far this was tested on a MacBook Pro 15-inch 2012 (MacBookPro10,1) with macOS Sequoia, so please report any problems on other Macs. thx [cook0001](https://github.com/cook0001) ([#1288](https://github.com/bridgepatcher/BridgePatcher/pull/1288))
+- updates PatchCraft's PatcherSupportPkg to 0.0.6, with a faster version of the library that the browser fix above uses. The other root patches don't change. thx [cook0001](https://github.com/cook0001) ([#1290](https://github.com/bridgepatcher/BridgePatcher/pull/1290))
+- fixes "Older Versions..." not showing the SHA256 in the download window if the release notes don't include it, and makes sure that nothing is installed if no version was selected. Found by [cook0001](https://github.com/cook0001) ([#1289](https://github.com/bridgepatcher/BridgePatcher/pull/1289))
+- aligns the buttons on the Advanced tab in Settings ([#1293](https://github.com/bridgepatcher/BridgePatcher/pull/1293))
+
 ## 4.0.0.2025000 - 4.0.0 beta 25
 This release fixes Wi-Fi sometimes not finding any networks on macOS Tahoe on Macs with older Broadcom cards, and updates the graphics patches for Nvidia Kepler GPUs.
 
