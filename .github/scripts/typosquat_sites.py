@@ -11,7 +11,6 @@ import hashlib
 import html
 import http.client
 import io
-import ipaddress
 import itertools
 import json
 import os
@@ -31,9 +30,10 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safe_net  # noqa: E402
 from bridgepatcher_tracker import MISLEADS, REDIRECTS, UNCHECKED, Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
-                             looks_like, paginate, request, skeleton, summary, variants)
+                             looks_like, paginate, request, skeleton, summary, unlinked, variants)
 from user_agent import BROWSER_USER_AGENTS, user_agent
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
@@ -237,6 +237,7 @@ VPN_ACTIVE = os.environ.get("VPN_ACTIVE", "false").lower() == "true"
 # HTTP/2 handshake of a real browser (curl_cffi): bot protection can tell Python's own TLS client apart
 # from a browser by its handshake alone (its JA3/JA4 fingerprint), whatever the User-Agent says.
 # Certificates are verified as usual. Without curl_cffi installed this step is skipped.
+MAX_TLS_REDIRECTS = 5
 TLS_BROWSERS = ("safari", "safari_ios", "chrome", "firefox", "edge")
 # Bot challenges and firewall block pages of the big CDNs (Cloudflare, Akamai, Sucuri, Imperva)
 BLOCK_PAGE = re.compile(
@@ -267,7 +268,8 @@ HOST_TLS = {}
 
 def no_answer(err):
     """Why fetch() got no answer (err: the exception, or URLError's reason), or None if it can't be a block."""
-    network = isinstance(err, (OSError, http.client.HTTPException)) and not isinstance(err, socket.gaierror)
+    network = (isinstance(err, (OSError, http.client.HTTPException))
+               and not isinstance(err, (socket.gaierror, safe_net.NotPublic)))
     return f"{type(err).__name__}: {err}"[:120] if network else None
 
 
@@ -294,6 +296,40 @@ def blocked(status, headers, body):
         (headers.get("cf-mitigated") or "").lower() == "challenge" or bool(BLOCK_PAGE.search(body))))
 
 
+# How long fetch() keeps trying other user agents on one address, which all may take their time to answer
+FETCH_BUDGET = 120
+# Elements the checks read together with their end tag, e.g. <script>...</script>
+PAIRED_TAGS = ("script", "style", "noscript", "a", "button", "article", "main", "title", "h1")
+MAX_UNCLOSED = 50
+MAX_TAIL = 20_000
+MAX_META = 20_000
+
+
+def tame(page):
+    """The page without what only makes the checks slow. They search from every "<tag" for its ">" and end tag,
+    so a page of nothing but start tags would keep one busy for hours and with it the whole scan. What's
+    after such tags is kept, so they can't be used to hide something from the checks either:
+      - of an element's start tags after its last end tag, only MAX_UNCLOSED stay tags (the others can't match)
+      - after MAX_UNCLOSED "<tag" without a ">", one is added
+      - text after the last ">" (never a whole tag) is cut to MAX_TAIL, a meta tag to MAX_META"""
+    page = page[:page.rfind(">") + 1 + MAX_TAIL]
+    out, unclosed = [], 0
+    for piece in re.split(r"(>|<(?=[a-z]))", page, flags=re.IGNORECASE):
+        unclosed = 0 if piece == ">" else unclosed + (piece == "<")
+        if unclosed > MAX_UNCLOSED:
+            out.append(">")
+            unclosed = 1
+        out.append(piece)
+    page = "".join(out)
+    page = re.sub(r"<meta\b[^>]*", lambda m: m.group(0)[:MAX_META], page, flags=re.IGNORECASE)
+    for tag in PAIRED_TAGS:
+        last = max((m.start() for m in re.finditer(rf"</{tag}\b", page, re.IGNORECASE)), default=0)
+        seen = itertools.count(1)
+        page = page[:last] + re.sub(rf"<(?={tag}\b)", lambda _m, n=seen: "<" if next(n) <= MAX_UNCLOSED else " ",
+                                    page[last:], flags=re.IGNORECASE)
+    return page
+
+
 def _fetch_as(url, host, agent, limit, error_body, any_type):
     """One GET of url with the user agent agent (see fetch()). Returns (status, final_url, html, why, refused):
     why: the block page or missing answer to note in NO_ANSWER (None if the site answered), refused: the
@@ -302,13 +338,13 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
     for ctx in (ssl.create_default_context(), ssl._create_unverified_context()):
         req = urllib.request.Request(url, headers={"User-Agent": agent, "Accept": "text/html,*/*;q=0.8"})
         try:
-            with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
+            with safe_net.open_url(req, timeout=15, context=ctx) as r:
                 ctype = r.headers.get("Content-Type", "")
                 body = r.read(limit) if (any_type or "html" in ctype or "text" in ctype) else b""
                 text, final = body.decode("utf-8", "replace"), r.geturl()
                 same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
                 why = f"HTTP {r.status} bot check page" if same_host and CHALLENGE_PAGE.search(text) else None
-                return r.status, final, text, why, False
+                return r.status, final, text if any_type else tame(text), why, False
         except urllib.error.HTTPError as e:
             body = ""
             final = e.geturl() or url
@@ -323,7 +359,7 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
             # that doesn't exist, sent on to gitlab.com's sign-in page) is another site's answer
             if blocked(e.code, e.headers, body) and same_host:
                 why = f"HTTP {e.code} block page"
-            return e.code, final, body if error_body else "", why, same_host and e.code in UA_REFUSED
+            return e.code, final, tame(body) if error_body else "", why, same_host and e.code in UA_REFUSED
         except urllib.error.URLError as e:
             why = no_answer(e.reason)
             if isinstance(e.reason, ssl.SSLError):
@@ -335,11 +371,31 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
     return None, url, "", why, False
 
 
+def _open_tls(session, resolve_option, url):
+    """session.get() with safe_net's rules: every redirect is followed here, only to public addresses, and
+    curl connects to the very address that was checked (resolve_option: CurlOpt.RESOLVE)."""
+    for _ in range(MAX_TLS_REDIRECTS + 1):
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise safe_net.NotPublic(f"{url[:80]} isn't a web address")
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        ips = list(dict.fromkeys(info[4][0] for info in safe_net.public_addresses(parts.hostname, port)))
+        listed = ",".join(f"[{ip}]" if ":" in ip else ip for ip in ips)
+        session.curl_options = {resolve_option: [f"{parts.hostname}:{port}:{listed}"]}
+        r = session.get(url, timeout=15, stream=True, allow_redirects=False)
+        there = r.headers.get("Location")
+        if r.status_code not in (301, 302, 303, 307, 308) or not there:
+            return r
+        r.close()
+        url = urllib.parse.urljoin(url, there)
+    raise OSError("too many redirects")
+
+
 def _fetch_tls(url, host, limit, error_body, any_type):
     """GET url with the TLS handshake and headers of a real browser (TLS_BROWSERS, see fetch()).
     Returns (status, final_url, html) from the first browser the site lets in, or None."""
     try:
-        from curl_cffi import CurlError
+        from curl_cffi import CurlError, CurlOpt
         from curl_cffi import requests as browser_tls
     except ImportError:
         return None
@@ -347,20 +403,21 @@ def _fetch_tls(url, host, limit, error_body, any_type):
     for browser in [first] + [b for b in TLS_BROWSERS if b != first]:
         try:
             with browser_tls.Session(impersonate=browser) as session:
-                r = session.get(url, timeout=15, stream=True)
+                r, late = _open_tls(session, CurlOpt.RESOLVE, url), time.monotonic() + safe_net.PAGE_DEADLINE
                 try:
                     ctype = r.headers.get("Content-Type", "")
                     raw = b""
                     if any_type or "html" in ctype or "text" in ctype:
                         for chunk in r.iter_content():
                             raw += chunk
-                            if len(raw) >= limit:
+                            if len(raw) >= limit or time.monotonic() > late:
                                 break
                     body = raw[:limit].decode("utf-8", "replace")
+                    body = body if any_type else tame(body)
                     status, final = r.status_code, str(r.url)
                 finally:
                     r.close()
-        except (CurlError, OSError) as e:  # no answer to this browser either, or a certificate error
+        except (CurlError, OSError, ValueError) as e:  # no answer to this browser either, or a certificate error
             print(f"  {host}: {browser} TLS handshake failed ({type(e).__name__}: {str(e)[:80]})")
             continue
         same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
@@ -390,7 +447,7 @@ def fetch(url, limit=2_000_000, error_body=False, any_type=False):
             return result
         HOST_TLS.pop(host, None)  # no longer gets through: the user agents are tried again first
     first = HOST_UA.get(host, UA)
-    first_result = None
+    first_result, late = None, time.monotonic() + FETCH_BUDGET
     for agent in [first] + [a for a in (UA,) + BROWSER_USER_AGENTS if a != first]:
         status, final, page, why, refused = _fetch_as(url, host, agent, limit, error_body, any_type)
         if first_result is None:
@@ -404,6 +461,9 @@ def fetch(url, limit=2_000_000, error_body=False, any_type=False):
                 print(f"  {host} blocks the user agent {first[:60]}..., but lets in {agent[:60]}...")
                 HOST_UA[host] = agent
             return status, final, page
+        if time.monotonic() > late:
+            print(f"  {host} answers too slowly to try the other user agents")
+            break
     status, final, page, why = first_result
     # No user agent got through: try a real browser's TLS handshake (not for a name that doesn't resolve)
     if status is not None or why:
@@ -416,12 +476,16 @@ def fetch(url, limit=2_000_000, error_body=False, any_type=False):
     return status, final, page
 
 
+# Biggest answer read from a public service (crt.sh, WhoisDS, RDAP, news feeds, ...), also once unzipped
+MAX_ANSWER = 100 * 1024 * 1024
+
+
 def fetch_json(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
+            with safe_net.open_url(req, timeout=timeout, deadline=3 * timeout) as r:
+                return json.loads(safe_net.read_limited(r, MAX_ANSWER))
         except urllib.error.HTTPError as e:
             # rdap.org and crt.sh rate-limit bursts: wait and retry instead of reporting "no data"
             if e.code not in (429, 502, 503, 504) or attempt == 3:
@@ -580,12 +644,15 @@ def nrd_domains(days):
         url = f"https://whoisds.com/whois-database/newly-registered-domains/{token}/nrd"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=90) as r:
-                data = r.read()
+            with safe_net.open_url(req, timeout=90, deadline=300) as r:
+                data = safe_net.read_limited(r, MAX_ANSWER)
             with zipfile.ZipFile(io.BytesIO(data)) as z:
+                left = MAX_ANSWER
                 for name in z.namelist():
-                    domains.update(line.strip().lower()
-                                   for line in z.read(name).decode("ascii", "ignore").split())
+                    with z.open(name) as member:
+                        text = safe_net.read_limited(member, left)
+                    left -= len(text)
+                    domains.update(line.strip().lower() for line in text.decode("ascii", "ignore").split())
         except Exception as e:
             print(f"::warning::Newly registered domain list for {day} unavailable: {e}")
     print(f"{len(domains)} newly registered domains checked")
@@ -738,7 +805,7 @@ def page_redirect(page, base):
         return None
     # The page chooses the address, so it must not lead into the runner's own network
     ips = resolve(parts.hostname)
-    return target if ips and all(ipaddress.ip_address(ip).is_global for ip in ips) else None
+    return target if ips and all(safe_net.is_public(ip) for ip in ips) else None
 
 
 def follow_page_redirects(status, final, page):
@@ -1238,8 +1305,8 @@ BENIGN_SCRIPT_HOSTS = (
 # cross-origin tag.min.js / vignette.min.js / ntfc.php / 400|401/<id> script on rotating domains
 MONETAG_ZONE_LOADER = re.compile(
     r"""(?:\bdataset\.zone\s*=\s*['"]?\d{5,}['"]?|\bdata-zone\s*=\s*['"]?\d{5,}['"]?)"""
-    r"""[\s\S]{0,200}?(?:(?:https?:)?//[^'"\s<>]+/(?:(?:tag|vignette)\.min\.js|ntfc\.php|40[01]/\d{5,}))"""
-    r"""|(?:(?:https?:)?//[^'"\s<>]+/(?:(?:tag|vignette)\.min\.js|ntfc\.php|40[01]/\d{5,}))"""
+    r"""[\s\S]{0,200}?(?:(?:https?:)?//[^'"\s<>]{1,1000}/(?:(?:tag|vignette)\.min\.js|ntfc\.php|40[01]/\d{5,}))"""
+    r"""|(?:(?:https?:)?//[^'"\s<>]{1,1000}/(?:(?:tag|vignette)\.min\.js|ntfc\.php|40[01]/\d{5,}))"""
     r"""[\s\S]{0,200}?(?:\bdataset\.zone\s*=\s*['"]?\d{5,}['"]?|\bdata-zone\s*=\s*['"]?\d{5,}['"]?)""",
     re.I,
 )
@@ -1341,6 +1408,10 @@ def malware_kind(signature):
     return f"{kind} ({family}{', ' + platform if platform else ''})"
 
 
+# How long one file may take to download (seconds)
+DOWNLOAD_DEADLINE = 900
+
+
 def _download_for_scan(url, folder, n):
     """Download url into folder for the malware scan, without opening it. Returns the path or None."""
     parts = urllib.parse.urlsplit(url)
@@ -1351,7 +1422,7 @@ def _download_for_scan(url, folder, n):
     host = parts.hostname.lower()
     req = urllib.request.Request(url, headers={"User-Agent": HOST_UA.get(host, UA)})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
+        with safe_net.open_url(req, timeout=60, deadline=DOWNLOAD_DEADLINE) as r, open(path, "wb") as f:
             size, expected = 0, r.headers.get("Content-Length")
             while chunk := r.read(1024 * 1024):
                 size += len(chunk)
@@ -2147,8 +2218,8 @@ def fetch_feed(name, url, query, market):
     """Items of the RSS feed at `url`, or [] (recorded in FEED_FAILURES) if there is none."""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.1"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            raw = r.read()
+        with safe_net.open_url(req, timeout=30, deadline=90) as r:
+            raw = safe_net.read_limited(r, MAX_ANSWER)
     except Exception as e:
         FEED_FAILURES.append((name, query, market, str(e) or type(e).__name__))
         return []
@@ -2361,12 +2432,12 @@ def tracker_entry(r, tracker):
     if r.get("article"):
         family = r.get("family", r["host"])
         if r.get("kind") == "false-claim":
-            what = f"{r['false_claim']}: “{r['title'] or r['claim'][:140]}”"
+            what = f"{r['false_claim']}: “{unlinked(r['title'] or r['claim'][:140])}”"
         elif r.get("kind") == "malvertising":
-            what = f"article about the project on a page with risky ads: “{r['title']}”"
+            what = f"article about the project on a page with risky ads: “{unlinked(r['title'])}”"
         else:
             what = (f"presents BridgePatcher's T2 support as news about Dortania's OpenCore Legacy Patcher, "
-                    f"without naming BridgePatcher: “{r['title']}”")
+                    f"without naming BridgePatcher: “{unlinked(r['title'])}”")
         hosts = [h for h, _u, _t in r.get("editions", [])]
         what += f" ({r['url']})"
         if hosts:
@@ -2406,7 +2477,7 @@ def tracker_entry(r, tracker):
     if r.get("repo"):
         parts.append(f"site of the copycat repo {r['repo']}")
     if r.get("title"):
-        parts.append(f"“{r['title']}”")
+        parts.append(f"“{unlinked(r['title'])}”")
     if marks:
         parts.append("names the project")
     if r.get("unused"):

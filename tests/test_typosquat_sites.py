@@ -158,6 +158,8 @@ class TestBotCheckPage(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        # fetch() doesn't connect to addresses like this one otherwise (safe_net.is_public())
+        self.enterContext(mock.patch.object(self.ts.safe_net, "is_public", return_value=True))
         return f"http://127.0.0.1:{server.server_port}/"
 
     def test_bot_check_with_http_200_counts_as_blocked(self) -> None:
@@ -296,7 +298,7 @@ class TestHostedBuilds(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(self.ts.urllib.request, "urlopen", return_value=Reply(self.GOOD)),
+            mock.patch.object(self.ts.safe_net, "open_url", return_value=Reply(self.GOOD)),
         ):
             self.assertIsNone(self.ts._download_for_scan(self.FILE, folder, 0))
 

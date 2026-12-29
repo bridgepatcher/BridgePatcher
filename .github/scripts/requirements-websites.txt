@@ -1,0 +1,13 @@
+# curl_cffi and what it needs, for the watches that check websites (typosquat_sites.fetch()), only as the exact
+# files PyPI had when this was written: pip refuses anything else (--require-hashes). Python 3.13 on x64 Windows
+# and Linux runners. After raising a version, replace its hashes with the ones PyPI lists for these files.
+curl_cffi==0.17.1 \
+    --hash=sha256:1772943383feef3e9d3234c0f7955a7a03de8ccf4b9d765a61d03fa3918bd232 \
+    --hash=sha256:ee47c4c8ae6a5e5893f99008648a6f1cc744ba5d8a42526395597775de589dd6
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+cffi==2.1.1 \
+    --hash=sha256:a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2 \
+    --hash=sha256:1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e

@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from typosquat_watch import (copied_commit, describe_copy, fingerprints, fold, fork_of_own_repo, get,
-                             NOT_AFFILIATED, request, shared_history, summary)  # noqa: E402
+                             NOT_AFFILIATED, request, shared_history, summary, unlinked)  # noqa: E402
 from typosquat_sites import DOWNLOAD_EXT, UA, fetch, rdap  # noqa: E402
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
@@ -313,7 +313,7 @@ def main():
                                                 "request": "— (report it: **Report repository** in its sidebar)"})
         else:
             reg = rdap(f["name"]) if not f["name"].endswith(".github.io") else {}
-            what = (f"“{f['title'] or '—'}”, names the project in its {f['where']}; "
+            what = (f"“{unlinked(f['title']) or '—'}”, names the project in its {f['where']}; "
                     + ("links to the official repo; " if f["links_official"] else "doesn't link to the official repo; ")
                     + (f"downloads outside GitHub: {', '.join(f['downloads'])}" if f["downloads"] else "no outside downloads"))
             report = (f"{reg.get('registrar') or 'registrar'} ({reg.get('abuse') or 'abuse contact unknown'}), "

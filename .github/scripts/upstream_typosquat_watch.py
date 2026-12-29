@@ -39,9 +39,10 @@ import lookalike_triage as triage  # noqa: E402
 import malicious_forks  # noqa: E402
 import typosquat_sites as ts  # noqa: E402
 from bridgepatcher_tracker import REASONS_LIMIT, REDIRECTS, UNCHECKED, name_only, name_rule, status_of  # noqa: E402
-from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, looks_like,  # noqa: E402
-                             non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
-                             says_unofficial, shared_history, shipped_version, summary, variants, version_jump, version_key)
+from typosquat_watch import (assess, cell_text, contains_name, fake_release, fake_version, get, inert,  # noqa: E402
+                             looks_like, non_affiliation_notice, paginate, post, readme_text, release_version, releases, request,
+                             says_unofficial, shared_history, shipped_version, summary, variants, unlinked, version_jump,
+                             version_key)
 
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 # Triage run (lookalike_triage.py): apply maintainers' dismissals and regenerate the issues, no scan
@@ -107,7 +108,7 @@ ABUSE_FORMS = {"cloudflare": "https://abuse.cloudflare.com/",
 
 
 def cell(text, limit=80):
-    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    text = re.sub(r"\s+", " ", inert(text or "")).strip()
     if len(text) > limit:
         text = text[:limit - 1] + "…"
     return text.replace("|", "\\|").replace("`", "'") or "—"
@@ -901,7 +902,7 @@ def scan_sites(watch):
     found = {}
     for r in results:
         found[r["host"]] = {
-            "title": cell((f"{ts.redirect_note(r)} · " if r.get("redirect") else "") + html.unescape(r["title"])
+            "title": cell((f"{ts.redirect_note(r)} · " if r.get("redirect") else "") + unlinked(html.unescape(r["title"]))
                           + (f" · ⛔ {'; '.join(r['threats'])}" if r.get("threats") else ""), 320 if r.get("redirect") else 160),
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
             "status": checked_status(r) + ts.site_notes(r),
@@ -957,7 +958,7 @@ def scan_copycat_sites(found_repos):
         if not r:
             continue
         key = f"{host}{path.rstrip('/')}"
-        title = html.unescape(r["title"]) or "—"
+        title = unlinked(html.unescape(r["title"])) or "—"
         if r.get("fake404"):
             title = f"fake 404 page, HTTP {r['status']} ({title})"
         if r.get("redirect"):
@@ -1045,7 +1046,7 @@ def scan_fork_sites(found_repos, skip):
         if not (others or r.get("fake404") or r.get("threats")):
             harmless.add(key)  # forks are only listed when deceptive
             continue
-        title = html.unescape(r["title"]) or "—"
+        title = unlinked(html.unescape(r["title"])) or "—"
         sites[key] = {
             "downloads": cell(", ".join(r["download_hosts"]) or "no download links", 60),
             "owner": site_owner(host, r.get("ips") or None),
@@ -1194,7 +1195,8 @@ def pack_state(state):
 
 
 def load_state(body):
-    m = STATE_RE.search(body or "")
+    # The last one: the state is written at the end, after everything that names a finding
+    m = next(reversed(list(STATE_RE.finditer(body or ""))), None)
     if not m:
         return {"sites": {}, "repos": {}, "spam": {}, "watch": {}, "parked": {}, "handled": {}, "dismissed": {}}
     data = base64.b64decode(m.group(1))
@@ -1234,7 +1236,7 @@ def apply_dismissals(state, issues):
         else:
             new.pop(key, None)
     by_label = {}
-    for issue, names in triage.labelled(paginate, ISSUE_REPO, (LABEL, FORK_LABEL)):
+    for issue, names in triage.labelled(paginate, request, ISSUE_REPO, (LABEL, FORK_LABEL)):
         for key in sorted(names):
             hit = find(key)
             if key in new or not (hit or old.get(key, {}).get("via")):
@@ -1261,7 +1263,7 @@ def dismissed_section(state, forks):
         return []
     out = ["", f"<details><summary>Dismissed by maintainers ({len(gone)})</summary>", "",
            "| Name | Why | By | Since |", "|---|---|---|---|"]
-    out += [f"| `{n}` | {d.get('reason', '—')} | {d.get('by', '—')} | {d.get('on', '—')} |" for n, d in sorted(gone.items())]
+    out += [f"| `{cell(n, 300)}` | {d.get('reason', '—')} | {d.get('by', '—')} | {d.get('on', '—')} |" for n, d in sorted(gone.items())]
     return out + ["", "</details>"]
 
 
@@ -1337,7 +1339,7 @@ def gone_section(gone_sites, gone_repos):
         return []
     out = ["", f"<details><summary>No longer imitating or reachable ({len(gone_sites) + len(gone_repos)})"
            "</summary>", "", "| Name | Status now | Belonged to | Last seen |", "|---|---|---|---|"]
-    out += [f"| `{k}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['last_seen']} |"
+    out += [f"| `{cell(k, 300)}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['last_seen']} |"
             for k, e in sorted({**gone_sites, **gone_repos}.items())]
     return out + ["", "</details>"]
 
@@ -1374,7 +1376,7 @@ def render(state, seen, forks_issue=None):
         named = lambda h, e: name_only(e) if ts.squat_type(split_key(h)[0]) else ""
         out += ["| Site | Type | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or e.get('type') or '—'} | {e.get('status', '—')}{named(h, e)} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += [f"| `{cell(h, 300)}`{mentioned(state, e)} | {ts.squat_type(split_key(h)[0]) or e.get('type') or '—'} | {e.get('status', '—')}{named(h, e)} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", "🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the host's "
@@ -1396,7 +1398,7 @@ def render(state, seen, forks_issue=None):
                 "alone doesn't prove bad intent, but registering a name too close to the official one is still considered "
                 "typosquatting or cybersquatting (see *Type*). Names without a type are only similar.", "",
                 "| Domain | Type | Status | Belongs to | Noticed |", "|---|---|---|---|---|"]
-        out += [f"| `{h}` | {ts.squat_type(h) or '—'} | {e['status']} | {e['owner']} | {e['since']} |" for h, e in sorted(parked.items())]
+        out += [f"| `{cell(h, 300)}` | {ts.squat_type(h) or '—'} | {e['status']} | {e['owner']} | {e['since']} |" for h, e in sorted(parked.items())]
     if other:
         out += ["", f"### Other sites to avoid ({len(other)})",
                 "These don't imitate the name, but they mislead visitors about "
@@ -1404,7 +1406,7 @@ def render(state, seen, forks_issue=None):
                 "articles presenting an unofficial fork's T2 support as the project's, claiming support it doesn't "
                 "have such as macOS 27 or Apple silicon Macs, or loading ad networks malicious ads come through).", "",
                 "| Site | Status | Belongs to | What we found | Details |", "|---|---|---|---|---|"]
-        out += [f"| `{h}` | {e['status']} | {e['owner']} | {e['what']} | {e['doc']} |" for h, e in sorted(other.items())]
+        out += [f"| `{cell(h, 300)}` | {e['status']} | {e['owner']} | {e['what']} | {e['doc']} |" for h, e in sorted(other.items())]
     to_report = {h: e["report"] for h, e in {**sites, **parked, **other}.items() if e.get("report")}
     if to_report:
         out += ["", "<details><summary>Where to report these sites (IP addresses, registrar, DNS, hosting)"
@@ -1414,14 +1416,14 @@ def render(state, seen, forks_issue=None):
                 "(e.g. a link to this issue).", "",
                 "| Site | IP addresses | Registered | Registrar (abuse contact) | DNS provider (abuse contact) "
                 "| Hosting (abuse contact) |", "|---|---|---|---|---|---|"]
-        out += [f"| `{h}` | {r['ips']} | {r['registered']} | {r['registrar']} | {r['dns']} | {r['hosting']} |"
+        out += [f"| `{cell(h, 300)}` | {r['ips']} | {r['registered']} | {r['registrar']} | {r['dns']} | {r['hosting']} |"
                 for h, r in sorted(to_report.items())]
         out += ["", "</details>"]
     out += ["", f"### GitHub repositories ({len(repos)})"]
     if repos:
         out += ["| Repository | Status | Belongs to | Why it's listed | First seen | Last seen |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| `{r}`{mentioned(state, e)} | {entry_status(e) or '—'}{name_only(e)} | {e.get('owner', '—')} | {e['reasons']} "
+        out += [f"| `{cell(r, 300)}`{mentioned(state, e)} | {entry_status(e) or '—'}{name_only(e)} | {e.get('owner', '—')} | {e['reasons']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for r, e in sorted(repos.items())]
         if any(is_malicious(e) for e in repos.values()):
             out += ["", ("🐛 *Malicious*: malware was found in its code or latest release, or its releases hide "
@@ -1446,7 +1448,7 @@ def render(state, seen, forks_issue=None):
                 "https://github.com/contact/report-abuse (reason: spam).", "",
                 "| Repository | Status | Belongs to | What's in it | First seen | Last seen |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| `{r}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['reasons']} | {e['first_seen']} "
+        out += [f"| `{cell(r, 300)}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['reasons']} | {e['first_seen']} "
                 f"| {e['last_seen']} |" for r, e in sorted(spam.items())]
     ours = own_forks(state, seen)
     if ours:
@@ -1460,7 +1462,7 @@ def render(state, seen, forks_issue=None):
                 "They aren't updated by this project, though, so get BridgePatcher from the official source above. "
                 "They're checked on every run and listed above if that changes.", "",
                 "| Repository | Status | Belongs to | What it contains |", "|---|---|---|---|"]
-        out += [f"| `{r}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['reasons']} |" for r, e in sorted(ours.items())]
+        out += [f"| `{cell(r, 300)}` | {e.get('status', '—')} | {e.get('owner', '—')} | {e['reasons']} |" for r, e in sorted(ours.items())]
         out += ["", "</details>"]
     out += gone_section(gone_sites, gone_repos)
     out += dismissed_section(state, forks=False)
@@ -1514,7 +1516,7 @@ def render_forks(state, seen, typosquat_issue=None):
     if repos:
         out += ["| Repository | Status | Belongs to | Why it's listed | First seen | Last seen |",
                 "|---|---|---|---|---|---|"]
-        out += [f"| `{r}`{mentioned(state, e)} | {entry_status(e) or '—'} | {e.get('owner', '—')} | {e['reasons']} "
+        out += [f"| `{cell(r, 300)}`{mentioned(state, e)} | {entry_status(e) or '—'} | {e.get('owner', '—')} | {e['reasons']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for r, e in sorted(repos.items())]
         if any(is_malicious(e) for e in repos.values()):
             out += ["", ("🐛 *Malicious*: malware was found in its code or latest release, its README sends people "
@@ -1538,7 +1540,7 @@ def render_forks(state, seen, typosquat_issue=None):
         out += ["", f"### Websites published from forks ({len(sites)})",
                 "| Site | Status | Belongs to | Page title | Download links point to | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{h}`{mentioned(state, e)} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
+        out += [f"| `{cell(h, 300)}`{mentioned(state, e)} | {e.get('status', '—')} | {e.get('owner', '—')} | {e['title']} | {e['downloads']} "
                 f"| {e['first_seen']} | {e['last_seen']} |" for h, e in sorted(sites.items())]
         if any(e.get("status") == FAKE_404 for e in sites.values()):
             out += ["", ("🟠 *Fake 404*: the address shows the owner's own \"not found\" page instead of the "
@@ -1587,7 +1589,7 @@ def bridgepatcher_mentions():
         if BP_MARKER not in body or "pull_request" in issue:
             continue
         logins |= {m.lower() for m in re.findall(r"@([A-Za-z0-9][A-Za-z0-9-]{0,38})", body)}
-        m = BP_STATE_RE.search(body)
+        m = next(reversed(list(BP_STATE_RE.finditer(body))), None)
         try:
             bp = json.loads(base64.b64decode(m.group(1))) if m else {}
         except ValueError:
@@ -1766,10 +1768,10 @@ def main():
         mine = lambda keys, f=forks: [k for k in keys if is_fork(k) == f]
         lines = [f"- repository `{r}` is now listed as 🐛 malicious" for r in mine(now_malicious)]
         lines += [f"- repository `{r}` is now listed with ⚠️ a warning" for r in mine(now_warned)]
-        lines += [f"- website `{h}`" for h in mine(new_sites)]
-        lines += [f"- `{k}` is back online after being taken down" for k in mine(back)]
+        lines += [f"- website `{cell(h, 300)}`" for h in mine(new_sites)]
+        lines += [f"- `{cell(k, 300)}` is back online after being taken down" for k in mine(back)]
         if not forks:
-            lines += [f"- misleading article on `{h}`" for h in new_other]
+            lines += [f"- misleading article on `{cell(h, 300)}`" for h in new_other]
         lines += [f"- repository `{r}`" for r in mine(new_repos) if not state["repos"][r].get("own_fork")]
         if lines:
             post(f"/repos/{ISSUE_REPO}/issues/{issue['number']}/comments",

@@ -53,6 +53,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import urllib.parse
 
 import yaml
 
@@ -375,7 +376,9 @@ def file_of(finding):
     """The file a finding line is about."""
     if " — " in finding:  # License Guard: "<title> — <path>"
         return finding.rsplit(" — ", 1)[1].strip()
-    return re.split(r"[:,]", re.sub(r"^::error file=", "", finding.strip()), maxsplit=1)[0]
+    name = re.split(r"[:,]", re.sub(r"^::error file=", "", finding.strip()), maxsplit=1)[0]
+    # In a workflow command, malware_tree_scan.js escapes what would end the name early
+    return urllib.parse.unquote(name) if finding.strip().startswith("::error file=") else name
 
 
 def malware_patterns(checker, folder, paths):

@@ -58,6 +58,7 @@ import lookalike_malware
 
 # Reads the app a release asset ships, for fake_release()
 import release_assets
+import safe_net
 from user_agent import user_agent
 
 API = "https://api.github.com"
@@ -104,13 +105,18 @@ HEADERS = {
     "User-Agent": user_agent(),
 }
 
+# For every request made with urlopen(), here and in the other watches
+urllib.request.install_opener(urllib.request.build_opener(safe_net.KeepTokens()))
+
 # --------------------------------------------------------------------- API --
 
 def request(method, url, body=None):
     """One GitHub API request. Returns (status, data, headers). Waits out rate limits, and tries again
     when the connection drops or times out. Except for a REST POST: GitHub may have handled it before
     the connection dropped, and sending it again could open an issue or post a comment twice."""
-    if not url.startswith("http"):
+    if not url.startswith(f"{API}/"):  # the token only ever goes to GitHub's API
+        if not url.startswith("/"):
+            raise ValueError(f"not a GitHub API address: {url}")
         url = API + url
     data = json.dumps(body).encode() if body is not None else None
     repeatable = method != "POST" or url == f"{API}/graphql"
@@ -1499,6 +1505,19 @@ def fake_release(full, checked=None, limit=RELEASE_CHECKS):
                 reason = reason or found
                 break  # the app was in this asset
     return reason, results
+
+
+def inert(text):
+    """Text from someone else's repository or website, for an issue: without @mentions (they'd notify
+    people), HTML, and comments like the ones the trackers keep their state in."""
+    text = re.sub(r"(?<!\w)@(?=[A-Za-z0-9])", "@\u200b", str(text))
+    return re.sub(r"<(?=[A-Za-z/!?])", "&lt;", text)
+
+
+def unlinked(text):
+    """A page's title, which its owner chooses, without links GitHub would make clickable."""
+    text = re.sub(r"\b(https?|ftp):(?=//)", r"\1[:]", str(text), flags=re.IGNORECASE)
+    return re.sub(r"\bwww\.", "www[.]", text, flags=re.IGNORECASE).replace("](", "] (")
 
 
 def cell_text(text):

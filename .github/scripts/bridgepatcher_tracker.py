@@ -26,7 +26,7 @@ import re
 
 import lookalike_triage as triage
 from lookalike_triage import MAINTAINERS
-from typosquat_watch import paginate, post, request
+from typosquat_watch import inert, paginate, post, request
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
 LABEL = "lookalike-tracker"
@@ -130,7 +130,7 @@ REASONS_LIMIT = 1000
 
 
 def cell(text, limit=300):
-    text = re.sub(r"\s+", " ", str(text or "")).replace("|", "\\|").replace("`", "'").strip()
+    text = re.sub(r"\s+", " ", inert(text or "")).replace("|", "\\|").replace("`", "'").strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -180,7 +180,8 @@ def find_issue(label=LABEL, marker=MARKER):
 
 
 def load_state(body):
-    m = STATE_RE.search(body or "")
+    # The last one: the tracker writes its state at the end, after everything that names a finding
+    m = next(reversed(list(STATE_RE.finditer(body or ""))), None)
     state = json.loads(base64.b64decode(m.group(1))) if m else {}
     for k in SECTIONS + ("dismissed",):
         state.setdefault(k, {})
@@ -261,7 +262,7 @@ class Tracker:
         for k in before:
             del state["dismissed"][k]
         by_label = {}
-        for issue, names in triage.labelled(paginate, ORIGINAL, (LABEL, LOOKALIKE_LABEL)):
+        for issue, names in triage.labelled(paginate, request, ORIGINAL, (LABEL, LOOKALIKE_LABEL)):
             for key in sorted(norm_key(n) for n in names):
                 listed = any(key in state[s] for s in SECTIONS)
                 if key in state["dismissed"] or not (listed or key in before):
@@ -357,11 +358,11 @@ class Tracker:
             was = old.get((section, key))
             lines = news[is_lookalike(section, e)]
             if was is None:
-                lines.append(f"- {section[:-1]} `{e.get('name') or key}` — {cell(status_of(e), 80)}")
+                lines.append(f"- {section[:-1]} `{cell(e.get('name') or key)}` — {cell(status_of(e), 80)}")
             elif section == "repos" and status_of(e).startswith("🐛") and not status_of(was).startswith("🐛"):
-                lines.append(f"- `{e.get('name') or key}` is now listed as malicious: {cell(status_of(e), 120)}")
+                lines.append(f"- `{cell(e.get('name') or key)}` is now listed as malicious: {cell(status_of(e), 120)}")
             elif str(was.get("status", "")).startswith(("🔴", "🟡")) and online(e.get("status")):
-                lines.append(f"- `{e.get('name') or key}` is now online: {cell(e.get('status'), 60)}")
+                lines.append(f"- `{cell(e.get('name') or key)}` is now online: {cell(e.get('status'), 60)}")
         body = render(state, (lookalikes or {}).get("number"))
         if not latest:
             # The lookalike issue is opened on the next run, when it can link to this one
@@ -481,7 +482,7 @@ def render(state, other_issue=None, lookalike=False):
     if repos:
         out += ["| Repository | Status | What we found | Rename request | License notice | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(status_of(e) + ('' if lookalike else name_only(e)), 160)} "
+        out += [f"| `{cell(e.get('name') or k)}`{people(e)} | {cell(status_of(e) + ('' if lookalike else name_only(e)), 160)} "
                 f"| {cell(e.get('what'), REASONS_LIMIT)} "
                 f"| {cell(e.get('request') or '—', 120)} | {cell(e.get('license') or '—', 120)} "
                 f"| {e['first_seen']} | {e['last_seen']} |"
@@ -492,7 +493,7 @@ def render(state, other_issue=None, lookalike=False):
     if sites:
         out += ["| Site | Type | Status | What we found | Where to report | First seen | Last seen |",
                 "|---|---|---|---|---|---|---|"]
-        out += [f"| `{e.get('name') or k}`{people(e)} | {cell(e.get('type') or '—')} | {cell(e.get('status'), 80)} "
+        out += [f"| `{cell(e.get('name') or k)}`{people(e)} | {cell(e.get('type') or '—')} | {cell(e.get('status'), 80)} "
                 f"| {cell(e.get('what'), REASONS_LIMIT)} "
                 f"| {cell(e.get('report') or '—', 160)} | {e['first_seen']} | {e['last_seen']} |"
                 for k, e in sorted(sites.items())]
@@ -511,14 +512,14 @@ def render(state, other_issue=None, lookalike=False):
         out += ["", f"### Misleading articles ({len(arts)})"]
         if arts:
             out += ["| Site | What we found | First seen | Last seen |", "|---|---|---|---|"]
-            out += [f"| `{e.get('name') or k}` | {cell(e.get('what'), REASONS_LIMIT)} | {e['first_seen']} | {e['last_seen']} |"
+            out += [f"| `{cell(e.get('name') or k)}` | {cell(e.get('what'), REASONS_LIMIT)} | {e['first_seen']} | {e['last_seen']} |"
                     for k, e in sorted(arts.items())]
         else:
             out.append("None right now.")
     if gone:
         out += ["", f"<details><summary>Dismissed or handled ({len(gone)})</summary>", "",
                 "| Name | Why | Since |", "|---|---|---|"]
-        out += [f"| `{d.get('name') or k}` | {cell(d.get('reason'), 200)} | {d.get('on') or '—'} |"
+        out += [f"| `{cell(d.get('name') or k)}` | {cell(d.get('reason'), 200)} | {d.get('on') or '—'} |"
                 for k, d in sorted(gone.items())]
         out += ["", "</details>"]
     out += [

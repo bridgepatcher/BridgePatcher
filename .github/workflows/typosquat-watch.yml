@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/typosquat-watch.yml
       - .github/scripts/typosquat_watch.py
+      - .github/scripts/safe_net.py
       - .github/scripts/bridgepatcher_tracker.py
       - .github/scripts/malicious_forks.py
       - .github/scripts/typosquat_sites.py

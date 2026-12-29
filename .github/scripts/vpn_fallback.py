@@ -29,6 +29,7 @@ import tempfile
 import time
 import urllib.request
 
+from safe_net import clean_env
 from user_agent import user_agent
 
 SITE_BLOCKED = 3  # typosquat_sites: exit code when a site blocks the runner (SiteBlocked)
@@ -55,7 +56,8 @@ def tool(name):
 def run(cmd, timeout=300, **kwargs):
     """Run cmd (an argument list starting with an absolute path); True if it succeeded."""
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, **kwargs)
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False,
+                             **{"env": clean_env(), **kwargs})
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"  {os.path.basename(cmd[0])}: {e}")
         return False
@@ -134,7 +136,7 @@ def install_windows():
         # -EncodedCommand (UTF-16LE, base64), so Windows' command-line quoting can't change the script
         encoded = base64.b64encode(check.encode("utf-16-le")).decode("ascii")
         if not run([pwsh, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                   env={**os.environ, "WARP_MSI": msi}):
+                   env=clean_env(WARP_MSI=msi)):
             print("  the WARP installer's signature isn't Cloudflare's; not installed")
             return None
         if not run([msiexec, "/i", msi, "/qn", "/norestart"], timeout=600):

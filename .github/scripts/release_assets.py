@@ -42,6 +42,10 @@ MAX_ASSET_BYTES = int(os.environ.get("RELEASE_ASSET_MAX_MB", "2048")) * 1024 * 1
 MAX_TOC_BYTES = 16 * 1024 * 1024
 MAX_PLIST_BYTES = 1024 * 1024
 MAX_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024
+# Biggest unpacked pbzx chunk (Apple's tools make them 16 MB), and what unpack_pkg() writes in all: how much, how many files
+MAX_PBZX_CHUNK = 256 * 1024 * 1024
+MAX_WRITTEN_BYTES = 12 * 1024 * 1024 * 1024
+MAX_WRITTEN_FILES = 300_000
 CHUNK = 1024 * 1024
 # An app's own Info.plist: "<...>/Name.app/Contents/Info.plist", not one inside another bundle
 APP_PLIST = re.compile(r"^(?:\./)?(?:[^/]+/)*?([^/]+\.app)/Contents/Info\.plist$")
@@ -190,10 +194,15 @@ def pbzx(stream):
         if len(header) < 16:
             return
         _flags, length = struct.unpack(">QQ", header)
-        if length > MAX_UNPACKED_BYTES:
+        if length > MAX_PBZX_CHUNK:
             raise TooBig("pbzx chunk too big")
         data = stream.read(length)
-        yield lzma.decompress(data) if data.startswith(b"\xfd7zXZ\x00") else data
+        if data.startswith(b"\xfd7zXZ\x00"):
+            xz = lzma.LZMADecompressor()
+            data = xz.decompress(data, MAX_PBZX_CHUNK)
+            if not xz.eof:
+                raise TooBig("pbzx chunk unpacks to too much data, or is cut off")
+        yield data
 
 
 def payload_stream(raw):
@@ -248,7 +257,10 @@ def xar_files(stream):
     if toc_len > MAX_TOC_BYTES or toc_raw_len > MAX_TOC_BYTES or size < 28:
         raise TooBig("xar table of contents too big")
     stream.skip(size - 28)
-    toc = zlib.decompress(stream.read(toc_len))
+    unzip = zlib.decompressobj()
+    toc = unzip.decompress(stream.read(toc_len), MAX_TOC_BYTES)
+    if not unzip.eof:
+        raise TooBig("xar table of contents unpacks to too much data, or is cut off")
     heap = size + toc_len
     out = []
 
@@ -262,7 +274,10 @@ def xar_files(stream):
                             encoding))
             walk(item, path + "/")
 
-    walk(ET.fromstring(toc).find("toc"), "")  # expat limits entity expansion; nothing external is resolved
+    try:
+        walk(ET.fromstring(toc).find("toc"), "")  # expat limits entity expansion; nothing external is resolved
+    except RecursionError as e:
+        raise ValueError("xar folders nested too deep") from e
     return out
 
 
@@ -281,7 +296,7 @@ def best(found):
 def parse_plist(data):
     try:
         return plistlib.loads(data)
-    except (plistlib.InvalidFileException, ValueError, TypeError, OverflowError, ET.ParseError):
+    except (plistlib.InvalidFileException, ValueError, TypeError, OverflowError, RecursionError, ET.ParseError):
         return None  # a broken plist in an untrusted asset just isn't judged
 
 
@@ -348,9 +363,23 @@ def safe_join(folder, name):
     return os.path.join(folder, *parts)
 
 
-def write_file(path, chunks):
+class Budget:
+    """What unpack_pkg() may still write: many archives that each unpack to a lot would fill the disk."""
+
+    def __init__(self):
+        self.size, self.files = MAX_WRITTEN_BYTES, MAX_WRITTEN_FILES
+
+    def take(self, size=0, files=0):
+        self.size -= size
+        self.files -= files
+        if self.size < 0 or self.files < 0:
+            raise TooBig("package unpacks to too much data")
+
+
+def write_file(path, chunks, budget):
     """Write chunks to a new file at path (never through a symlink or over an existing file).
     False when the file can't be created there; chunks are left unread then."""
+    budget.take(files=1)
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         # O_NOFOLLOW doesn't exist on Windows (O_EXCL already refuses an existing file or link there),
@@ -361,15 +390,16 @@ def write_file(path, chunks):
         return False
     with os.fdopen(fd, "wb") as f:
         for block in chunks:
+            budget.take(len(block))
             f.write(block)
     return True
 
 
-def unpack_cpio(s, folder):
+def unpack_cpio(s, folder, budget):
     """Write the regular files (and symlinks, as text) of a cpio stream into folder."""
     for name, size, entry, mode in cpio_entries(s):
         target = safe_join(folder, name)
-        if mode & S_IFMT not in (S_IFREG, S_IFLNK) or target is None or not write_file(target, part(entry, size)):
+        if mode & S_IFMT not in (S_IFREG, S_IFLNK) or target is None or not write_file(target, part(entry, size), budget):
             entry.skip(size)
 
 
@@ -379,6 +409,7 @@ def unpack_pkg(url, folder, expected_sha256=None):
     Scripts.contents), the other files of the package (Distribution, PackageInfo, ...) as they are.
     Raises when it can't be read (too big, not a valid package, checksum mismatch, ...)."""
     source = Hashed(url)
+    budget = Budget()
     try:
         stream = Stream(iter(source))
         files = xar_files(stream)
@@ -392,11 +423,11 @@ def unpack_pkg(url, folder, expected_sha256=None):
             if os.path.basename(name) in ("Payload", "Scripts"):
                 target = safe_join(folder, name + ".contents")
                 if target:
-                    unpack_cpio(payload_stream(data), target)
+                    unpack_cpio(payload_stream(data), target, budget)
             else:
                 target = safe_join(folder, name)
                 if target:
-                    write_file(target, iter(functools.partial(data.read, CHUNK), b""))
+                    write_file(target, iter(functools.partial(data.read, CHUNK), b""), budget)
             raw.skip(MAX_UNPACKED_BYTES)  # the rest of this file
             at = offset + length
         stream.skip(MAX_UNPACKED_BYTES)  # read to the end, so the whole asset is hashed

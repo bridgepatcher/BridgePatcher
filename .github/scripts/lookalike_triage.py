@@ -6,7 +6,8 @@ Maintainers resolve a dispute without waiting for the next scan:
   - `/dismiss <name> <reason>` in a comment on one of the tracker issues dismisses an entry (it leaves
     the list and is never listed again), `/undismiss <name>` lists it again
   - labelling an issue that disputes an entry `false-positive` or `allowlisted` dismisses the entries
-    it names (in its title, or in its body if the title names none); removing the label undoes it
+    it names (in its title, or in its body if the title names none); removing the label undoes it,
+    and so does editing the issue afterwards (unless a maintainer opened it) until it's labelled again
 Only maintainers can do either: commands count only from OWNER / MEMBER / COLLABORATOR comments, and
 only people with triage access can label issues. The watches apply both on every run (rebuilt from
 the comments and labels, so nothing is lost when a scan and a triage run overlap); the triage job of
@@ -78,9 +79,39 @@ def commands(paginate, repo, issues):
     return out
 
 
-def labelled(paginate, repo, tracker_labels):
+# When an issue's text was last changed, and when it was labelled
+CHANGES = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) {
+    lastEditedAt
+    renamed: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {
+      nodes { ... on RenamedTitleEvent { createdAt } } }
+    labeled: timelineItems(last: 100, itemTypes: [LABELED_EVENT]) {
+      nodes { ... on LabeledEvent { createdAt label { name } } } }
+  } } }"""
+
+
+def changed_since_label(request, repo, issue):
+    """Was a dispute issue's title or text changed after it was labelled? Whoever opened it can edit it
+    at any time, and could name other entries once a maintainer had approved the first ones."""
+    if issue.get("author_association") in MAINTAINERS:
+        return False
+    owner, name = repo.split("/", 1)
+    status, data, _ = request("POST", "/graphql", {"query": CHANGES, "variables": {
+        "owner": owner, "name": name, "number": issue["number"]}})
+    found = (((data or {}).get("data") or {}).get("repository") or {}).get("issue")
+    if status >= 300 or (data or {}).get("errors") or not found:
+        raise SystemExit(f"Could not read the history of #{issue['number']} (HTTP {status}); try again later.")
+    present = {(lb.get("name") or "").lower() for lb in issue.get("labels") or []} & set(TRIAGE_LABELS)
+    approved = max((e["createdAt"] for e in found["labeled"]["nodes"]
+                    if ((e.get("label") or {}).get("name") or "").lower() in present), default="")
+    changed = max([found.get("lastEditedAt") or ""] + [e["createdAt"] for e in found["renamed"]["nodes"]])
+    return changed > approved
+
+
+def labelled(paginate, request, repo, tracker_labels):
     """(issue, names) for every issue (open or closed) labelled false-positive / allowlisted, except the
-    tracker issues themselves (a label on one doesn't say which entry is meant)."""
+    tracker issues themselves (a label on one doesn't say which entry is meant) and issues changed since
+    they were labelled (changed_since_label())."""
     out, seen = [], set()
     for label in TRIAGE_LABELS:
         for issue in paginate(f"/repos/{repo}/issues?labels={label}&state=all&per_page=100"):
@@ -88,6 +119,10 @@ def labelled(paginate, repo, tracker_labels):
             if issue["number"] in seen or "pull_request" in issue or labels & set(tracker_labels):
                 continue
             seen.add(issue["number"])
+            if changed_since_label(request, repo, issue):
+                print(f"::warning::#{issue['number']} was edited after it was labelled {label}, so the label doesn't "
+                      "count. Check what it names now, then remove the label and add it again.")
+                continue
             out.append((issue, named_in(issue)))
     return out
 
@@ -168,7 +203,8 @@ def reply():
         pass
     if not found:
         body = ("This issue was labelled `" + label + "`, but it doesn't name an entry that's listed in one of the "
-                "lookalike tracker issues (name the repository as `owner/name` or the site's address in the title). "
+                "lookalike tracker issues, or it was edited after it was labelled (then add the label again). "
+                "Name the repository as `owner/name` or the site's address in the title. "
                 "A maintainer can also comment `/dismiss <name> <reason>` on the tracker issue.")
         post(f"/repos/{repo}/issues/{number}/comments", {"body": body})
         return
