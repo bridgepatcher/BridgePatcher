@@ -11,6 +11,7 @@ import time
 import hashlib
 import logging
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -46,6 +47,8 @@ _CHECKSUM_TIMEOUT = 20
 # The releases request had no timeout: a connection that dropped mid-request left
 # the update check hanging for good, and with it every later check of the session.
 _RELEASES_TIMEOUT = 20
+# Releases whose checksums are looked up at the same time, see older_versions_offered()
+_OLDER_RELEASES_WORKERS = 8
 # A release is published before build-release.yml has built and attached its packages.
 # Only a release that still has no installer package after this time counts as one this
 # build can't update to anymore, see CheckBinaryUpdates._package_missing().
@@ -585,17 +588,35 @@ def older_versions_offered(global_constants: constants.Constants, update_dict: d
     (endpoint_health.updates_forced()), and not for a channel switch, because versions
     of different repositories are not comparable.
 
+    Releases without a valid published SHA256 for their package are left out, same as for
+    the newest release. Looked up here and not in CheckBinaryUpdates._older_releases(), so
+    that checks that never show the list don't download the checksums of every release.
+
     Parameters:
         update_dict: Result of check_binary_updates()
 
     Returns:
-        list: See CheckBinaryUpdates._older_releases(), empty if none may be offered
+        list: {"Version", "Name", "Link", "Changelog", "SHA256"} per release, newest first,
+              empty if none may be offered
     """
     if global_constants.auto_update is not False or update_dict.get("ChannelSwitch", False):
         return []
     if endpoint_health.updates_forced():
         return []
-    return update_dict.get("Older Releases") or []
+    older_releases = update_dict.get("Older Releases") or []
+    if not older_releases:
+        return []
+
+    with ThreadPoolExecutor(max_workers=_OLDER_RELEASES_WORKERS) as pool:
+        published = list(pool.map(lambda entry: published_sha256(entry["Link"], release=entry["Release"]), older_releases))
+
+    offered = []
+    for entry, (sha256, checksum_error) in zip(older_releases, published, strict=True):
+        if sha256 is None:
+            logging.warning(f"Not offering older version {entry['Version']}: {checksum_error}")
+            continue
+        offered.append({**{key: value for key, value in entry.items() if key != "Release"}, "SHA256": sha256})
+    return offered
 
 
 def notify_new_version(global_constants: constants.Constants, remote_version: str, hint: str = "") -> None:
@@ -1048,8 +1069,9 @@ class CheckBinaryUpdates:
 
         Never installed without the user picking one, see older_versions_offered(). Same
         rules as for the newest release: only INSTALLER_PKG_NAME is accepted, and only
-        with checksums and a build attestation attached. Whether those verify is checked
-        by gui_update.UpdateFrame, for the one release that was picked.
+        with checksums and a build attestation attached. older_versions_offered() then
+        looks up the published SHA256. The attestation is verified by
+        gui_update.UpdateFrame, for the one release that was picked.
 
         Parameters:
             releases:           GitHub API entries of the update channel's releases
@@ -1057,7 +1079,7 @@ class CheckBinaryUpdates:
             include_prerelease: Whether to list pre-releases as well
 
         Returns:
-            list: {"Version", "Name", "Link", "Changelog"} per release
+            list: {"Version", "Name", "Link", "Changelog", "Release"} per release
         """
         older = []
         for release in releases:
@@ -1084,6 +1106,7 @@ class CheckBinaryUpdates:
                 "Name": name if name.startswith(f"{tag} - ") else tag,
                 "Link": links[constants.INSTALLER_PKG_NAME],
                 "Changelog": release.get("body") or "",
+                "Release": release,
             })
         return sorted(older, key=lambda entry: entry["Version"], reverse=True)
 

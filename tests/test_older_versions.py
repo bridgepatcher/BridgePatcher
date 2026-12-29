@@ -1,4 +1,4 @@
-"""Unit tests for "Older Versions...": never a downgrade, never while updates are forced."""
+"""Unit tests for "Older Versions...": never a downgrade, never while updates are forced, never without a SHA256."""
 
 from __future__ import annotations
 
@@ -14,7 +14,11 @@ from bridgepatcher.support import attestation, updates
 PACKAGE     = constants.INSTALLER_PKG_NAME
 ATTESTATION = attestation.bundle_name(PACKAGE)
 CHECKSUMS   = updates.CHECKSUM_FILE_NAMES[0]
-OFFERED     = [{"Version": "4.0.0.2023000"}]
+SHA256      = "a" * 64
+RELEASES    = [
+    {"Version": tag, "Link": f"https://github.com/o/r/releases/download/{tag}/{PACKAGE}", "Release": {"tag_name": tag}}
+    for tag in ("4.0.0.2024000", "4.0.0.2023000", "4.0.0.2022000")
+]
 
 
 def _release(tag: str, missing: str = "", null_link: str = "", **values) -> dict:
@@ -66,17 +70,29 @@ class TestOlderReleases(unittest.TestCase):
 class TestOlderVersionsOffered(unittest.TestCase):
     """When older_versions_offered() lets the update dialogs show the button"""
 
-    def _offered(self, auto_update: bool = False, forced: bool = False, **update_dict) -> list:
-        with mock.patch.object(updates.endpoint_health, "updates_forced", return_value=forced):
-            return updates.older_versions_offered(
-                types.SimpleNamespace(auto_update=auto_update), {"Older Releases": OFFERED, **update_dict}
+    def _offered(self, auto_update: bool = False, forced: bool = False, unpublished: tuple = (), **update_dict) -> list:
+        def published_sha256(link: str, release: dict) -> tuple:
+            self.assertIn(release["tag_name"], link)
+            return (None, "no checksum") if release["tag_name"] in unpublished else (SHA256, "")
+
+        with mock.patch.object(updates.endpoint_health, "updates_forced", return_value=forced), \
+             mock.patch.object(updates, "published_sha256", side_effect=published_sha256) as self.lookup:
+            offered = updates.older_versions_offered(
+                types.SimpleNamespace(auto_update=auto_update), {"Older Releases": RELEASES, **update_dict}
             )
+        self.assertTrue(all(entry["SHA256"] == SHA256 for entry in offered))
+        return [entry["Version"] for entry in offered]
 
     def test_offered_with_auto_updates_off(self) -> None:
-        self.assertEqual(self._offered(), OFFERED)
+        self.assertEqual(self._offered(), ["4.0.0.2024000", "4.0.0.2023000", "4.0.0.2022000"])
+
+    def test_not_offered_without_published_sha256(self) -> None:
+        self.assertEqual(self._offered(unpublished=("4.0.0.2023000",)), ["4.0.0.2024000", "4.0.0.2022000"])
+        self.assertEqual(self._offered(unpublished=tuple(entry["Version"] for entry in RELEASES)), [])
 
     def test_not_offered_with_auto_updates_on(self) -> None:
         self.assertEqual(self._offered(auto_update=True), [])
+        self.lookup.assert_not_called()
 
     def test_not_offered_while_updates_are_forced(self) -> None:
         self.assertEqual(self._offered(forced=True), [])
