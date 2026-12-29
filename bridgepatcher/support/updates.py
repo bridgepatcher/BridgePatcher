@@ -1074,7 +1074,7 @@ class CheckBinaryUpdates:
                 continue
 
             links = {asset.get("name"): asset.get("browser_download_url") for asset in release.get("assets") or [] if isinstance(asset, dict)}
-            if not links.get(constants.INSTALLER_PKG_NAME) or attestation.bundle_name(constants.INSTALLER_PKG_NAME) not in links or not _release_lists_checksum_file(release):
+            if not links.get(constants.INSTALLER_PKG_NAME) or not links.get(attestation.bundle_name(constants.INSTALLER_PKG_NAME)) or not _release_lists_checksum_file(release):
                 continue
 
             # Titles are "<tag> - <label>". Anything else could pass for another version.
