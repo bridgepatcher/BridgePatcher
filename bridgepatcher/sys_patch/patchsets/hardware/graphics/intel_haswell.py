@@ -6,6 +6,7 @@ from ..base import BaseHardware, HardwareVariant, HardwareVariantGraphicsSubclas
 
 from ...base import PatchType
 
+from ...shared_patches.angle_metal_compat import AngleMetalCompat
 from ...shared_patches.metal_3802      import LegacyMetal3802
 from ...shared_patches.monterey_gva    import MontereyGVA
 from ...shared_patches.monterey_opencl import MontereyOpenCL
@@ -95,6 +96,7 @@ class IntelHaswell(BaseHardware):
             return {}
 
         return {
+            **AngleMetalCompat(self._xnu_major, self._xnu_minor, self._constants.detected_os_version).patches(),
             **LegacyMetal3802(self._xnu_major, self._xnu_minor, self._constants.detected_os_version).patches(),
             **MontereyGVA(self._xnu_major, self._xnu_minor, self._constants.detected_os_version).patches(),
             **MontereyOpenCL(self._xnu_major, self._xnu_minor, self._constants.detected_os_version).patches(),

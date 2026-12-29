@@ -2,6 +2,7 @@
 misc.py: Class for handling Misc Patches, invocation from build.py
 """
 
+import re
 import shutil
 import logging
 import binascii
@@ -28,6 +29,17 @@ class BuildMiscellaneous:
     Build Library for Miscellaneous Hardware and Software Support
     Invoke from build.py
     """
+
+    # Minimum SMBIOS models below which ANGLE disables the Metal renderer.
+    # Ref: ANGLE src/common/apple_platform_utils.mm (IsMetalRendererAvailable)
+    _ANGLE_MIN_MODELS = {
+        "MacBookAir": (8, 1),
+        "MacBookPro": (13, 1),
+        "MacBook":    (9, 1),
+        "Macmini":    (8, 1),
+        "iMac":       (17, 1),
+        "iMacPro":    (1, 1),
+    }
 
     def __init__(self, model: str, global_constants: constants.Constants, config: dict) -> None:
         self.model: str = model
@@ -69,6 +81,7 @@ class BuildMiscellaneous:
         """Kick off Misc Build Process."""
         self._feature_unlock_handling()
         self._restrict_events_handling()
+        self._angle_metal_fixup_handling()
         self._firewire_handling()
         self._topcase_handling()
         self._thunderbolt_handling()
@@ -144,6 +157,114 @@ class BuildMiscellaneous:
             support.BuildSupport(self.model, self.constants, self.config).enable_kext(
                 "EFICheckDisabler.kext", "", self.constants.efi_disabler_path
             )
+
+    def _is_non_t2_angle_target(self) -> bool:
+        """
+        Return True only when every target-identity signal confirms a non-T2 build
+        (fail-closed if opencore_build_for_t2 was not explicitly set to False).
+        """
+        if self._is_t2_mac() or self.model in _T2_MODELS:
+            return False
+        if getattr(self.constants, "opencore_build_for_t2", True) is not False:
+            return False
+        if not self.constants.custom_model and self.computer is not None:
+            if getattr(self.computer, "real_model", None) in _T2_MODELS:
+                return False
+        return True
+
+    def _angle_metal_fixup_handling(self) -> None:
+        """
+        Enable AngleMetalFixup.kext on Monterey+ (MinKernel 21.0.0) when the boot
+        SMBIOS falls under ANGLE's pre-2016 Metal blacklist on a non-T2 Metal-capable Mac.
+        """
+        if self._is_non_t2_angle_target():
+            effective_model = self._effective_smbios_model()
+            if (
+                effective_model not in _T2_MODELS
+                and self._has_metal_gpu()
+                and self._is_angle_blacklisted_smbios(effective_model)
+            ):
+                logging.info(f"- Enabling AngleMetalFixup for ANGLE Metal SMBIOS gating ({effective_model})")
+                support.BuildSupport(self.model, self.constants, self.config).enable_kext(
+                    "AngleMetalFixup.kext",
+                    self.constants.anglemetalfixup_version,
+                    self.constants.anglemetalfixup_path,
+                    check=self._is_non_t2_angle_target,
+                )
+
+    def _effective_smbios_model(self) -> str:
+        """
+        Return the SMBIOS model identifier macOS will observe at boot.
+        Mirrors BuildSMBIOS.set_smbios() for non-T2 targets.
+        """
+        if self.constants.allow_oc_everywhere is True and self.constants.allow_native_spoofs is False:
+            if not (self.constants.custom_serial_number != "" and self.constants.custom_board_serial_number != ""):
+                return self.model
+
+        if self.constants.serial_settings == "Minimal":
+            return self.model
+
+        if self.constants.serial_settings == "None":
+            if self.constants.custom_serial_number != "" and self.constants.custom_board_serial_number != "":
+                if self.constants.override_smbios != "Default":
+                    return self.constants.override_smbios
+            return self.model
+
+        if self.constants.override_smbios != "Default":
+            return self.constants.override_smbios
+
+        if self.constants.allow_native_spoofs is True:
+            return self.model
+
+        return generate_smbios.set_smbios_model_spoof(self.model)
+
+    @classmethod
+    def _is_angle_blacklisted_smbios(cls, model: str) -> bool:
+        """
+        Return True when model falls below ANGLE's minimum Metal SMBIOS table.
+        """
+        match = re.match(r"^([A-Za-z]+)(\d+),(\d+)$", model or "")
+        if not match:
+            return False
+        prefix = match.group(1)
+        if prefix not in cls._ANGLE_MIN_MODELS:
+            return False
+        return (int(match.group(2)), int(match.group(3))) < cls._ANGLE_MIN_MODELS[prefix]
+
+    def _has_metal_gpu(self) -> bool:
+        """
+        Return True when the target hardware has a Metal-capable GPU.
+        Deferred device_probe lookup keeps isolated unit tests that stub
+        device_probe import-safe.
+        """
+        if self.constants.metal_build is True:
+            return True
+
+        metal_archs = (
+            device_probe.Intel.Archs.Ivy_Bridge,
+            device_probe.Intel.Archs.Haswell,
+            device_probe.Intel.Archs.Broadwell,
+            device_probe.Intel.Archs.Skylake,
+            device_probe.Intel.Archs.Kaby_Lake,
+            device_probe.Intel.Archs.Coffee_Lake,
+            device_probe.Intel.Archs.Comet_Lake,
+            device_probe.Intel.Archs.Ice_Lake,
+            device_probe.NVIDIA.Archs.Kepler,
+            device_probe.AMD.Archs.Legacy_GCN_7000,
+            device_probe.AMD.Archs.Legacy_GCN_8000,
+            device_probe.AMD.Archs.Legacy_GCN_9000,
+            device_probe.AMD.Archs.Polaris,
+            device_probe.AMD.Archs.Polaris_Spoof,
+            device_probe.AMD.Archs.Vega,
+            device_probe.AMD.Archs.Navi,
+        )
+
+        if not self.constants.custom_model and self.computer and getattr(self.computer, "gpus", None):
+            return any(gpu.arch in metal_archs for gpu in self.computer.gpus)
+
+        model_info = smbios_data.smbios_dictionary.get(self.model, {})
+        stock_gpus = model_info.get("Stock GPUs", [])
+        return any(arch in metal_archs for arch in stock_gpus)
 
     def _re_generate_block_arguments(self) -> list:
         """Generate RestrictEvents block arguments."""
@@ -576,6 +697,15 @@ class BuildMiscellaneous:
             logging.info(f"{self.model} is a T2 Mac.")
             builder = support.BuildSupport(self.model, self.constants, self.config)
             self.config.setdefault("Kernel", {}).setdefault("Patch", [])
+
+            for forbidden_kext in support.T2_FORBIDDEN_KEXTS:
+                kext_entry = builder.get_kext_by_bundle_path(forbidden_kext)
+                if kext_entry and kext_entry.get("Enabled"):
+                    logging.warning(f"- Disabling forbidden kext {forbidden_kext} on T2 Mac")
+                    kext_entry["Enabled"] = False
+                staged_kext = self.constants.kexts_path / forbidden_kext
+                if staged_kext.exists():
+                    shutil.rmtree(staged_kext, ignore_errors=True)
 
             # Match smbios.BuildSMBIOS.set_smbios() (which runs after _build_efi() in build.py):
             # only enable WhateverGreen / agdpmod on T2 Macs when OpenCore will actually spoof

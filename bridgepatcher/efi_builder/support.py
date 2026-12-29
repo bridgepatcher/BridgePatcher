@@ -36,6 +36,9 @@ def smbios_spoof_active(model: str, global_constants: constants.Constants) -> bo
 # use the same controller names as the ACPI table, otherwise they never match.
 USB_CONTROLLER_SPOOF_RENAMES = {"EHC1": "EH01", "EHC2": "EH02", "XHC1": "SHC1"}
 
+# Kexts that must never be copied into or enabled in any Apple T2 OpenCore EFI.
+T2_FORBIDDEN_KEXTS = frozenset({"AngleMetalFixup.kext"})
+
 
 def _usb_map_entry_belongs_to(entry: str, model: str) -> bool:
     # Exact model match ("iMac13,1", "iMac13,1-XHC1"), not a plain prefix match.
@@ -400,11 +403,35 @@ class BuildSupport:
             return False
 
 
+    def _is_t2_build_target(self) -> bool:
+        """
+        Return True when this build targets an Apple T2 Mac via any signal
+        (target model, T2 OpenCore payload flag, or on-host T2 hardware).
+        Fails closed (returns True) unless opencore_build_for_t2 is explicitly False.
+        """
+        if utilities.is_t2_mac(self.model, self.constants):
+            return True
+        if self.model in model_array.T2Macs:
+            return True
+        if getattr(self.constants, "opencore_build_for_t2", True) is not False:
+            return True
+        if not self.constants.custom_model:
+            computer = getattr(self.constants, "computer", None)
+            if computer is not None and getattr(computer, "real_model", None) in model_array.T2Macs:
+                return True
+        return False
+
     def enable_kext(self, kext_name: str, kext_version: str, kext_path: Path, check: bool = False) -> None:
         """
         Enables a kext in the config.plist, searching payloads/Kexts for the source.
         """
         kext: dict = self.get_kext_by_bundle_path(kext_name)
+
+        if kext_name in T2_FORBIDDEN_KEXTS and self._is_t2_build_target():
+            if kext is not None:
+                kext["Enabled"] = False
+            logging.warning(f"- Refusing to enable {kext_name} on T2 target {self.model}")
+            return
 
         if callable(check) and not check():
             return

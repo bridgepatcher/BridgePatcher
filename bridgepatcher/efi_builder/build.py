@@ -330,6 +330,7 @@ class BuildOpenCore:
                 sys.exit(3)
 
         if is_t2:
+            self._enforce_t2_kext_invariants()
             self._write_t2_bridge_version()
 
         # Work-around ocvalidate
@@ -397,6 +398,21 @@ class BuildOpenCore:
         logging.info("- Adding config.plist for OpenCore")
         shutil.copy(self.constants.plist_template, self.constants.oc_folder)
         self.config = plistlib.load(Path(self.constants.plist_path).open("rb"))
+
+    def _enforce_t2_kext_invariants(self) -> None:
+        """
+        Final build-time invariant guaranteeing T2-forbidden kexts (such as
+        AngleMetalFixup.kext) are never enabled or staged in a T2 OpenCore EFI.
+        """
+        for entry in self.config.get("Kernel", {}).get("Add", []):
+            bundle = entry.get("BundlePath")
+            if bundle in support.T2_FORBIDDEN_KEXTS and entry.get("Enabled"):
+                raise RuntimeError(f"Forbidden kext {bundle} enabled in T2 OpenCore build for {self.model}")
+
+        for forbidden_kext in support.T2_FORBIDDEN_KEXTS:
+            staged_kext = self.constants.kexts_path / forbidden_kext
+            if staged_kext.exists():
+                raise RuntimeError(f"Forbidden kext {forbidden_kext} staged in T2 OpenCore build for {self.model}")
 
     def _write_t2_bridge_version(self) -> None:
         """
