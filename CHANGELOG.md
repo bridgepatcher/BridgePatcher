@@ -1,4 +1,18 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2028000 - 4.0.0 beta 28
+This release fixes a kernel panic on T2 Macs caused by the "FireWire Booting" setting, and greys out OpenCore settings that don't do anything on your Mac.
+
+**If you turned on "FireWire Booting" on a T2 Mac:** build and install OpenCore with this version, and then restart. If you never turned it on, you don't have to do anything.
+
+This release:
+- fixes a kernel panic on T2 Macs when "FireWire Booting" was turned on. BridgePatcher only supports T2 Macs on macOS Tahoe, which dropped FireWire, and the FireWire kexts panic there. The setting is now greyed out on T2 Macs, and the kexts aren't added to OpenCore anymore, even if it's still turned on. Nothing changes on other Macs, including those that use a Thunderbolt to FireWire adapter ([#1299](https://github.com/bridgepatcher/BridgePatcher/pull/1299))
+- greys out settings on Macs where they never did anything. How OpenCore is built doesn't change for them ([#1298](https://github.com/bridgepatcher/BridgePatcher/pull/1298), [#1299](https://github.com/bridgepatcher/BridgePatcher/pull/1299)):
+  - **Windows GMUX:** only available on MacBooks that can switch between two GPUs
+  - **3rd Party NVMe PM:** only available if your Mac has an NVMe SSD that isn't from Apple, and not when you build for another model
+  - **Wake on WLAN:** only available with the Broadcom Wi-Fi cards that support it
+  - **Allow AppleALC Audio:** not available on T2 Macs, except the Mac Pro 2019 (MacPro7,1)
+  - **Disable internal SSD:** only available when you build for a T2 Mac. To prepare it on another Mac, a VM or a Hackintosh, select the T2 Mac as the target model first
+
 ## 4.0.0.2027000 - 4.0.0 beta 27
 This update moves software update settings from App to its own section called Software updates. This will make it easier for users to distinguish general application settings, like uninstalling the patcher or cleaning up unused KDKs automatically from update related settings.
 
