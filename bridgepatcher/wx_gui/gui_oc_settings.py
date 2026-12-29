@@ -634,6 +634,8 @@ class OCSettingsFrame(wx.Frame):
                     "description": [
                         "Enable non-stock NVMe power",
                         "management in macOS.",
+                        "When building for another Mac, only",
+                        "enable if it has a non-Apple NVMe SSD.",
                     ],
                     "condition": gui_support.CheckProperties(self.constants).host_has_3rd_party_nvme()
                 },

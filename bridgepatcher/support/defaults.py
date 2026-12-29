@@ -128,6 +128,10 @@ class GenerateDefaults:
             else:
                 self.constants.allow_nvme_fixing = True
 
+        if not self.host_is_target:
+            # Drives can't be detected when building for another model, allow user to configure afterwards
+            self.constants.allow_nvme_fixing = False
+
         # Check if running in RecoveryOS
         self.constants.recovery_status = utilities.check_recovery()
 
