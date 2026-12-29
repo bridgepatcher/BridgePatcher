@@ -188,6 +188,33 @@ APPLESCRIPT
     return 1
 """
 
+# Runs last. A leftover log or cache in a home folder (failedUserFiles) alone doesn't fail an
+# uninstall that removed everything else.
+_REPORT_UNINSTALL_RESULT_BODY = """    local title message
+    if (( $#failedFiles || ( ! $#removedFiles && $#failedUserFiles ) )); then
+        title="BridgePatcher was not completely uninstalled"
+        message="These files could not be removed:"$'\\n\\n'"${(F)failedFiles}${failedFiles:+$'\\n'}${(F)failedUserFiles}"
+    elif (( ! $#removedFiles )); then
+        title="Nothing to uninstall"
+        message="BridgePatcher is not installed on this disk, so nothing was removed."
+    else
+        echo "BridgePatcher was uninstalled"
+        return 0
+    fi
+
+    echo "ERROR: $title. $message"
+    local consoleUser
+    # 'installer' on the command line (MDM): the exit code has to do
+    if [[ -z $COMMAND_LINE_INSTALL ]] && consoleUser=$(_consoleUser); then
+        _runAsConsoleUser $consoleUser /usr/bin/osascript - "$title" "$message" >/dev/null 2>&1 <<'APPLESCRIPT'
+on run argv
+    display alert (item 1 of argv) message (item 2 of argv) & return & return & "The Installer now reports that the installation failed, which is expected." as warning giving up after 600
+end run
+APPLESCRIPT
+    fi
+    return 1
+"""
+
 # The installer asks to quit an open app with the same functions as the uninstaller. Wording
 # that differs, applied by generate_close_open_app().
 _INSTALLER_WORDING = {
@@ -445,6 +472,9 @@ class ZSHFunctions:
     def generate_script_remove_file(self) -> str:
         """
         ZSH function to remove files
+
+        Records the result in removedFiles or failedFiles, which the uninstaller reports
+        (generate_report_uninstall_result()).
         """
 
         _script = ""
@@ -455,21 +485,25 @@ class ZSHFunctions:
         _script += "    if [[ -L \"$file\" ]]; then\n"
         _script += "        echo \"Removing symbolic link: $file\"\n"
         _script += "        /bin/rm -f \"$file\"\n"
-        _script += "        return\n"
-        _script += "    fi\n\n"
-
-        _script += "    if [[ ! -e \"$file\" ]]; then\n"
-        _script += "        return\n"
-        _script += "    fi\n\n"
-
-        _script += "    echo \"Removing file: $file\"\n\n"
-
-        _script += "    # Check if file is a directory\n"
-        _script += "    if [[ -d \"$file\" ]]; then\n"
-        _script += "        /bin/rm -rf \"$file\"\n"
+        _script += "    elif [[ ! -e \"$file\" ]]; then\n"
+        _script += "        return 0\n"
         _script += "    else\n"
-        _script += "        /bin/rm -f \"$file\"\n"
+        _script += "        echo \"Removing file: $file\"\n"
+        _script += "        # Check if file is a directory\n"
+        _script += "        if [[ -d \"$file\" ]]; then\n"
+        _script += "            /bin/rm -rf \"$file\"\n"
+        _script += "        else\n"
+        _script += "            /bin/rm -f \"$file\"\n"
+        _script += "        fi\n"
+        _script += "    fi\n\n"
+
+        _script += "    if [[ -e \"$file\" || -L \"$file\" ]]; then\n"
+        _script += "        echo \"Could not remove $file\"\n"
+        _script += "        failedFiles+=(\"$file\")\n"
+        _script += "    else\n"
+        _script += "        removedFiles+=(\"$file\")\n"
         _script += "    fi\n"
+        _script += "    return 0\n"
         _script += "}\n"
 
         return _script
@@ -1000,8 +1034,12 @@ class ZSHFunctions:
         _script += "        for userFile in $userFilesToRemove; do\n"
         _script += "            if [[ -e \"$home/$userFile\" || -L \"$home/$userFile\" ]]; then\n"
         _script += "                echo \"Removing user file: $home/$userFile\"\n"
-        _script += "                /usr/bin/sudo -u \"#$owner\" /bin/rm -rf -- \"$home/$userFile\" \\\n"
-        _script += "                    || echo \"Could not remove $home/$userFile\"\n"
+        _script += "                if /usr/bin/sudo -u \"#$owner\" /bin/rm -rf -- \"$home/$userFile\"; then\n"
+        _script += "                    removedFiles+=(\"$home/$userFile\")\n"
+        _script += "                else\n"
+        _script += "                    echo \"Could not remove $home/$userFile\"\n"
+        _script += "                    failedUserFiles+=(\"$home/$userFile\")\n"
+        _script += "                fi\n"
         _script += "            fi\n"
         _script += "        done\n\n"
 
@@ -1425,6 +1463,14 @@ class ZSHFunctions:
         return _script
 
 
+    def generate_report_uninstall_result(self) -> str:
+        """
+        ZSH function that returns 1 if there was nothing to uninstall or part of
+        BridgePatcher couldn't be removed, so the Installer doesn't report a success
+        """
+        return "function _reportUninstallResult() {\n" + _REPORT_UNINSTALL_RESULT_BODY + "}\n"
+
+
     def generate_uninstall_main(self) -> str:
         """
         ZSH function for uninstall's main
@@ -1732,6 +1778,9 @@ class GenerateScripts:
 
         _script += ")\n"
 
+        _script += "# Results, see _reportUninstallResult\n"
+        _script += "typeset -aU removedFiles failedFiles failedUserFiles\n"
+
         _script += "\n\n"
 
         _script += "# MARK: Functions\n"
@@ -1768,6 +1817,8 @@ class GenerateScripts:
         _script += "\n"
         _script += self.zsh_functions.generate_migrate_legacy_install_directory()
         _script += "\n"
+        _script += self.zsh_functions.generate_report_uninstall_result()
+        _script += "\n"
         _script += self.zsh_functions.generate_uninstall_main()
         _script += "\n\n"
 
@@ -1782,6 +1833,7 @@ class GenerateScripts:
         # Again: root patching may have started while the question was open
         _script += "_checkSystemChange || exit 1\n"
         _script += "_main\n"
+        _script += "_reportUninstallResult || exit 1\n"
 
         return _script
 

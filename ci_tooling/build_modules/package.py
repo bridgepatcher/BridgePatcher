@@ -166,6 +166,8 @@ class GeneratePackage:
         else:
             _welcome += "Before anything is removed, this package checks its own SHA256 checksum against the ones published on the official release, and the installed BridgePatcher checks its build attestation. If either can't be verified, a warning appears and you can cancel."
         _welcome += "\n\n"
+        _welcome += "If BridgePatcher isn't installed, or part of it can't be removed, the uninstaller tells you and the Installer reports a failure."
+        _welcome += "\n\n"
         _welcome += "This will not remove any root patches or OpenCore configurations that you may have installed using BridgePatcher."
         _welcome += "\n\n"
         _welcome += f"For more information on BridgePatcher, see our [documentation]({constants.Constants().guide_link}) and [GitHub repository]({constants.Constants().repo_link})."
