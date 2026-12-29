@@ -178,7 +178,7 @@ reword them freely.
     * work on macOS installer handling: add Tiger definitions back; fix logging error in URL fetching; fix logger initialization and update error logging
     * work on payload tools: restore executable bit on RSRRepair and vaulting tools; translate remaining hardcoded Italian user-facing strings to English; restore executable bit on shell tools
 * [pyquick](https://github.com/pyquick) and [hackdoc](https://github.com/hackdoc)
-    * [improving support for Metallibs on macOS 26 Tahoe on unsupported non-T2 Macs](https://github.com/hackdoc/OCLP-R)
+    * improving support for Metallibs on macOS 26 Tahoe on unsupported non-T2 Macs
 * [stephandeutsch](https://github.com/stephandeutsch)
     * for fixing USB1.1 compatibility with Sequoia and Tahoe
 * [vytska69](https://github.com/vytska69)
