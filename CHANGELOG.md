@@ -1,4 +1,7 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2027000 - 4.0.0 beta 27
+This update moves software update settings from App to its own section called Software updates. This will make it easier for users to distinguish general application settings, like uninstalling the patcher or cleaning up unused KDKs automatically from update related settings.
+
 ## 4.0.0.2026000 - 4.0.0 beta 26
 This release lets you uninstall BridgePatcher safely from its settings, and improves browsers and graphics on older Macs with Intel HD 4000 to Broadwell graphics or an Nvidia Kepler GPU.
 
