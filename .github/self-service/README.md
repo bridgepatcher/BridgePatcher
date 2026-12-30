@@ -121,6 +121,15 @@ Questions in German get German answers: the `/where` and how-to answers, and
 known-issues entries that have a `reply_de`. Names of windows, tabs, settings
 and buttons stay in English, because that's what the app shows.
 
+Every other language goes through [`translate.js`](translate.js): the post is
+translated to English before the rules see it, and their reply is translated back,
+with the English original folded in below. German replies that a rule doesn't have
+are translated too. Rules don't have to do anything for this; just write them in
+English. It uses the Gemini free tier (secret `GEMINI_API_KEY`). Without the key, or when Gemini
+fails, the rules see the original text and answer in English. Translated lines that
+changed a link, code, a mention or HTML are replaced by the English line. The job
+`panic-backlog` doesn't translate.
+
 ## `/where` and how-to questions
 
 Anyone can comment `/where <something>` in an issue or discussion, for example

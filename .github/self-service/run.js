@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const lib = require('./lib.js');
+const translate = require('./translate.js');
 
 // Order matters: rules that close an issue run first, so the "please add ..."
 // rules don't ask for details on an issue that was just closed.
@@ -39,6 +40,8 @@ function readJson(file) {
 
 module.exports = async ({ github, context, core }) => {
   const event = `${context.eventName}.${context.payload.action}`;
+  // The post in English, when it's in a language the rules don't know
+  translate.apply(context, readJson(`${process.env.RUNNER_TEMP}/self-service/translation.json`));
   const thread = lib.makeThread({ github, context, core });
 
   // Status summaries and trackers list other people's issues; answering them

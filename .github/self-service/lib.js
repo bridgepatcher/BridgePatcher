@@ -105,10 +105,15 @@ function isOlder(a, b) {
 // each language; umlauts and ß count for German.
 const DE_WORDS = /\b(ich|wie|wo|nicht|und|der|die|das|den|dem|ist|mein|meine|meinen|kann|welche|welcher|taste|ein|eine|einen|mit|auf|für|zum|zur|man|bitte|danke|geht|funktioniert|starten|zurücksetzen|aktiviere|finde|komme|bekomme|schalte|wird|habe|hat)\b/gi;
 const EN_WORDS = /\b(i|how|where|the|is|my|and|can|which|key|to|do|does|not|with|on|for|it|please|thanks|works?|start|reset|enable|find|get|turn|have|has)\b/gi;
-function language(text) {
+function wordCounts(text) {
   const t = text || '';
-  const de = (t.match(DE_WORDS) || []).length + 2 * (t.match(/[äöüß]/gi) || []).length;
-  const en = (t.match(EN_WORDS) || []).length;
+  return {
+    de: (t.match(DE_WORDS) || []).length + 2 * (t.match(/[äöüß]/gi) || []).length,
+    en: (t.match(EN_WORDS) || []).length,
+  };
+}
+function language(text) {
+  const { de, en } = wordCounts(text);
   return de >= 2 && de > en ? 'de' : 'en';
 }
 
@@ -154,8 +159,12 @@ function makeThread({ github, context, core }) {
     return (await comments()).find(c => (!botOnly || (c.user && c.user.type === 'Bot')) && (c.body || '').includes(marker));
   }
 
-  async function post(body) {
+  // In the language of the person it answers (see translate.js)
+  const localized = body => require('./translate.js').reply(body, p.reply_language, core);
+
+  async function post(english) {
     await comments();
+    const body = await localized(english);
     if (isDiscussion) {
       const r = await github.graphql(`mutation($id: ID!, $body: String!) {
         addDiscussionComment(input: { discussionId: $id, body: $body }) { comment { id } } }`, { id: discussionId, body });
@@ -177,7 +186,8 @@ function makeThread({ github, context, core }) {
   async function upsert(marker, body) {
     const existing = await findMarker(marker, { botOnly: true });
     if (!existing) return post(body);
-    if (existing.body !== body) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+    if (existing.body === body || existing.body.includes(require('./translate.js').sourceMarker(body))) return;
+    await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: await localized(body) });
   }
 
   async function remove(marker) {
@@ -299,7 +309,7 @@ async function askOrCleanUp(thread, core, { marker, label, lines, reason }) {
 }
 
 module.exports = {
-  askEligible, authorText, ownWords, personsMessages, askOrCleanUp, language, isStatusSummary,
+  askEligible, authorText, ownWords, personsMessages, askOrCleanUp, language, wordCounts, isStatusSummary,
   MAINTAINER, section, classifyReport, versionsIn, preferredVersion, isOlder, escapeText, makeThread,
   SECURITY_RE, HACKINTOSH_RE, PROBLEM_RE,
 };
