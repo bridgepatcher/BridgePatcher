@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const lib = require('./lib.js');
+const translate = require('./translate.js');
 
 // Order matters: rules that close an issue run first, so the "please add ..."
 // rules don't ask for details on an issue that was just closed.
@@ -25,6 +26,7 @@ const RULES = [
   'applekeystore-timeout',
   'safari-cryptex-panic',
   'ask-for-panic-log',
+  'printer',
   'where',
 ];
 
@@ -38,6 +40,8 @@ function readJson(file) {
 
 module.exports = async ({ github, context, core }) => {
   const event = `${context.eventName}.${context.payload.action}`;
+  // The post in English, when it's in a language the rules don't know
+  translate.apply(context, readJson(`${process.env.RUNNER_TEMP}/self-service/translation.json`));
   const thread = lib.makeThread({ github, context, core });
 
   // Status summaries and trackers list other people's issues; answering them
@@ -57,6 +61,7 @@ module.exports = async ({ github, context, core }) => {
     panicImages: readJson(`${tmp}/self-service/panic-images.json`),
     index: readJson(`${tmp}/self-service/index.json`),
     knownIssues: readJson(path.join(__dirname, 'known-issues.json')),
+    printers: readJson(path.join(__dirname, 'printers.json')),
   };
 
   // Shared between rules, e.g. known-issues tells where.js that it already answered

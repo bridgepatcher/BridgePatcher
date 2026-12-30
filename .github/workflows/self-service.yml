@@ -17,6 +17,9 @@ name: Self-service
 # index of the patcher's windows, settings and code, built from the source on
 # every run by .github/scripts/self_service_index.py.
 #
+# Posts in other languages are translated to English for the rules, and the
+# answers back (.github/self-service/translate.js, same Gemini key as below).
+#
 # Job "t2-status" is the T2 status bot (.github/scripts/t2_status_bot.py,
 # Gemini free tier, secret GEMINI_API_KEY). Manual runs only run this job,
 # or only "panic-backlog" when that box is ticked.
@@ -91,6 +94,21 @@ jobs:
             .github/self-service
             bridgepatcher
 
+      # Posts that aren't in English or German are translated for the checks, and the
+      # replies are translated back (.github/self-service/translate.js)
+      - name: Translate posts in other languages
+        continue-on-error: true   # without a translation the answers are in English
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        with:
+          script: |
+            const fs = require('fs');
+            const translate = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/translate.js`);
+            const dir = `${process.env.RUNNER_TEMP}/self-service`;
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(`${dir}/translation.json`, JSON.stringify(await translate.read({ context, core })));
+
       - name: Collect the text to check
         id: collect
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
@@ -99,6 +117,8 @@ jobs:
             const fs = require('fs');
             const dir = `${process.env.RUNNER_TEMP}/self-service`;
             fs.mkdirSync(dir, { recursive: true });
+            const translation = `${process.env.RUNNER_TEMP}/self-service/translation.json`;
+            if (fs.existsSync(translation)) require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/translate.js`).apply(context, JSON.parse(fs.readFileSync(translation, 'utf8')));
             const p = context.payload;
             const isDiscussion = context.eventName.startsWith('discussion');
             const thread = isDiscussion ? p.discussion : p.issue;
@@ -153,9 +173,12 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
+            const fs = require('fs');
+            const translation = `${process.env.RUNNER_TEMP}/self-service/translation.json`;
+            if (fs.existsSync(translation)) require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/translate.js`).apply(context, JSON.parse(fs.readFileSync(translation, 'utf8')));
             const rule = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/rules/ask-for-panic-log.js`);
             const urls = await rule.photos({ github, context, core });
-            require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/self-service/panic-photos.json`, JSON.stringify(urls));
+            fs.writeFileSync(`${process.env.RUNNER_TEMP}/self-service/panic-photos.json`, JSON.stringify(urls));
             core.setOutput('photos', String(urls.length > 0));
 
       # Reporters often post only a photo of the verbose boot screen. Only when the text
@@ -199,6 +222,8 @@ jobs:
 
       - name: Answer
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # translates the replies
         with:
           script: |
             const run = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/run.js`);

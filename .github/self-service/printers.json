@@ -1,0 +1,205 @@
+{
+  "brands": [
+    {
+      "id": "epson",
+      "name": "Epson",
+      "names": "epson",
+      "series": "ecotank|workforce",
+      "driver": {
+        "en": [
+          "Open [Epson's support page](https://epson.com/support), search for your printer and choose **macOS 26.x**. Download and install the newest printer driver, even if you already have one, and then restart your Mac. [Epson recommends this](https://epson.com/faq/SPT_TAHOE-NS~faq-0000bb5-macos_tahoe) when printing over USB doesn't work on Tahoe.",
+          "If the printer is connected over Wi-Fi or Ethernet, open **System Settings → Privacy & Security → Local Network** and turn on everything from Epson, including `rastertoescpII`."
+        ],
+        "de": [
+          "Öffne die [Epson-Support-Seite](https://epson.com/support), suche deinen Drucker und wähle **macOS 26.x**. Lade den neuesten Druckertreiber herunter, installiere ihn, auch wenn schon einer installiert ist, und starte den Mac neu. [Epson empfiehlt das](https://epson.com/faq/SPT_TAHOE-NS~faq-0000bb5-macos_tahoe), wenn das Drucken über USB unter Tahoe nicht geht.",
+          "Falls der Drucker über WLAN oder Ethernet verbunden ist: Öffne **Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk** und schalte alles von Epson ein, auch `rastertoescpII`."
+        ]
+      },
+      "firmware": {
+        "en": [
+          "Install **Epson Software Updater** from your printer's page on [Epson's support page](https://epson.com/support), and open it from **Applications → Epson Software**.",
+          "Select your printer. If **Epson Firmware Update** (or Firmware Updater) is listed, tick it and click **Install**. If it isn't, there's no newer firmware for it.",
+          "Open the **Epson Firmware Updater** window that appears, accept the license, and click **Start**. Wait until it says that it's finished. The printer restarts by itself ([Epson's instructions](https://epson.com/support/updating-your-printers-firmware-using-epson-software-updater)).",
+          "Don't install a **Recovery Mode Firmware** unless the printer itself shows a Recovery Mode error."
+        ],
+        "de": [
+          "Installiere den **Epson Software Updater** von der Seite deines Druckers im [Epson-Support](https://epson.com/support) und öffne ihn unter **Programme → Epson Software**.",
+          "Wähle deinen Drucker aus. Falls **Epson Firmware Update** (oder Firmware Updater) aufgelistet ist, hake es an und klicke auf **Installieren**. Falls nicht, gibt es keine neuere Firmware.",
+          "Öffne im angezeigten Fenster den **Epson Firmware Updater**, akzeptiere die Lizenz und klicke auf **Start**. Warte, bis er fertig ist. Der Drucker startet von selbst neu ([Anleitung von Epson](https://epson.com/support/updating-your-printers-firmware-using-epson-software-updater)).",
+          "Installiere keine **Recovery Mode Firmware**, außer der Drucker selbst zeigt einen Recovery-Mode-Fehler an."
+        ]
+      },
+      "models": [
+        {
+          "match": ["L210"],
+          "driver_below": "13.26",
+          "source": "https://epson.com.jm/Support/Printers/All-In-Ones/L-Series/Epson-L210/s/SPT_C11CC59201",
+          "note": {
+            "en": "Epson lists driver 13.26 for the L210 on macOS Tahoe. In #1271 an L210 still got stuck at \"Sending data to printer\" on Tahoe, although scanning worked. The driver version wasn't known there, so please tell us if it still happens with 13.26.",
+            "de": "Epson gibt für den L210 unter macOS Tahoe den Treiber 13.26 an. In #1271 blieb ein L210 unter Tahoe trotzdem bei „Daten werden an den Drucker gesendet“ hängen, obwohl das Scannen ging. Die Treiberversion war dort nicht bekannt, sag uns deshalb bitte, ob es auch mit 13.26 noch passiert."
+          },
+          "no_firmware": {
+            "en": "Epson doesn't offer a normal firmware update for this printer. The \"Recovery Mode Firmware\" on its page is only for printers that show a Recovery Mode error, so please don't install it for this.",
+            "de": "Epson bietet für diesen Drucker kein normales Firmware-Update an. Die „Recovery Mode Firmware“ auf seiner Seite ist nur für Drucker, die einen Recovery-Mode-Fehler anzeigen, also installiere sie dafür bitte nicht."
+          }
+        },
+        {
+          "match": ["L365"],
+          "driver_below": "13.26",
+          "source": "https://epson.com.jm/Support/Printers/All-In-Ones/L-Series/Epson-L365/s/SPT_C11CE54301"
+        }
+      ]
+    },
+    {
+      "id": "brother",
+      "name": "Brother",
+      "names": "brother",
+      "series": "(?:dcp|mfc)-?[a-z]?\\d{3,4}|hl-[a-z]?\\d{4}",
+      "unlisted": {
+        "en": "Please check whether your printer is on Brother's Tahoe list for your country ([laser](https://support.brother.com/g/b/oscontents.aspx?c=us&lang=en&ossid=43), [inkjet](https://support.brother.com/g/b/oscontents.aspx?c=us&lang=en&ossid=44)). Brother doesn't plan to support models that aren't on it.",
+        "de": "Bitte prüfe, ob dein Drucker auf der Tahoe-Liste von Brother für dein Land steht ([Laser](https://support.brother.com/g/b/oscontents.aspx?c=de&lang=de&ossid=43), [Tintenstrahl](https://support.brother.com/g/b/oscontents.aspx?c=de&lang=de&ossid=44)). Für Modelle, die dort fehlen, plant Brother keine Unterstützung."
+      },
+      "driver": {
+        "en": [
+          "Open [Brother's support page](https://support.brother.com), choose your country and your printer, then **Downloads** and **macOS 26**. If there's a printer driver, install it and restart your Mac. Otherwise use AirPrint (next step), which Brother recommends for Tahoe."
+        ],
+        "de": [
+          "Öffne die [Brother-Support-Seite](https://support.brother.com), wähle dein Land und deinen Drucker, dann **Downloads** und **macOS 26**. Falls es einen Druckertreiber gibt, installiere ihn und starte den Mac neu. Sonst nimm AirPrint (nächster Schritt), das Brother für Tahoe empfiehlt."
+        ]
+      },
+      "firmware": {
+        "en": [
+          "Use a computer that can still print to this printer, for example a Windows PC or a Mac with an older macOS. Brother says that the update can fail if you can't print. Install Brother's own driver there, because the update doesn't work with a generic driver.",
+          "Connect the printer to that computer directly with a USB cable, and turn it on.",
+          "On [Brother's support page](https://support.brother.com), choose your printer and the system of that computer, and download the **Firmware Update Tool**.",
+          "Open it, select your printer and follow the steps. It can take up to 15 minutes and can delete data that's stored in the printer, such as the fax log."
+        ],
+        "de": [
+          "Nimm einen Computer, der mit diesem Drucker noch drucken kann, zum Beispiel einen Windows-PC oder einen Mac mit älterem macOS. Laut Brother kann das Update fehlschlagen, wenn das Drucken nicht geht. Installiere dort den Treiber von Brother, denn mit einem allgemeinen Treiber geht das Update nicht.",
+          "Verbinde den Drucker direkt per USB-Kabel mit diesem Computer und schalte ihn ein.",
+          "Wähle auf der [Brother-Support-Seite](https://support.brother.com) deinen Drucker und das System dieses Computers und lade das **Firmware Update Tool** herunter.",
+          "Öffne es, wähle deinen Drucker aus und folge den Schritten. Das kann bis zu 15 Minuten dauern und im Drucker gespeicherte Daten löschen, zum Beispiel das Faxprotokoll."
+        ]
+      },
+      "models": [
+        {
+          "match": ["DCP7070"],
+          "status": "unsupported",
+          "source": "https://support.brother.com/g/b/oscontents.aspx?c=de&lang=de&ossid=43",
+          "note": {
+            "en": "Updating the firmware is still worth a try: a maintainer's DCP-7070DW refused to print from a 2020 MacBook Pro until it had the newest firmware (#1271).",
+            "de": "Ein Firmware-Update ist trotzdem einen Versuch wert: Der DCP-7070DW eines Maintainers druckte an einem MacBook Pro von 2020 erst, als die neueste Firmware installiert war (#1271)."
+          }
+        },
+        {
+          "regex": "(?:DCP|MFC)7\\d{3}[A-Z]*",
+          "status": "unsupported",
+          "source": "https://support.brother.com/g/b/oscontents.aspx?c=us&lang=en&ossid=43"
+        }
+      ]
+    },
+    {
+      "id": "canon",
+      "name": "Canon",
+      "names": "canon",
+      "series": "pixma|maxify|imageclass|i-sensys|imageprograf",
+      "driver": {
+        "en": [
+          "Open the Canon support site for your country, search for your printer and choose **macOS 26 (Tahoe)**. If there's a **CUPS Printer Driver**, install it and restart your Mac. If there's none, use AirPrint (next step)."
+        ],
+        "de": [
+          "Öffne die Canon-Support-Seite für dein Land, suche deinen Drucker und wähle **macOS 26 (Tahoe)**. Falls es einen **CUPS Printer Driver** gibt, installiere ihn und starte den Mac neu. Falls nicht, nimm AirPrint (nächster Schritt)."
+        ]
+      },
+      "firmware": {
+        "en": [
+          "Connect the printer to the internet over Wi-Fi or Ethernet.",
+          "On the printer's screen, open **Setup → Device settings → Firmware update → Install update**, and confirm. The names differ a little between models.",
+          "If the printer has no screen, enter its IP address in a browser on the same network, and choose **Firmware update → Install update** there.",
+          "Wait until the printer has restarted by itself."
+        ],
+        "de": [
+          "Verbinde den Drucker über WLAN oder Ethernet mit dem Internet.",
+          "Öffne auf dem Bildschirm des Druckers **Einrichtung → Geräteeinstellungen → Firmware aktualisieren → Update installieren** und bestätige. Die Namen unterscheiden sich je nach Modell etwas.",
+          "Falls der Drucker keinen Bildschirm hat, gib seine IP-Adresse in einem Browser im selben Netzwerk ein und wähle dort **Firmware aktualisieren → Update installieren**.",
+          "Warte, bis der Drucker von selbst neu gestartet ist."
+        ]
+      },
+      "models": [
+        {
+          "match": ["IB4070", "MB5070", "MB5370", "E400", "E480", "E610", "E3170", "G1010", "G2010", "G3010", "GM2070", "GM4070", "IP100", "IP110", "IP2870", "IX6560", "MG2970", "MG3270", "MG3570", "MG4270", "MG5470", "MG5570", "MG5670", "MG5770", "MG6470", "MG6670", "MG7170", "MG7570", "MG7770", "MX397", "MX497", "MX727", "MX927", "PRO1", "TS6070", "TS8070", "TS8170", "TS8270", "WG7740", "WG7750F"],
+          "status": "unsupported",
+          "source": "https://asia.canon/en/support/mac-os-compatibility-list-for-inkjet-printer-scanner/notice"
+        },
+        {
+          "match": ["MB5170", "MB5470", "E410", "E470", "E510", "E560", "G1000", "G2000", "G3000", "G4000", "IP2770", "IP2772", "IP7270", "IP8770", "IX6770", "IX6870", "MG2470", "MG2570", "MG2570S", "MG3070", "MG3670", "MP237", "MP287", "MX477", "MX537", "TS5070", "PRO10", "PRO100", "PRO300"],
+          "status": "driver",
+          "source": "https://asia.canon/en/support/mac-os-compatibility-list-for-inkjet-printer-scanner/notice"
+        },
+        {
+          "match": ["IB4170", "E3370", "E3470", "E4270", "E4570", "G570", "G670", "G1020", "G1030", "G1730", "G1737", "G2020", "G2060", "G2730", "G2770", "G3020", "G3060", "G3730", "G3770", "G3780", "G4010", "G4770", "G4780", "G5070", "G6070", "G7070", "TS207", "TS307", "TS3170", "TS3370", "TS3470", "TS4070", "TS5170", "TS5370", "TS5570", "TS6370", "TS7770", "TS7770A", "TS8370", "TS8870", "TS9170", "TS9570", "PRO200", "PRO200S", "PRO310", "PRO500", "PRO510"],
+          "status": "airprint",
+          "source": "https://asia.canon/en/support/mac-os-compatibility-list-for-inkjet-printer-scanner/notice"
+        }
+      ]
+    },
+    {
+      "id": "hp",
+      "name": "HP",
+      "names": "hp|hewlett[\\s-]?packard",
+      "strict": true,
+      "series": "laserjet|deskjet|officejet|photosmart|pagewide|designjet",
+      "driver": {
+        "en": [
+          "If you added the printer with an old HP driver, remove it in **System Settings → Printers & Scanners** and use AirPrint (next step). If AirPrint isn't offered, install **HP Easy Start** from [HP's support page](https://support.hp.com). It finds a driver for your printer if HP has one for Tahoe."
+        ],
+        "de": [
+          "Falls der Drucker mit einem alten HP-Treiber hinzugefügt wurde, entferne ihn unter **Systemeinstellungen → Drucker & Scanner** und nimm AirPrint (nächster Schritt). Falls AirPrint nicht angeboten wird, installiere **HP Easy Start** von der [HP-Support-Seite](https://support.hp.com). Es findet einen Treiber für deinen Drucker, falls HP einen für Tahoe hat."
+        ]
+      },
+      "firmware": {
+        "en": [
+          "**Connected to the internet:** on the printer's screen, open **Setup → Service** (or **Printer Maintenance**), then **LaserJet Update** or **Update the Printer**, and check for updates.",
+          "**No such menu:** enter the printer's IP address in a browser on the same network, and look for **Tools → Printer Updates** or **Firmware Update**.",
+          "**Connected over USB:** download the firmware update for your model from [HP's support page](https://support.hp.com), and run it with the printer on and ready. If HP only has it for Windows, run it on a Windows PC ([HP's instructions](https://support.hp.com/us-en/document/ish_6044581-6044637-16)).",
+          "Some HP firmware blocks cartridges that don't have an HP chip. If you use such cartridges, check that before you update."
+        ],
+        "de": [
+          "**Mit dem Internet verbunden:** Öffne auf dem Bildschirm des Druckers **Einrichten → Service** (oder **Druckerwartung**), dann **LaserJet Update** oder **Drucker aktualisieren**, und suche nach Updates.",
+          "**Kein solches Menü:** Gib die IP-Adresse des Druckers in einem Browser im selben Netzwerk ein und suche dort nach **Tools → Printer Updates** oder **Firmware-Update**.",
+          "**Per USB verbunden:** Lade das Firmware-Update für dein Modell von der [HP-Support-Seite](https://support.hp.com) herunter und führe es aus, während der Drucker eingeschaltet und bereit ist. Falls HP es nur für Windows anbietet, führe es auf einem Windows-PC aus ([Anleitung von HP](https://support.hp.com/us-en/document/ish_6044581-6044637-16)).",
+          "Manche HP-Firmware blockiert Patronen ohne HP-Chip. Falls du solche Patronen verwendest, prüfe das vor dem Update."
+        ]
+      },
+      "models": []
+    },
+    {
+      "id": "other",
+      "name": "",
+      "strict": true,
+      "names": "samsung|xerox|lexmark|kyocera|ricoh|oki|konica(?:\\s+minolta)?|pantum|dymo|zebra|sharp|toshiba|dell|fujifilm|kodak",
+      "series": "",
+      "driver": {
+        "en": [
+          "Open the support page of the manufacturer, search for your printer and choose **macOS 26 (Tahoe)**. If there's a driver, install it and restart your Mac. If there's none, use AirPrint (next step). Samsung printers are on [HP's support page](https://support.hp.com)."
+        ],
+        "de": [
+          "Öffne die Support-Seite des Herstellers, suche deinen Drucker und wähle **macOS 26 (Tahoe)**. Falls es einen Treiber gibt, installiere ihn und starte den Mac neu. Falls nicht, nimm AirPrint (nächster Schritt). Samsung-Drucker findest du auf der [HP-Support-Seite](https://support.hp.com)."
+        ]
+      },
+      "firmware": {
+        "en": [
+          "On the manufacturer's support page, open the page of your exact model and look for **Firmware**. If there's none, the printer can't be updated.",
+          "Compare the version there with yours. If it's newer, download it for the computer you want to update from, and read the instructions next to it.",
+          "Many printers only update over USB or from Windows, so use a Windows PC if there's no version for the Mac."
+        ],
+        "de": [
+          "Öffne auf der Support-Seite des Herstellers die Seite deines genauen Modells und suche nach **Firmware**. Falls es keine gibt, lässt sich der Drucker nicht aktualisieren.",
+          "Vergleiche die Version dort mit deiner. Falls sie neuer ist, lade sie für den Computer herunter, von dem aus du aktualisieren willst, und lies die Anleitung daneben.",
+          "Viele Drucker lassen sich nur über USB oder von Windows aus aktualisieren. Nimm deshalb einen Windows-PC, falls es keine Version für den Mac gibt."
+        ]
+      },
+      "models": []
+    }
+  ]
+}
