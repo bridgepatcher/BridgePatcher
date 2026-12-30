@@ -18,6 +18,7 @@ The source is only parsed with ast, never imported or run.
 import argparse
 import ast
 import json
+import re
 from pathlib import Path
 
 GUI_DIR = "bridgepatcher/wx_gui"
@@ -119,6 +120,11 @@ GENERIC_LABELS = {"return", "return to main menu", "close", "cancel", "ok", "don
 DIALOG_LABELS = {
     "gui_main_menu.py": {"download opencore legacy patcher from dortania", "view on github"},  # branding: keep - label of the upstream download banner
 }
+
+
+# Model identifiers of Intel Macs (Apple silicon ones are Mac14,7 and the like, or higher numbers)
+INTEL_MAC = re.compile(r"(?:MacBook(?:[1-9]|10)|MacBookAir[1-9]|MacBookPro(?:[1-9]|1[0-6])|Macmini[1-8]|"
+                       r"iMac(?:[4-9]|1\d|20)|iMacPro1|MacPro[1-7]|Xserve[1-3]),\d")
 
 
 def _const_str(node):
@@ -281,6 +287,30 @@ def _code_entries(root):
     return entries
 
 
+def _macs(root):
+    """Every Intel Mac with the last macOS version Apple supports on it, whether it has a T2 chip, and
+    whether BridgePatcher supports it, from the patcher's own datasets (rule macos-support.js)."""
+    datasets = root / "bridgepatcher" / "datasets"
+    supported = []
+    for node in ast.parse((datasets / "model_array.py").read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "SupportedSMBIOS" for t in node.targets):
+            supported = ast.literal_eval(node.value)
+    macs = {}
+    for table in _assigned_dicts(ast.parse((datasets / "smbios_data.py").read_text(encoding="utf-8")), "smbios_dictionary"):
+        for key, value in zip(table.keys, table.values):
+            model = _const_str(key)
+            if not model or not INTEL_MAC.fullmatch(model):
+                continue
+            last = _dict_get(value, "Max OS Supported")
+            macs[model] = {
+                "name": _const_str(_dict_get(value, "Marketing Name")) or "",
+                "last": last.attr if isinstance(last, ast.Attribute) else "",
+                "t2": _const_str(_dict_get(value, "SecureBootModel")) is not None,
+                "supported": model in supported,
+            }
+    return macs
+
+
 def build(root):
     gui = []
     seen = set()
@@ -301,7 +331,7 @@ def build(root):
             if key not in seen:
                 seen.add(key)
                 gui.append(entry)
-    return {"gui": gui, "code": _code_entries(root)}
+    return {"gui": gui, "code": _code_entries(root), "macs": _macs(root)}
 
 
 def main():

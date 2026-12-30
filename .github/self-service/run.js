@@ -28,6 +28,8 @@ const RULES = [
   'safari-cryptex-panic',
   'ask-for-panic-log',
   'printer',
+  // After known-issues, which explains how to downgrade
+  'macos-support',
   // After printer (it explains Windows for firmware updates) and before where
   'windows',
   'where',

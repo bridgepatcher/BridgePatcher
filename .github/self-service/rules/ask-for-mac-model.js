@@ -3,11 +3,12 @@
 // problem, or an issue opened without the form). Accepts a model identifier
 // (e.g. Macmini8,1) or a name with a year (e.g. "Mac mini 2018").
 // Suggestions, security / malicious-site reports, questions about whether a
-// website or repository is safe, announcements and
+// website or repository is safe or which macOS can be installed, announcements and
 // Hackintosh reports (handled by ask-for-hackintosh-specs.js) are skipped.
 // The request is removed once the model is added.
 
 const { isAboutPlace } = require('./site-safety.js');
+const macosSupport = require('./macos-support.js');
 
 module.exports = {
   name: 'Ask for Mac model',
@@ -27,6 +28,8 @@ module.exports = {
     const report = lib.classifyReport(title, body);
     if (report.isSecurity) return skip('Skipped: security / malicious-site report');
     if (!report.isProblem && isAboutPlace(lib.ownWords(`${title}\n${body}`))) return skip('Skipped: asks whether a site is safe');
+    // That answer already asks for the model
+    if (!report.isProblem && macosSupport.asked(lib.ownWords(`${title}\n${body}`))) return skip('Skipped: asks which macOS can be installed');
     if (report.isSuggestion) return skip('Skipped: suggestion / change request');
     if (report.isAnnouncement) return skip('Skipped: announcement / notice');
     // Hackintoshes: ask-for-hackintosh-specs.js already asks for the SMBIOS
