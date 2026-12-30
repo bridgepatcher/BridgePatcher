@@ -24,6 +24,7 @@ from ..support import (
     kdk_handler,
     update_channel_availability,
     endpoint_health,
+    t2_wifi_firmware,
     updates,
     uninstaller,
     utilities,
@@ -417,6 +418,7 @@ class SettingsFrame(wx.Frame):
                         "was updated. Use the root patching menu.",
                     ],
                     "override_function": self._toggle_automatic_update_setting,
+                    "condition": self._auto_root_patch_updates_configurable(),
                 },
                 "Turn Off Auto OpenCore Updates": {
                     "type": "checkbox",
@@ -1016,6 +1018,21 @@ Hardware Information:
         enabled = not bool(value)
         logging.info(f"Updating Global Setting: {variable} = {enabled}")
         global_settings.GlobalEnviromentSettings().write_property(variable, enabled)
+
+
+    def _auto_root_patch_updates_configurable(self) -> bool:
+        """
+        Whether "Turn Off Auto Root Patch Updates" can be changed on this Mac
+
+        Greyed out on T2 Macs that neither get root patches nor staged Wi-Fi firmware.
+        Stays available while root patches of an older build are still installed: the
+        automatic update reverts those (see auto_update.py).
+        """
+        if not utilities.host_blocks_root_patching(self.constants.computer, self.constants):
+            return True
+        if t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None:
+            return True
+        return bool(detect.read_root_volume_manifest())
 
 
     def _auto_root_patch_opt_out_warning(self) -> str:
