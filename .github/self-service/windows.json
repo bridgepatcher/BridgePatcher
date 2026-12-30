@@ -1,0 +1,107 @@
+{
+  "supported_cpu": {
+    "models": "MacBookAir(?:8,[12]|9,1)|MacBookPro1[56],[1-4]|Macmini8,1|iMac(?:19|20),[12]",
+    "names": "macbook (?:air|pro)\\b[^\\n]{0,40}\\b20(?:18|19|20)|mac ?mini\\b[^\\n]{0,20}\\b2018|imac\\b(?! ?pro)[^\\n]{0,40}\\b20(?:19|20)|\\bT2\\b",
+    "not": "iMac ?Pro(?:1,1)?\\b|(?<!book ?)Mac ?Pro(?:\\d,\\d)?\\b"
+  },
+  "start": {
+    "en": [
+      "Connect the printer to your Mac with a USB cable. On a MacBook, plug in the charger.",
+      "Restart your Mac, and hold <kbd>Option</kbd> right away until Apple's boot menu appears. Choose **Windows**. If that opens OpenCore's menu, choose Windows there again. This happens when OpenCore and Windows share the EFI partition.",
+      "In Windows, install the printer driver from the manufacturer's support page, and print a test page.",
+      "Download the firmware update for Windows from the same page, open it and follow the steps. Don't let the computer go to sleep during the update.",
+      "To go back to macOS, restart and hold <kbd>Option</kbd> again. Choose the entry with the BridgePatcher icon (**EFI Boot**, or **Windows** if they share the EFI partition), and then macOS. That starts OpenCore, which unsupported Macs need for Tahoe."
+    ],
+    "de": [
+      "Verbinde den Drucker per USB-Kabel mit deinem Mac. Schließe bei einem MacBook das Netzteil an.",
+      "Starte den Mac neu und halte sofort <kbd>Option</kbd> gedrückt, bis Apples Bootmenü erscheint. Wähle **Windows**. Falls sich damit das Menü von OpenCore öffnet, wähle dort noch einmal Windows. Das passiert, wenn OpenCore und Windows dieselbe EFI-Partition nutzen.",
+      "Installiere in Windows den Druckertreiber von der Support-Seite des Herstellers und drucke eine Testseite.",
+      "Lade von derselben Seite das Firmware-Update für Windows herunter, öffne es und folge den Schritten. Der Computer darf während des Updates nicht in den Ruhezustand gehen.",
+      "Um zu macOS zurückzukehren, starte neu und halte wieder <kbd>Option</kbd> gedrückt. Wähle den Eintrag mit dem BridgePatcher-Symbol (**EFI Boot** oder, bei gemeinsamer EFI-Partition, **Windows**) und dann macOS. Das startet OpenCore, das nicht unterstützte Macs für Tahoe brauchen."
+    ]
+  },
+  "boot_camp": {
+    "en": [
+      "Back up your Mac, for example with Time Machine. Installing Windows changes the partitions of your internal disk. If you can, also make a USB drive with OpenCore, so you can still start macOS if something goes wrong.",
+      "{space}",
+      "{iso}",
+      "Open **Boot Camp Assistant** in **Applications → Utilities**, choose the ISO and the size for Windows, and click **Install**. Some older Macs also need an empty USB drive with at least 16 GB, which gets erased. [Apple's instructions](https://support.apple.com/102622) say which ones.",
+      "Your Mac restarts into the Windows installer. If it asks where to install Windows, choose only the partition named **BOOTCAMP**. Any other choice can delete macOS.",
+      "When Windows has started, the Boot Camp installer opens. Let it finish, because it installs the drivers for your Mac."
+    ],
+    "de": [
+      "Sichere deinen Mac, zum Beispiel mit Time Machine. Die Installation von Windows ändert die Partitionen der internen Festplatte. Installiere OpenCore am besten auch auf einem USB-Stick, damit du macOS noch starten kannst, falls etwas schiefgeht.",
+      "{space}",
+      "{iso}",
+      "Öffne den **Boot Camp-Assistenten** unter **Programme → Dienstprogramme**, wähle das ISO und die Größe für Windows und klicke auf **Installieren**. Manche ältere Macs brauchen zusätzlich einen leeren USB-Stick mit mindestens 16 GB, der dabei gelöscht wird. Welche das sind, steht in [Apples Anleitung](https://support.apple.com/102622).",
+      "Der Mac startet das Windows-Installationsprogramm. Falls es fragt, wo Windows installiert werden soll, wähle nur die Partition mit dem Namen **BOOTCAMP**. Jede andere Auswahl kann macOS löschen.",
+      "Sobald Windows gestartet ist, öffnet sich das Boot Camp-Installationsprogramm. Lass es durchlaufen, denn es installiert die Treiber für deinen Mac."
+    ]
+  },
+  "space": {
+    "10": {
+      "en": "Make sure that at least 64 GB are free for Windows. Apple recommends 128 GB.",
+      "de": "Achte darauf, dass mindestens 64 GB für Windows frei sind. Apple empfiehlt 128 GB."
+    },
+    "11": {
+      "en": "Make sure that at least 128 GB are free for Windows, because the upgrade to Windows 11 needs more space than Windows 10 alone.",
+      "de": "Achte darauf, dass mindestens 128 GB für Windows frei sind, denn das Upgrade auf Windows 11 braucht mehr Platz als Windows 10 allein."
+    }
+  },
+  "iso": {
+    "10": {
+      "en": "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO).",
+      "de": "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter."
+    },
+    "11": {
+      "en": "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO). It's only the first step to Windows 11: Boot Camp is made for Windows 10, and the Windows 11 installer doesn't have the drivers for the keyboard and trackpad of MacBooks.",
+      "de": "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter. Es ist nur der erste Schritt zu Windows 11: Boot Camp ist für Windows 10 gemacht, und dem Installationsprogramm von Windows 11 fehlen die Treiber für Tastatur und Trackpad von MacBooks."
+    }
+  },
+  "flextpm": {
+    "en": [
+      "Buy a **Personal** license on [flextpm.com](https://flextpm.com/pricing) ($39.99 once, as of December 2026). It only works on the Mac where you activate it, and it isn't refundable.",
+      "In Windows 10, download the installer from [flextpm.com/downloads](https://flextpm.com/downloads) with your key, run it and restart Windows. There's nothing to configure.",
+      "Press <kbd>Windows</kbd>+<kbd>R</kbd> (<kbd>Command</kbd> is the Windows key on Mac keyboards), type `tpm.msc` and press Enter. It has to say that the TPM is ready, with version 2.0. If it doesn't, ask FlexTPM's support before you go on.",
+      "Download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11), double-click it and open `setup.exe`. Choose to keep your files and apps.",
+      "Don't turn on BitLocker for the Windows drive. With FlexTPM, Windows would ask for the recovery key at every start."
+    ],
+    "de": [
+      "Kaufe eine **Personal**-Lizenz auf [flextpm.com](https://flextpm.com/pricing) (einmalig 39,99 $, Stand Dezember 2026). Sie gilt nur für den Mac, auf dem du sie aktivierst, und wird nicht erstattet.",
+      "Lade in Windows 10 das Installationsprogramm mit deinem Schlüssel von [flextpm.com/downloads](https://flextpm.com/downloads) herunter, führe es aus und starte Windows neu. Einstellen musst du nichts.",
+      "Drücke <kbd>Windows</kbd>+<kbd>R</kbd> (auf Mac-Tastaturen ist <kbd>Command</kbd> die Windows-Taste), gib `tpm.msc` ein und drücke die Eingabetaste. Dort muss stehen, dass das TPM bereit ist, mit Version 2.0. Falls nicht, frage den Support von FlexTPM, bevor du weitermachst.",
+      "Lade das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter, öffne es mit einem Doppelklick und starte `setup.exe`. Wähle, dass deine Dateien und Apps behalten werden.",
+      "Schalte BitLocker für das Windows-Laufwerk nicht ein. Mit FlexTPM würde Windows bei jedem Start nach dem Wiederherstellungsschlüssel fragen."
+    ]
+  },
+  "bypass": {
+    "en": [
+      "In Windows, download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11), and double-click it. Note the letter of the drive that appears, for example `D:`.",
+      "Right-click the Start button, open **Windows PowerShell (Admin)** or **Terminal (Admin)**, and run `D:\\setup.exe /product server` with your drive letter. This skips the check for a TPM 2.0 chip, which Intel Macs don't have. Setup may say \"Windows Server\", but it installs the normal Windows 11.",
+      "Choose to keep your files and apps."
+    ],
+    "de": [
+      "Lade in Windows das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter und öffne es mit einem Doppelklick. Merke dir den Buchstaben des neuen Laufwerks, zum Beispiel `D:`.",
+      "Klicke mit der rechten Maustaste auf den Startknopf, öffne **Windows PowerShell (Administrator)** oder **Terminal (Administrator)** und führe `D:\\setup.exe /product server` mit deinem Laufwerksbuchstaben aus. Das überspringt die Prüfung auf einen TPM-2.0-Chip, den Intel-Macs nicht haben. Dort steht vielleicht „Windows Server“, installiert wird aber das normale Windows 11.",
+      "Wähle, dass deine Dateien und Apps behalten werden."
+    ]
+  },
+  "restarts": {
+    "en": "Windows restarts several times during the upgrade. If your Mac starts macOS in between, hold <kbd>Option</kbd> and choose **Windows** again. If the keyboard, trackpad or Wi-Fi don't work afterwards, run the Boot Camp installer again and choose **Repair**.",
+    "de": "Während des Upgrades startet Windows mehrmals neu. Falls zwischendurch macOS startet, halte <kbd>Option</kbd> gedrückt und wähle wieder **Windows**. Falls danach Tastatur, Trackpad oder WLAN nicht gehen, starte das Boot Camp-Installationsprogramm noch einmal und wähle **Reparieren**."
+  },
+  "firmware": {
+    "en": "Update the printer's firmware as described in my earlier reply.",
+    "de": "Aktualisiere die Firmware des Druckers, wie in meiner vorherigen Antwort beschrieben."
+  },
+  "after": {
+    "en": [
+      "Your Mac may start Windows by default now. To get back to macOS, hold <kbd>Option</kbd> while it starts and choose the entry with the BridgePatcher icon. If that's missing or doesn't work, start from a USB drive with OpenCore if you have one, and click **Install OpenCore** in BridgePatcher again.",
+      "If you don't need Windows anymore, remove it with **Boot Camp Assistant**, not with Disk Utility."
+    ],
+    "de": [
+      "Der Mac startet jetzt vielleicht standardmäßig Windows. Um zu macOS zurückzukehren, halte beim Start <kbd>Option</kbd> gedrückt und wähle den Eintrag mit dem BridgePatcher-Symbol. Falls er fehlt oder nicht geht, starte von einem USB-Stick mit OpenCore, falls du einen hast, und klicke in BridgePatcher noch einmal auf **Install OpenCore**.",
+      "Falls du Windows nicht mehr brauchst, entferne es mit dem **Boot Camp-Assistenten**, nicht mit dem Festplattendienstprogramm."
+    ]
+  }
+}

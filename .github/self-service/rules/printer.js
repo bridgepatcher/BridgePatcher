@@ -8,6 +8,8 @@
 // answered. printers.json only has what a manufacturer or tester confirmed; for
 // anything else the reply says that it isn't known.
 
+const windowsGuide = require('./windows.js');
+
 const LABEL = 'needs-printer-info';
 const MARKER_PREFIX = '<!-- printer-bot:';
 
@@ -213,8 +215,6 @@ const TEXT = {
     windowsWhere: 'Any Windows PC will do, also a borrowed one, because the new firmware stays in the printer. If Windows is installed on your Mac:',
     noWindows: 'No Windows on your Mac, and no PC to borrow? Reply "I don\'t have Windows", and I\'ll explain how to install it.',
     install: login => `Hi @${login}, you only need Windows if the manufacturer doesn't offer the firmware update for the Mac or in the printer's own menu. If you can, **use someone else's Windows PC** for it. That's much easier, and you only have to do it once, because the new firmware stays in the printer.`,
-    installSteps: '**How to install Windows 11 on your Intel Mac**',
-    installNote: 'Neither Apple nor Microsoft supports Windows 11 on these Macs, so Microsoft doesn\'t guarantee updates for it. If the upgrade to Windows 11 fails, you can update the printer from Windows 10 too, but don\'t keep using it for other things, because its normal support has ended. If Boot Camp Assistant shows an error, please post a screenshot of it here before you try anything else.',
     power: 'Don\'t turn off or unplug the printer or the computer during the update, because that can break the printer.',
     end: 'Please tell us whether it prints now. If it doesn\'t, tell us which step failed, and whether the printer works with another computer or an older macOS.',
   },
@@ -238,8 +238,6 @@ const TEXT = {
     windowsWhere: 'Jeder Windows-PC reicht, auch ein geliehener, denn die neue Firmware bleibt im Drucker. Falls Windows auf deinem Mac installiert ist:',
     noWindows: 'Kein Windows auf deinem Mac und kein PC zum Ausleihen? Antworte „Ich habe kein Windows“, dann erkläre ich dir, wie du es installierst.',
     install: login => `Hallo @${login}, du brauchst Windows nur, wenn der Hersteller das Firmware-Update weder für den Mac noch im Menü des Druckers anbietet. Falls möglich, **nimm dafür den Windows-PC von jemand anderem**. Das ist viel einfacher und nur einmal nötig, denn die neue Firmware bleibt im Drucker.`,
-    installSteps: '**So installierst du Windows 11 auf deinem Intel-Mac**',
-    installNote: 'Weder Apple noch Microsoft unterstützen Windows 11 auf diesen Macs, Microsoft garantiert dafür also keine Updates. Falls das Upgrade auf Windows 11 nicht klappt, kannst du den Drucker auch unter Windows 10 aktualisieren. Nutze es aber nicht für andere Dinge weiter, denn der normale Support ist beendet. Falls der Boot Camp-Assistent einen Fehler zeigt, poste hier bitte einen Screenshot davon, bevor du etwas anderes versuchst.',
     power: 'Schalte den Drucker und den Computer während des Updates nicht aus und ziehe keine Kabel ab, denn das kann den Drucker unbrauchbar machen.',
     end: 'Bitte sag uns, ob er jetzt druckt. Falls nicht, schreibe, welcher Schritt nicht geklappt hat und ob der Drucker an einem anderen Computer oder mit einem älteren macOS funktioniert.',
   },
@@ -268,11 +266,6 @@ function answer(login, info, lang, windows, { isOlder, escapeText }) {
   ];
 }
 
-function installWindows(login, lang, windows) {
-  const t = TEXT[lang];
-  return [t.install(login), '', t.installSteps, '', ...numbered(windows.install[lang]), '', t.installNote];
-}
-
 // ---- Rule -------------------------------------------------------------------
 
 module.exports = {
@@ -282,7 +275,7 @@ module.exports = {
     'discussion.created', 'discussion.edited', 'discussion_comment.created',
   ],
   async run({ thread, facts, lib, core }) {
-    if (!facts.printers) throw new Error('printers.json is missing or not valid JSON');
+    if (!facts.printers || !facts.windows) throw new Error('printers.json or windows.json is missing or not valid JSON');
     const messages = await lib.personsMessages(thread, core);
     if (!messages) return;
 
@@ -303,12 +296,14 @@ module.exports = {
     const asked = !!(await thread.findMarker(marker('ask'), { botOnly: true }));
     const info = details(messages, facts.printers.brands, { ownWords: lib.ownWords, asked });
     const lang = lib.language(lib.ownWords(messages.join('\n')));
-    const { windows } = facts.printers;
+    const { windows } = facts;
     // Once the answer is there: how to install Windows for the update, if they don't have it
     const helpWithWindows = async () => {
       const entry = info.printer && info.printer.model && lookUp(info.printer.brand, info.printer.model);
       if ((entry && entry.no_firmware) || !messages.some(m => NO_WINDOWS_RE.test(lib.ownWords(m)))) return;
-      if (await thread.postOnce(marker('windows'), [marker('windows'), ...installWindows(login, lang, windows)].join('\n'), { botOnly: true })) {
+      if (await thread.findMarker(windowsGuide.marker(login), { botOnly: true })) return;
+      const guide = windowsGuide.guide(windows, { version: 'printer', cpu: windowsGuide.cpu(windows, messages.join('\n')), lang });
+      if (await thread.postOnce(windowsGuide.marker(login), [windowsGuide.marker(login), TEXT[lang].install(login), '', ...guide].join('\n'), { botOnly: true })) {
         core.info('Explained how to install Windows');
       }
     };
@@ -339,5 +334,5 @@ module.exports = {
     }
   },
   // For tests
-  reportsPrinter, details, lookUp, verdict, missing, ask, answer, installWindows, NO_WINDOWS_RE,
+  reportsPrinter, details, lookUp, verdict, missing, ask, answer, NO_WINDOWS_RE,
 };

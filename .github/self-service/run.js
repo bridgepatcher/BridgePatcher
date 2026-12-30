@@ -27,6 +27,8 @@ const RULES = [
   'safari-cryptex-panic',
   'ask-for-panic-log',
   'printer',
+  // After printer (it explains Windows for firmware updates) and before where
+  'windows',
   'where',
 ];
 
@@ -62,6 +64,7 @@ module.exports = async ({ github, context, core }) => {
     index: readJson(`${tmp}/self-service/index.json`),
     knownIssues: readJson(path.join(__dirname, 'known-issues.json')),
     printers: readJson(path.join(__dirname, 'printers.json')),
+    windows: readJson(path.join(__dirname, 'windows.json')),
   };
 
   // Shared between rules, e.g. known-issues tells where.js that it already answered
