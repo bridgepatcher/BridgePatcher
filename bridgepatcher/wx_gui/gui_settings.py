@@ -62,6 +62,7 @@ class SettingsFrame(wx.Frame):
         "UpdateChannel",
         auto_update.AUTO_OPENCORE_UPDATES_KEY,
         auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
+        auto_update.AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY,
         detect.DISABLED_PATCHSETS_KEY,
     )
 
@@ -418,7 +419,26 @@ class SettingsFrame(wx.Frame):
                         "was updated. Use the root patching menu.",
                     ],
                     "override_function": self._toggle_automatic_update_setting,
-                    "condition": self._auto_root_patch_updates_configurable(),
+                    "condition": not utilities.host_is_t2_mac(self.constants.computer, self.constants),
+                },
+                "Turn Off Auto Wi-Fi Firmware Updates": {
+                    "type": "checkbox",
+                    "value": not auto_update.auto_t2_wifi_firmware_updates_enabled(),
+                    "variable": auto_update.AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY,
+                    "warning": (
+                        "You are about to turn off automatic Wi-Fi firmware updates.\n\n"
+                        "If your Mac's Wi-Fi firmware is missing or damaged, Wi-Fi doesn't work on macOS Tahoe "
+                        "until you install it yourself with \"Stage T2 Wi-Fi Firmware\". "
+                        "Newer Wi-Fi firmware is no longer installed either.\n\n"
+                        "Do you want to continue?"
+                    ),
+                    "description": [
+                        "When enabled, missing or outdated Wi-Fi firmware",
+                        "is no longer installed automatically at login.",
+                        "Only for T2 Macs that need older firmware.",
+                    ],
+                    "override_function": self._toggle_automatic_update_setting,
+                    "condition": t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None,
                 },
                 "Turn Off Auto OpenCore Updates": {
                     "type": "checkbox",
@@ -1008,7 +1028,8 @@ Hardware Information:
 
     def _toggle_automatic_update_setting(self, variable: str, value: bool, constants_variable: str = None) -> None:
         """
-        "Turn Off Auto Root Patch Updates" / "Turn Off Auto OpenCore Updates"
+        "Turn Off Auto Root Patch Updates" / "Turn Off Auto OpenCore Updates" /
+        "Turn Off Auto Wi-Fi Firmware Updates"
 
         The checkbox says "Turn Off", the stored setting says "enabled", so the
         stored value is the opposite of the checkbox. Written straight to the
@@ -1018,21 +1039,6 @@ Hardware Information:
         enabled = not bool(value)
         logging.info(f"Updating Global Setting: {variable} = {enabled}")
         global_settings.GlobalEnviromentSettings().write_property(variable, enabled)
-
-
-    def _auto_root_patch_updates_configurable(self) -> bool:
-        """
-        Whether "Turn Off Auto Root Patch Updates" can be changed on this Mac
-
-        Greyed out on T2 Macs that neither get root patches nor staged Wi-Fi firmware.
-        Stays available while root patches of an older build are still installed: the
-        automatic update reverts those (see auto_update.py).
-        """
-        if not utilities.host_blocks_root_patching(self.constants.computer, self.constants):
-            return True
-        if t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer) is not None:
-            return True
-        return bool(detect.read_root_volume_manifest())
 
 
     def _auto_root_patch_opt_out_warning(self) -> str:

@@ -107,6 +107,15 @@ class StartAutomaticPatching:
         if not automatic.update_staged() and self._check_for_updates() is True:
             return
 
+        # Before anything below returns early or offers a restart
+        if automatic.update_t2_wifi_firmware():
+            notifications.post(
+                self.constants,
+                "Wi-Fi Firmware Installed",
+                "The Wi-Fi firmware for your Mac was installed automatically. "
+                "Restart your Mac for Wi-Fi to use it."
+            )
+
         # Root patches first: OpenCore is only installed on its own once the next boot
         # can't meet the previous build's root patches (auto_update.py, step 3).
         # OpenCore-only setups (no root patches installed) get NOT_NEEDED.
