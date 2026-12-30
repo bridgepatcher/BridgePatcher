@@ -268,6 +268,18 @@ def macpro71_has_patchable_pcie_expansion(computer) -> bool:
     return False
 
 
+def host_is_t2_mac(computer, global_constants=None) -> bool:
+    """
+    Return True when the running host has a T2 chip, never for a Hackintosh
+    with a T2 Mac's SMBIOS. Never looks at custom_model (EFI build target).
+    """
+    if getattr(global_constants, "host_is_hackintosh", False) is True:
+        return False
+    if computer is None:
+        return False
+    return is_t2_mac(getattr(computer, "real_model", None)) or getattr(computer, "t2_chip", False) is True
+
+
 def host_blocks_root_patching(computer, global_constants=None) -> bool:
     """
     Return True when the running host is an Apple T2 Mac whose system volume
@@ -280,14 +292,9 @@ def host_blocks_root_patching(computer, global_constants=None) -> bool:
     - Exempts MacPro7,1 when a patchable non-stock PCIe GPU or Wi-Fi expansion
       card is installed.
     """
-    if getattr(global_constants, "host_is_hackintosh", False) is True:
+    if not host_is_t2_mac(computer, global_constants):
         return False
-    if computer is None:
-        return False
-    real_model = getattr(computer, "real_model", None)
-    if not is_t2_mac(real_model) and getattr(computer, "t2_chip", False) is not True:
-        return False
-    if real_model == "MacPro7,1" and macpro71_has_patchable_pcie_expansion(computer):
+    if getattr(computer, "real_model", None) == "MacPro7,1" and macpro71_has_patchable_pcie_expansion(computer):
         return False
     return True
 

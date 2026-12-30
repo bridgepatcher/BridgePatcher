@@ -1,6 +1,7 @@
-"""Unit tests for the automatic Wi-Fi firmware update on dropped-Wi-Fi T2 Macs."""
+"""Unit tests for the automatic root patch and Wi-Fi firmware update settings on T2 Macs."""
 
 import contextlib
+import copy
 import importlib
 import subprocess
 import unittest
@@ -101,6 +102,46 @@ class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
     def test_helper_check_uses_an_allowed_command(self):
         self._run(_constants())
         self.assertIn(f'@"{self.probe.call_args.args[0][0]}"', HELPER_SOURCE.read_text())
+
+
+class TestRootPatchUpdateOptOutOnT2(unittest.TestCase):
+
+    def _stored_after_launch(self, model, t2_chip, stored, hackintosh=False, target=None):
+        constants = importlib.import_module("bridgepatcher.constants")
+        defaults = importlib.import_module("bridgepatcher.support.defaults")
+        example_data = importlib.import_module("bridgepatcher.datasets.example_data")
+        settings = {auto_update.AUTO_ROOT_PATCH_UPDATES_KEY: stored, auto_update.AUTO_OPENCORE_UPDATES_KEY: False}
+        store = mock.MagicMock()
+        store.read_property.side_effect = settings.get
+        store.write_property.side_effect = lambda key, value: settings.update({key: value}) or True
+        store.delete_property.side_effect = lambda key: settings.pop(key, None) is None or True
+        store.global_settings_plist = "/nonexistent"
+
+        c = constants.Constants()
+        c.computer = copy.deepcopy(example_data.iMac.iMac201_Stock)
+        c.computer.real_model = model
+        c.computer.t2_chip = t2_chip
+        c.detected_os = os_data.os_data.tahoe
+        c.host_is_hackintosh = hackintosh
+        c.custom_model = target
+        with mock.patch.object(defaults.global_settings, "GlobalEnviromentSettings", return_value=store), \
+             mock.patch.object(defaults.global_settings, "migrate_legacy_developer_marker"), \
+             mock.patch.object(defaults.utilities, "get_nvram", return_value=None), \
+             mock.patch.object(defaults.utilities, "get_rom", return_value=None), \
+             mock.patch.object(defaults.utilities, "check_recovery", return_value=False):
+            defaults.GenerateDefaults(target or model, target is None, c)
+        # Only the root patch setting may change
+        self.assertIs(settings[auto_update.AUTO_OPENCORE_UPDATES_KEY], False)
+        return settings.get(auto_update.AUTO_ROOT_PATCH_UPDATES_KEY)
+
+    def test_turned_back_on_for_t2_hosts(self):
+        self.assertIsNone(self._stored_after_launch("Macmini8,1", True, False))
+        self.assertIsNone(self._stored_after_launch("Macmini8,1", True, False, target="iMac17,1"))
+
+    def test_kept_on_other_hosts(self):
+        self.assertIs(self._stored_after_launch("iMac17,1", False, False), False)
+        self.assertIs(self._stored_after_launch("iMac17,1", False, False, target="Macmini8,1"), False)
+        self.assertIs(self._stored_after_launch("iMacPro1,1", False, False, hackintosh=True), False)
 
 
 if __name__ == "__main__":

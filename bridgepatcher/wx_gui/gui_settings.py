@@ -419,7 +419,7 @@ class SettingsFrame(wx.Frame):
                         "was updated. Use the root patching menu.",
                     ],
                     "override_function": self._toggle_automatic_update_setting,
-                    "condition": not self._host_is_t2_mac(),
+                    "condition": not utilities.host_is_t2_mac(self.constants.computer, self.constants),
                 },
                 "Turn Off Auto Wi-Fi Firmware Updates": {
                     "type": "checkbox",
@@ -1038,16 +1038,6 @@ Hardware Information:
         enabled = not bool(value)
         logging.info(f"Updating Global Setting: {variable} = {enabled}")
         global_settings.GlobalEnviromentSettings().write_property(variable, enabled)
-
-
-    def _host_is_t2_mac(self) -> bool:
-        """
-        Whether this Mac has a T2 chip, never a Hackintosh with a T2 Mac's SMBIOS
-        """
-        if self.constants.host_is_hackintosh is True:
-            return False
-        computer = self.constants.computer
-        return utilities.is_t2_mac(computer.real_model) or computer.t2_chip is True
 
 
     def _auto_root_patch_opt_out_warning(self) -> str:
