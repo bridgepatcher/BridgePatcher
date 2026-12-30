@@ -82,6 +82,12 @@ const FIRMWARE_RE = new RegExp(String.raw`\bfirmware${VERSION}`, 'gi');
 const DRIVER_RE = new RegExp(String.raw`\b(?:printer[^\S\n]+)?(?:drivers?|\w*treiber|controlador|pilote)${VERSION}`, 'gi');
 const NO_FIRMWARE_RE = /\bfirmware[^\n]{0,60}(?:unknown|not sure|n\/a|none|unbekannt|weiß nicht|desconocid\w*|no sé|[:=]\**\s*(?:-+|\?+)\s*$)|\b(?:don['’]?t know|can['’]?t find|cannot find|weiß|finde|no sé|no encuentro)\b[^\n]{0,40}\bfirmware/im;
 
+// "Connection: USB", "connected over Wi-Fi", or in the same line as the printer
+const CONNECTION_RE = /\b(?:usb|wi-?fi|wlan|ethernet|lan)\b/i;
+const CONNECTED_RE = /\b(?:connect\w*|verb(?:indung|unden)|angeschlossen|conexión|conectad\w*|connexion|connectée?)\b/i;
+const namesConnection = text => text.split('\n').some(line =>
+  CONNECTION_RE.test(line.replace(/\([^)\n]*\)[^\S\n]*:/, ':')) && (CONNECTED_RE.test(line) || LABELLED_RE.test(line)));
+
 // The newest one counts, they may have updated in the meantime
 const last = (text, re) => { const all = [...text.matchAll(re)]; return all.length ? all[all.length - 1][1].replace(/[.-]+$/, '') : null; };
 
@@ -95,7 +101,7 @@ function details(messages, brands, { ownWords, asked = false }) {
     if (printer && printer.model) break;
   }
   const all = texts.join('\n');
-  return { printer, firmware: last(all, FIRMWARE_RE), driver: last(all, DRIVER_RE), noFirmware: NO_FIRMWARE_RE.test(all) };
+  return { printer, firmware: last(all, FIRMWARE_RE), driver: last(all, DRIVER_RE), noFirmware: NO_FIRMWARE_RE.test(all), connection: namesConnection(all) };
 }
 
 // ---- What is known about it? ------------------------------------------------
@@ -121,38 +127,61 @@ function verdict(entry, { firmware, driver }, isOlder) {
 
 // ---- Replies ----------------------------------------------------------------
 
+// What to ask for: the line to fill in and where to find it
 const ASK = {
-  en: login => [
-    `Hi @${login}, to find out why your printer doesn't print, we need to know which one it is. Please copy these lines into a reply and fill them in:`,
-    '',
-    '- Brand and model:',
-    '- Firmware version:',
-    '- Driver version:',
-    '- Connection (USB, Wi-Fi or Ethernet):',
-    '',
-    '**Where to find them**',
-    '- **Brand and model:** on the printer itself, for example "Epson L210" or "Brother DCP-7070DW".',
-    '- **Firmware version:** in the printer\'s own menu, or on the settings, status or network page that it can print by itself. If you can\'t find it, write "unknown".',
-    '- **Driver version:** in **System Settings → Printers & Scanners**, click the printer, then **Options & Supplies**. If it says AirPrint, write that.',
-    '',
-    'I\'ll then check whether this printer is known not to work on macOS Tahoe, and tell you what to do.',
-  ],
-  de: login => [
-    `Hallo @${login}, um herauszufinden, warum dein Drucker nicht druckt, müssen wir wissen, welcher es ist. Bitte kopiere diese Zeilen in eine Antwort und fülle sie aus:`,
-    '',
-    '- Marke und Modell:',
-    '- Firmware-Version:',
-    '- Treiber-Version:',
-    '- Verbindung (USB, WLAN oder Ethernet):',
-    '',
-    '**Wo du sie findest**',
-    '- **Marke und Modell:** auf dem Drucker selbst, zum Beispiel „Epson L210“ oder „Brother DCP-7070DW“.',
-    '- **Firmware-Version:** im Menü des Druckers oder auf der Einstellungs-, Status- oder Netzwerkseite, die er selbst drucken kann. Falls du sie nicht findest, schreibe „unbekannt“.',
-    '- **Treiber-Version:** unter **Systemeinstellungen → Drucker & Scanner** den Drucker anklicken, dann **Optionen & Füllstände**. Falls dort AirPrint steht, schreibe das.',
-    '',
-    'Ich prüfe dann, ob bekannt ist, dass dieser Drucker unter macOS Tahoe nicht funktioniert, und sage dir, was du tun kannst.',
-  ],
+  en: {
+    hi: login => `Hi @${login}, to find out why your printer doesn't print, we need to know which one it is. Please copy these lines into a reply and fill them in:`,
+    more: (login, p) => `Hi @${login}, to find out why your ${p} doesn't print, we need a bit more information. Please copy this into a reply and fill it in:`,
+    fields: {
+      model: ['Brand and model', 'on the printer itself, for example "Epson L210" or "Brother DCP-7070DW".'],
+      firmware: ['Firmware version', 'in the printer\'s own menu, or on the settings, status or network page that it can print by itself. If you can\'t find it, write "unknown".'],
+      driver: ['Driver version', 'in **System Settings → Printers & Scanners**, click the printer, then **Options & Supplies**. If it says AirPrint, write that.'],
+      connection: ['Connection (USB, Wi-Fi or Ethernet)'],
+    },
+    where: '**Where to find it**',
+    end: 'I\'ll then check whether this printer is known not to work on macOS Tahoe, and tell you what to do.',
+  },
+  de: {
+    hi: login => `Hallo @${login}, um herauszufinden, warum dein Drucker nicht druckt, müssen wir wissen, welcher es ist. Bitte kopiere diese Zeilen in eine Antwort und fülle sie aus:`,
+    more: (login, p) => `Hallo @${login}, um herauszufinden, warum dein ${p} nicht druckt, brauchen wir noch ein paar Angaben. Bitte kopiere das in eine Antwort und fülle es aus:`,
+    fields: {
+      model: ['Marke und Modell', 'auf dem Drucker selbst, zum Beispiel „Epson L210“ oder „Brother DCP-7070DW“.'],
+      firmware: ['Firmware-Version', 'im Menü des Druckers oder auf der Einstellungs-, Status- oder Netzwerkseite, die er selbst drucken kann. Falls du sie nicht findest, schreibe „unbekannt“.'],
+      driver: ['Treiber-Version', 'unter **Systemeinstellungen → Drucker & Scanner** den Drucker anklicken, dann **Optionen & Füllstände**. Falls dort AirPrint steht, schreibe das.'],
+      connection: ['Verbindung (USB, WLAN oder Ethernet)'],
+    },
+    where: '**Wo du es findest**',
+    end: 'Ich prüfe dann, ob bekannt ist, dass dieser Drucker unter macOS Tahoe nicht funktioniert, und sage dir, was du tun kannst.',
+  },
 };
+
+const printerName = ({ name, model }, escapeText) => escapeText(`${name} ${model}`.trim(), 60);
+
+// What they haven't told us yet. The firmware doesn't matter for printers without firmware updates.
+function missing({ printer, firmware, noFirmware, driver, connection }) {
+  const model = !!(printer && printer.model);
+  const entry = model ? lookUp(printer.brand, printer.model) : null;
+  return [
+    !model && 'model',
+    !firmware && !noFirmware && !(entry && entry.no_firmware) && 'firmware',
+    !driver && 'driver',
+    !connection && 'connection',
+  ].filter(Boolean);
+}
+
+function ask(login, info, wanted, lang, { escapeText }) {
+  const t = ASK[lang];
+  const fields = wanted.map(name => t.fields[name]);
+  const hints = fields.filter(([, hint]) => hint);
+  return [
+    wanted.includes('model') ? t.hi(login) : t.more(login, printerName(info.printer, escapeText)),
+    '',
+    ...fields.map(([field]) => `- ${field}:`),
+    '',
+    ...(hints.length ? [t.where, ...hints.map(([field, hint]) => `- **${field}:** ${hint}`), ''] : []),
+    t.end,
+  ];
+}
 
 const TEXT = {
   en: {
@@ -199,7 +228,7 @@ const numbered = steps => steps.map((s, i) => `${i + 1}. ${s}`);
 
 function answer(login, info, lang, { isOlder, escapeText }) {
   const t = TEXT[lang];
-  const { brand, name, model } = info.printer;
+  const { brand, model } = info.printer;
   const entry = lookUp(brand, model);
   const kind = verdict(entry, info, isOlder);
   const steps = [t.fix, '', ...numbered([...brand.driver[lang], t.readd, t.test])];
@@ -207,7 +236,7 @@ function answer(login, info, lang, { isOlder, escapeText }) {
     ? [entry.no_firmware[lang]]
     : [kind === 'firmware-old' ? t.firmwareFirst : t.firmware, '', ...numbered(brand.firmware[lang]), '', `⚠️ ${t.power}`];
   return [
-    `${t.hi(login)} ${t.verdict[kind](escapeText(`${name} ${model}`.trim(), 60), entry, info)}`,
+    `${t.hi(login)} ${t.verdict[kind](printerName(info.printer, escapeText), entry, info)}`,
     ...(entry && entry.note ? ['', entry.note[lang]] : []),
     ...(!entry && brand.unlisted ? ['', brand.unlisted[lang]] : []),
     '',
@@ -249,21 +278,26 @@ module.exports = {
     const asked = !!(await thread.findMarker(marker('ask'), { botOnly: true }));
     const info = details(messages, facts.printers.brands, { ownWords: lib.ownWords, asked });
     const lang = lib.language(lib.ownWords(messages.join('\n')));
-    // Nobody is held up by a firmware version they can't find: once they've replied, brand and model are enough
-    const complete = info.printer && info.printer.model && (info.firmware || info.noFirmware || (asked && thread.comment));
+    const wanted = missing(info);
+    // Nobody is held up by a version they can't find: once they've replied, brand and model are
+    // enough. Before that, the firmware version is, or the driver version if there's no firmware.
+    const complete = !wanted.includes('model') && ((asked && thread.comment)
+      || (!wanted.includes('firmware') && (info.firmware || info.noFirmware || !wanted.includes('driver'))));
     if (complete) {
       await thread.postOnce(marker('answer'), [marker('answer'), ...answer(login, info, lang, lib)].join('\n'), { botOnly: true });
       await cleanUp();
       core.info('Answered the printer problem');
       return;
     }
-    if (await thread.postOnce(marker('ask'), [marker('ask'), ...ASK[lang](login)].join('\n'), { botOnly: true })) {
-      core.info('Asked for the printer details');
-    }
+    const request = [marker('ask'), ...ask(login, info, wanted, lang, lib)].join('\n');
+    // In issues an earlier request is updated when something else is missing now
+    if (thread.isDiscussion) await thread.postOnce(marker('ask'), request, { botOnly: true });
+    else await thread.upsert(marker('ask'), request);
+    core.info(`Asked for the printer details: ${wanted.join(', ')}`);
     if (!thread.labelNames().some(l => l.toLowerCase() === LABEL)) {
       await thread.addLabels([LABEL], { color: 'FBCA04', description: 'Printer problem reported without the printer\'s model and firmware version' });
     }
   },
   // For tests
-  reportsPrinter, details, lookUp, verdict, answer,
+  reportsPrinter, details, lookUp, verdict, missing, ask, answer,
 };
