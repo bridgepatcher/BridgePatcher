@@ -50,6 +50,19 @@ function cpu(windows, text) {
   return ids.length || /\b(?:macbook|imac|mac ?mini)\b[^\n]{0,40}\b20(?:0\d|1\d)\b/i.test(text) ? 'no' : 'unknown';
 }
 
+// The last Windows version that Apple supported on the named Mac from before 2012: '8.1',
+// '7-64' or '7-32', 'none', '7' when only a name shows that it can't be 8.1, or 'unknown'.
+// No Mac without SSE4.2 is on Apple's list for Windows 8.1.
+function appleWindows(windows, text) {
+  const groups = Object.entries(windows.apple_windows);
+  const ids = text.match(MODEL_ID) || [];
+  const found = groups.find(([, group]) => (ids.length
+    ? ids.some(id => new RegExp(`^(?:${group.models})$`, 'i').test(id))
+    : group.names && cpu(windows, text) === 'pre2012' && new RegExp(group.names, 'i').test(text)));
+  if (found) return found[0];
+  return cpu(windows, text) === 'core2' ? '7' : 'unknown';
+}
+
 const TEXT = {
   en: {
     hi: login => `Hi @${login}, here's how to install Windows on an Intel Mac. This doesn't work on Macs with Apple silicon, because Windows for Intel processors doesn't run there.`,
@@ -59,6 +72,7 @@ const TEXT = {
     dvdNote: 'Boot Camp only supports Windows 10 on Macs from 2012 and newer (Mac Pro: 2013), so yours needs a DVD. Apple doesn\'t support this, but many people have done it, and [this guide](https://github.com/nikey22/imac-win10-legacy-install) shows every step with pictures on an iMac from 2009 to 2011. We haven\'t tested it on Macs with BridgePatcher ourselves.',
     olderFirst: '**If that doesn\'t work: install an older Windows first**',
     olderFirstNote: 'Only try this if the steps above fail. It takes longer, but owners of Macs from 2010 and 2011 have reported that it worked. We haven\'t tested it ourselves.',
+    olderFirstNone: 'If that doesn\'t work, installing an older Windows first isn\'t an option for you, because [Apple doesn\'t support Windows 7 or 8.1 on your Mac](https://support.apple.com/100503).',
     not10: '**We recommend Windows 11 instead of Windows 10.** Your Mac can run it, and Windows 10 doesn\'t get normal security updates anymore. These steps start with Windows 10 only to upgrade it.',
     maybeCore2: '**Exception:** Macs with a Core 2 Duo or an older processor (most Macs up to 2009, and some from 2010) can\'t run Windows 11. If you have one, ask "How do I install Windows 10?" again and add your Mac model.',
     core2: 'Your Mac can\'t run Windows 11. Since version 24H2, Windows 11 needs a processor with **SSE4.2**, and yours doesn\'t have it. This can\'t be skipped with a setting or command, so Windows 10 is the newest version for your Mac.',
@@ -93,6 +107,7 @@ const TEXT = {
     dvdNote: 'Boot Camp unterstützt Windows 10 nur auf Macs ab 2012 (Mac Pro: ab 2013), deshalb braucht deiner eine DVD. Apple unterstützt das nicht, aber viele haben es schon gemacht, und [diese Anleitung](https://github.com/nikey22/imac-win10-legacy-install) (auf Englisch) zeigt jeden Schritt mit Bildern an einem iMac von 2009 bis 2011. Wir selbst haben es auf Macs mit BridgePatcher nicht getestet.',
     olderFirst: '**Falls das nicht klappt: zuerst ein älteres Windows installieren**',
     olderFirstNote: 'Versuch das nur, wenn die Schritte oben nicht funktionieren. Es dauert länger, aber Besitzer von Macs aus 2010 und 2011 haben berichtet, dass es geklappt hat. Wir selbst haben es nicht getestet.',
+    olderFirstNone: 'Falls das nicht klappt, kannst du nicht erst ein älteres Windows installieren, denn [Apple unterstützt Windows 7 und 8.1 auf deinem Mac nicht](https://support.apple.com/100503).',
     not10: '**Wir empfehlen Windows 11 statt Windows 10.** Dein Mac kann es ausführen, und Windows 10 bekommt keine normalen Sicherheitsupdates mehr. Diese Schritte beginnen nur mit Windows 10, um es dann zu upgraden.',
     maybeCore2: '**Ausnahme:** Macs mit einem Core 2 Duo oder einem älteren Prozessor (die meisten Macs bis 2009 und einige von 2010) können Windows 11 nicht ausführen. Falls du so einen hast, frage noch einmal „Wie installiere ich Windows 10?“ und nenne dein Mac-Modell.',
     core2: 'Dein Mac kann Windows 11 nicht ausführen. Seit Version 24H2 braucht Windows 11 einen Prozessor mit **SSE4.2**, und deiner hat das nicht. Das lässt sich nicht mit einer Einstellung oder einem Befehl überspringen, also ist Windows 10 die neueste Version für deinen Mac.',
@@ -124,18 +139,22 @@ const TEXT = {
 const numbered = steps => steps.map((s, i) => `${i + 1}. ${s}`);
 
 // Windows 10 on Macs from before 2012: from a DVD, or else as an upgrade from Windows 7 or 8.1
-const dvdSteps = (windows, lang) => [
-  TEXT[lang].dvdNote, '', ...numbered(windows.dvd[lang]), '',
-  TEXT[lang].olderFirst, '', TEXT[lang].olderFirstNote, '', ...numbered(windows.older_first[lang]), '',
-];
+function dvdSteps(windows, lang, apple = 'unknown') {
+  const t = TEXT[lang];
+  const lines = [t.dvdNote, '', ...numbered(windows.dvd[lang]), ''];
+  if (apple === 'none') return [...lines, t.olderFirstNone, ''];
+  const parts = windows.older_first_versions[lang][apple];
+  const steps = windows.older_first[lang].map(step => step.replace(/\{(\w+)\}/g, (_, key) => parts[key]));
+  return [...lines, t.olderFirst, '', t.olderFirstNote, '', ...numbered(steps), ''];
+}
 
 // Windows 10 for Macs without SSE4.2: how to install it, and how it keeps getting updates
-function guideCore2(windows, { version: v, lang }) {
+function guideCore2(windows, { version: v, apple, lang }) {
   const t = TEXT[lang];
   return [
     ...(v === 'printer' ? [t.core2Once, ''] : []),
     t.core2, '',
-    ...(v === 'upgrade' ? [] : [t.core2Install, '', ...dvdSteps(windows, lang)]),
+    ...(v === 'upgrade' ? [] : [t.core2Install, '', ...dvdSteps(windows, lang, apple)]),
     t.core2Updates, '', ...windows.windows10_updates[lang].map(s => `- ${s}`), '', t.core2Risk,
     ...(v === 'printer' ? ['', windows.firmware[lang]] : []),
   ];
@@ -143,8 +162,8 @@ function guideCore2(windows, { version: v, lang }) {
 
 // The steps without greeting. version: '10', '11', 'upgrade' or 'printer' (Windows 11 for a
 // firmware update). '10' gets Windows 11 too, unless the Mac can't run it.
-function guide(windows, { version: v, cpu: processor, lang }) {
-  if (processor === 'core2') return guideCore2(windows, { version: v, lang });
+function guide(windows, { version: v, cpu: processor, apple, lang }) {
+  if (processor === 'core2') return guideCore2(windows, { version: v, apple, lang });
   const t = TEXT[lang];
   const dvd = processor === 'pre2012';
   const flex = processor === 'yes' || processor === 'unknown';
@@ -153,7 +172,7 @@ function guide(windows, { version: v, cpu: processor, lang }) {
   if (v === '10') lines.push(t.not10, '');
   if (processor === 'unknown') lines.push(t.maybeCore2, '');
   if (v !== 'upgrade') {
-    lines.push(...(dvd ? [t.dvd, '', ...dvdSteps(windows, lang)] : [t.bootCamp, '', ...numbered(windows.boot_camp[lang]), '']));
+    lines.push(...(dvd ? [t.dvd, '', ...dvdSteps(windows, lang, apple)] : [t.bootCamp, '', ...numbered(windows.boot_camp[lang]), '']));
   }
   lines.push(t.upgrade(v), '', t.soon, '', t.why[dvd ? 'no' : processor], '');
   if (flex) lines.push(t.flextpm, '', ...(processor === 'unknown' ? [t.flextpmFor, ''] : []), t.flextpmNote, '', ...numbered(windows.flextpm[lang]), '', t.bypass, '', t.bypassFlex, '');
@@ -192,10 +211,10 @@ module.exports = {
     // The Mac named in the post is only theirs if it's their post
     const own = thread.commentByAuthor ? `${text}\n${post}` : text;
     const question = text.split('\n').filter(asks).join('\n') || text;
-    const options = { version: version(question), cpu: cpu(facts.windows, own), lang };
+    const options = { version: version(question), cpu: cpu(facts.windows, own), apple: appleWindows(facts.windows, own), lang };
     const lines = [options.cpu === 'core2' ? TEXT[lang].hiCore2(login) : TEXT[lang].hi(login), '', ...guide(facts.windows, options)];
     state.answered = true;
     if (await thread.postOnce(marker(login, options), [marker(login, options), ...lines].join('\n'), { botOnly: true })) core.info('Explained how to install Windows');
   },
-  asks, version, cpu, guide, marker,
+  asks, version, cpu, appleWindows, guide, marker,
 };
