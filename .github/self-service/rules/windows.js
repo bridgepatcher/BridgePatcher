@@ -2,12 +2,12 @@
 // windows.json. The printer rule uses the same steps for firmware updates that
 // only run on Windows.
 //
-// Windows 10 doesn't get security updates anymore, so it stays offline: Windows 11
-// is downloaded in macOS and installed over it from a USB drive. That needs the
-// command that skips the check for a TPM 2.0. Macs whose processor is on
-// Microsoft's list only lack the TPM, so they're told to add one with FlexTPM (a
-// paid driver) afterwards. It needs the internet, so not before the upgrade. The
-// others, also the iMac Pro and the 2019 Mac Pro, can't meet the requirements.
+// Windows 10 is only a step to Windows 11, because it doesn't get security updates
+// anymore. Going online briefly at home to upgrade is fine; how to do it offline is
+// there for public networks. Macs whose processor is on Microsoft's list only lack
+// the TPM 2.0, so they get FlexTPM (a paid driver) first and skipping the check as
+// the alternative. The others, also the iMac Pro and the 2019 Mac Pro, only get the
+// alternative.
 
 // "install Windows 11", but not "install Windows drivers / updates"
 const INSTALL_EN = String.raw`install\w*\s+(?:(?:a|the|native|microsoft|real|both|either)\s+){0,3}windows(?!\s*(?:7|8|xp|vista|server)\b)(?!(?:\s*1[01])?\s*(?:drivers?|updates?|apps?|software|support|fonts?|tools?)\b)`;
@@ -42,18 +42,18 @@ const TEXT = {
     bootCamp: v => (v === '10' ? '**Install Windows 10 with Boot Camp**' : '**1. Install Windows 10 with Boot Camp**'),
     upgrade: v => (v === 'upgrade' ? '**Upgrade to Windows 11**' : '**2. Upgrade to Windows 11**'),
     why: {
-      yes: 'The processor of your Mac is on Microsoft\'s Windows 11 list. Only the TPM 2.0 is missing. The command below skips the check for it, and you can add a TPM afterwards.',
-      no: 'Windows 11 checks for a TPM 2.0 and a processor on Microsoft\'s list. Your Mac has neither, so the command below skips the check.',
-      unknown: 'Windows 11 checks for a TPM 2.0, which Intel Macs don\'t have, and for a processor on Microsoft\'s list. The Mac mini 2018, the MacBook Air and MacBook Pro from 2018 to 2020, and the iMac 2019 and 2020 have such a processor. The command below skips the check on all Intel Macs.',
+      yes: 'The processor of your Mac is on Microsoft\'s Windows 11 list. Only the TPM 2.0 is missing, which Windows 11 checks for.',
+      no: 'Windows 11 checks for a TPM 2.0 and a processor on Microsoft\'s list. Your Mac has neither, so the check has to be skipped:',
+      unknown: 'Windows 11 checks for a TPM 2.0, which Intel Macs don\'t have, and for a processor on Microsoft\'s list. The Mac mini 2018, the MacBook Air and MacBook Pro from 2018 to 2020, and the iMac 2019 and 2020 have such a processor.',
     },
-    flextpm: '**Recommended: add the missing TPM 2.0 with FlexTPM**',
+    flextpm: '**Recommended: with FlexTPM**',
     flextpmFor: 'This only makes sense on Macs with a processor on Microsoft\'s list (see above), so not on older Macs, the iMac Pro or the Mac Pro.',
-    flextpmNote: 'FlexTPM is a paid Windows driver from another company that has nothing to do with BridgePatcher. It works in software and doesn\'t add a real chip. It sends your license key and a hardware ID to the developer\'s server to check the license, so install it only when Windows 11 is running.',
-    bypass: 'If you don\'t want to buy FlexTPM, you can leave it out. Windows 11 also runs without a TPM.',
+    flextpmNote: 'FlexTPM is a paid Windows driver from another company that has nothing to do with BridgePatcher. It works in software and doesn\'t add a real chip. It sends your license key and a hardware ID to the developer\'s server to check the license. According to its developer, the check for Windows 11 passes with it.',
+    bypass: '**Without FlexTPM: skip the check (free)**',
     after: '**When Windows is installed**',
-    note10: '**We recommend Windows 11 instead.** Windows 10 has only got security updates through Microsoft\'s Extended Security Updates (ESU) since October 2025, and for home users these end in October 2027. Without them, Windows 10 is a security risk. If you still want it, sign up for ESU under **Settings → Update & Security → Windows Update** right after the installation. That needs the internet, so Windows 10 is unprotected for a short time, which you can avoid with Windows 11. If you want Windows 11, reply "How do I upgrade to Windows 11?".',
-    offline: '**Don\'t connect Windows 10 to the internet anymore.** It doesn\'t get security updates without Extended Security Updates, so even a short time online is a risk.',
-    soon: '**Do this right after installing Windows 10, and don\'t connect it to the internet before.** Windows 10 doesn\'t get security updates anymore, so even a short time online is a risk.',
+    note10: '**We recommend Windows 11 instead.** Windows 10 has only got security updates through Microsoft\'s Extended Security Updates (ESU) since October 2025, and for home users these end in October 2027. Without them, Windows 10 is a security risk. If you still want it, sign up for ESU under **Settings → Update & Security → Windows Update** right after the installation. Use your home network for that, and don\'t open other websites before the updates are installed. If you want Windows 11, reply "How do I upgrade to Windows 11?".',
+    offline: '**Even safer, or if you only have public Wi-Fi: upgrade without internet**',
+    soon: '**Don\'t stay on Windows 10**, because it doesn\'t get normal security updates anymore. Going online with it for the upgrade is fine if you use your home network, only open the pages linked here, and upgrade right away. Don\'t use it for browsing, email or passwords.',
     note11: flex => `Neither Apple nor Microsoft officially supports Windows 11 on these Macs${flex ? ', not even with FlexTPM' : ''}. Microsoft doesn't guarantee updates for Macs that don't meet the requirements.`,
     once: 'If you only need Windows for the printer, you don\'t have to buy anything: Windows 11 without FlexTPM is enough. Don\'t stay on Windows 10, because it\'s a security risk without security updates. Remove Windows again when the printer is updated.',
     error: 'If Boot Camp Assistant shows an error, please post a screenshot of it here before you try anything else.',
@@ -63,18 +63,18 @@ const TEXT = {
     bootCamp: v => (v === '10' ? '**Windows 10 mit Boot Camp installieren**' : '**1. Windows 10 mit Boot Camp installieren**'),
     upgrade: v => (v === 'upgrade' ? '**Upgrade auf Windows 11**' : '**2. Upgrade auf Windows 11**'),
     why: {
-      yes: 'Der Prozessor deines Macs steht auf der Windows-11-Liste von Microsoft. Es fehlt nur das TPM 2.0. Der Befehl unten überspringt die Prüfung dafür, und du kannst danach ein TPM ergänzen.',
-      no: 'Windows 11 prüft, ob es ein TPM 2.0 und einen Prozessor von Microsofts Liste gibt. Dein Mac hat beides nicht, deshalb überspringt der Befehl unten die Prüfung.',
-      unknown: 'Windows 11 prüft, ob es ein TPM 2.0 gibt, das Intel-Macs nicht haben, und ob der Prozessor auf Microsofts Liste steht. Beim Mac mini 2018, beim MacBook Air und MacBook Pro von 2018 bis 2020 und beim iMac 2019 und 2020 steht er darauf. Der Befehl unten überspringt die Prüfung auf allen Intel-Macs.',
+      yes: 'Der Prozessor deines Macs steht auf der Windows-11-Liste von Microsoft. Es fehlt nur das TPM 2.0, das Windows 11 voraussetzt.',
+      no: 'Windows 11 prüft, ob es ein TPM 2.0 und einen Prozessor von Microsofts Liste gibt. Dein Mac hat beides nicht, deshalb muss die Prüfung übersprungen werden:',
+      unknown: 'Windows 11 prüft, ob es ein TPM 2.0 gibt, das Intel-Macs nicht haben, und ob der Prozessor auf Microsofts Liste steht. Beim Mac mini 2018, beim MacBook Air und MacBook Pro von 2018 bis 2020 und beim iMac 2019 und 2020 steht er darauf.',
     },
-    flextpm: '**Empfohlen: das fehlende TPM 2.0 mit FlexTPM ergänzen**',
+    flextpm: '**Empfohlen: mit FlexTPM**',
     flextpmFor: 'Das ist nur bei Macs sinnvoll, deren Prozessor auf Microsofts Liste steht (siehe oben), also nicht bei älteren Macs, beim iMac Pro oder beim Mac Pro.',
-    flextpmNote: 'FlexTPM ist ein kostenpflichtiger Windows-Treiber einer anderen Firma, die nichts mit BridgePatcher zu tun hat. Er arbeitet rein in Software und ergänzt keinen echten Chip. Er sendet deinen Lizenzschlüssel und eine Hardware-ID an den Server des Entwicklers, um die Lizenz zu prüfen. Installiere ihn deshalb erst, wenn Windows 11 läuft.',
-    bypass: 'Falls du FlexTPM nicht kaufen willst, kannst du es weglassen. Windows 11 läuft auch ohne TPM.',
+    flextpmNote: 'FlexTPM ist ein kostenpflichtiger Windows-Treiber einer anderen Firma, die nichts mit BridgePatcher zu tun hat. Er arbeitet rein in Software und ergänzt keinen echten Chip. Er sendet deinen Lizenzschlüssel und eine Hardware-ID an den Server des Entwicklers, um die Lizenz zu prüfen. Laut Entwickler wird die Prüfung für Windows 11 damit bestanden.',
+    bypass: '**Ohne FlexTPM: Prüfung überspringen (kostenlos)**',
     after: '**Wenn Windows installiert ist**',
-    note10: '**Wir empfehlen stattdessen Windows 11.** Windows 10 bekommt seit Oktober 2025 nur noch über Microsofts erweiterte Sicherheitsupdates (ESU) Sicherheitsupdates, und für Privatnutzer enden sie im Oktober 2027. Ohne sie ist Windows 10 ein Sicherheitsrisiko. Falls du es trotzdem willst, melde dich direkt nach der Installation unter **Einstellungen → Update und Sicherheit → Windows Update** für ESU an. Das geht nur mit Internet, Windows 10 ist also kurze Zeit ungeschützt. Mit Windows 11 vermeidest du das. Falls du Windows 11 willst, antworte „Wie kann ich auf Windows 11 upgraden?“.',
-    offline: '**Verbinde Windows 10 nicht mehr mit dem Internet.** Ohne erweiterte Sicherheitsupdates bekommt es keine Sicherheitsupdates, deshalb ist auch eine kurze Zeit online ein Risiko.',
-    soon: '**Mach das direkt nach der Installation von Windows 10 und verbinde es vorher nicht mit dem Internet.** Windows 10 bekommt keine Sicherheitsupdates mehr, deshalb ist auch eine kurze Zeit online ein Risiko.',
+    note10: '**Wir empfehlen stattdessen Windows 11.** Windows 10 bekommt seit Oktober 2025 nur noch über Microsofts erweiterte Sicherheitsupdates (ESU) Sicherheitsupdates, und für Privatnutzer enden sie im Oktober 2027. Ohne sie ist Windows 10 ein Sicherheitsrisiko. Falls du es trotzdem willst, melde dich direkt nach der Installation unter **Einstellungen → Update und Sicherheit → Windows Update** für ESU an. Nutze dafür dein Heimnetzwerk und öffne keine anderen Webseiten, bevor die Updates installiert sind. Falls du Windows 11 willst, antworte „Wie kann ich auf Windows 11 upgraden?“.',
+    offline: '**Noch sicherer, oder falls du nur öffentliches WLAN hast: Upgrade ohne Internet**',
+    soon: '**Bleib nicht bei Windows 10**, denn es bekommt keine normalen Sicherheitsupdates mehr. Für das Upgrade damit online zu gehen, ist in Ordnung, wenn du dein Heimnetzwerk benutzt, nur die hier verlinkten Seiten öffnest und sofort upgradest. Nutze es nicht zum Surfen, für E-Mails oder Passwörter.',
     note11: flex => `Weder Apple noch Microsoft unterstützen Windows 11 auf diesen Macs offiziell${flex ? ', auch nicht mit FlexTPM' : ''}. Für Macs, die die Voraussetzungen nicht erfüllen, garantiert Microsoft keine Updates.`,
     once: 'Falls du Windows nur für den Drucker brauchst, musst du nichts kaufen: Windows 11 ohne FlexTPM reicht. Bleib nicht bei Windows 10, denn ohne Sicherheitsupdates ist es ein Sicherheitsrisiko. Entferne Windows wieder, sobald der Drucker aktualisiert ist.',
     error: 'Falls der Boot Camp-Assistent einen Fehler zeigt, poste hier bitte einen Screenshot davon, bevor du etwas anderes versuchst.',
@@ -92,14 +92,14 @@ function guide(windows, { version: v, cpu: processor, lang }) {
   if (v === 'printer') lines.push(t.once, '');
   if (v === '10') lines.push(t.note10, '');
   if (v !== 'upgrade') {
-    const steps = windows.boot_camp[lang].map(s => (s === '{space}' ? windows.space[base][lang] : s === '{iso}' ? windows.iso[base][lang] : s === '{usb}' ? (base === '11' ? windows.usb[lang] : null) : s)).filter(Boolean);
+    const steps = windows.boot_camp[lang].map(s => (s === '{space}' ? windows.space[base][lang] : s === '{iso}' ? windows.iso[base][lang] : s));
     lines.push(t.bootCamp(v), '', ...numbered(steps), '');
   }
   if (base === '11') {
-    lines.push(t.upgrade(v), '', ...(v === 'upgrade' ? [t.offline, ''] : [t.soon, '']), t.why[processor], '');
-    // Upgrading an existing Windows 10: the ISO still has to come from macOS
-    lines.push(...numbered([...(v === 'upgrade' ? [windows.usb[lang]] : []), ...windows.upgrade[lang]]), '');
+    lines.push(t.upgrade(v), '', t.soon, '', t.why[processor], '');
     if (flex) lines.push(t.flextpm, '', ...(processor === 'unknown' ? [t.flextpmFor, ''] : []), t.flextpmNote, '', ...numbered(windows.flextpm[lang]), '', t.bypass, '');
+    lines.push(...numbered(windows.skip_check[lang]), '', ...windows.finish[lang].flatMap(p => [p, '']));
+    lines.push(t.offline, '', ...numbered(windows.offline[lang].slice(0, flex ? undefined : -1)), '');
   }
   lines.push(t.after, '', ...(v === 'printer' ? [windows.firmware[lang], ...windows.after[lang]] : windows.after[lang]).map(s => `- ${s}`), '');
   if (base === '11') lines.push(t.note11(flex), '');
