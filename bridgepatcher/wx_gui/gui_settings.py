@@ -470,10 +470,12 @@ class SettingsFrame(wx.Frame):
                     "value": self.constants.new_serial_after_update,
                     "variable": "new_serial_after_update",
                     "description": [
-                        "Changes the spoofed serial number and UUID after",
-                        "each update. Only for \"Advanced\" SMBIOS spoofing.",
-                        "Can break MDM and app activations.",
+                        "Changes the spoofed serial number and UUID",
+                        "after each update. Can break MDM and app",
+                        "activations. Only available if SMBIOS Spoof",
+                        "Level is set to \"Advanced\".",
                     ],
+                    "condition": self.constants.serial_settings == "Advanced",
                 },
                 # Two columns, otherwise "Snooze Updates" is cut off at the bottom
                 "wrap_around 1": {
