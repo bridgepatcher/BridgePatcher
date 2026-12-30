@@ -43,6 +43,13 @@ DEVELOPER_MARKER_PATH:         str = "~/.bridgepatcher_developer"
 LEGACY_DEVELOPER_MARKER_PATH:  str = "~/.dortania_developer"
 DEVELOPER_MARKER_MIGRATED_KEY: str = "DeveloperMarkerMigrated"
 
+# FeatureUnlock defaults to off in BridgePatcher; avoid carrying over a legacy
+# Dortania OCLP preference that silently enables it and can crash Control Center.
+LEGACY_MIGRATION_SKIP_KEYS: tuple[str, ...] = (
+    "GUI:fu_status",
+    "GUI:fu_arguments",
+)
+
 
 def developer_marker() -> Path:
     """
@@ -463,6 +470,10 @@ class GlobalEnviromentSettings:
         settings = {}
         for legacy_path in (Path(LEGACY_DEFAULTS_PATH).expanduser(), Path(LEGACY_SETTINGS_PLIST_PATH)):
             settings.update(self._read_legacy_plist(legacy_path))
+        for key in LEGACY_MIGRATION_SKIP_KEYS:
+            if key in settings:
+                logging.info(f"Skipping legacy setting during migration: {key}")
+                settings.pop(key, None)
         return settings
 
 
