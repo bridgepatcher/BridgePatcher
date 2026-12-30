@@ -36,6 +36,15 @@ function reportsPrinter(text, ownWords) {
   });
 }
 
+// "I don't have Windows", "no Windows PC", "how do I install Windows?", but not
+// "I don't have this problem on Windows"
+const NO_WINDOWS_RE = new RegExp([
+  /\b(?:don['’]?t|do not|doesn['’]?t|haven['’]?t|have not|no longer)\s+(?:have|own|use|got)\s+(?:(?:a|an|any|access|to|my|own|copy|of|pc|computer|laptop|with|running|installed)\s+){0,5}windows\b/,
+  /\b(?:(?:have|got|there['’]?s|there is)\s+no|without(?:\s+a)?)\s+(?:(?:access|to|pc|computer|with)\s+){0,4}windows\b/, /\bno windows\s+(?:pc|computer|laptop|machine|installed|here)\b/,
+  /\bwindows\s+(?:is not|isn['’]?t|ist nicht|nicht)\s+install\w*/, /\b(?:how|wie)\b[^\n?]{0,30}\binstall\w*\b[^\n?]{0,15}\bwindows\b/,
+  /\b(?:kein|keinen|ohne)\s+(?:(?:pc|computer|rechner|mit)\s+){0,3}windows\b/, /\b(?:no tengo|sin)\s+(?:(?:un|una|pc|ordenador|computadora|con)\s+){0,4}windows\b/,
+].map(x => x.source).join('|'), 'i');
+
 // ---- Which printer is it? ---------------------------------------------------
 
 // "L210", "DCP-7070DW", "HL-L2340DW", "PRO-1", "2720e"; no versions like 26.7.5 or Macs like iMac19,1
@@ -200,6 +209,12 @@ const TEXT = {
     test: 'Print a page from TextEdit. If it gets stuck, delete the job in the print queue before you try again.',
     firmware: '**If it still doesn\'t print: update the printer\'s firmware**',
     firmwareFirst: '**Update the printer\'s firmware**',
+    windows: '**If the update only runs on Windows**',
+    windowsWhere: 'Any Windows PC will do, also a borrowed one, because the new firmware stays in the printer. If Windows is installed on your Mac:',
+    noWindows: 'No Windows on your Mac, and no PC to borrow? Reply "I don\'t have Windows", and I\'ll explain how to install it.',
+    install: login => `Hi @${login}, you only need Windows if the manufacturer doesn't offer the firmware update for the Mac or in the printer's own menu. If you can, **use someone else's Windows PC** for it. That's much easier, and you only have to do it once, because the new firmware stays in the printer.`,
+    installSteps: '**How to install Windows 11 on your Intel Mac**',
+    installNote: 'Neither Apple nor Microsoft supports Windows 11 on these Macs, so Microsoft doesn\'t guarantee updates for it. If the upgrade to Windows 11 fails, you can update the printer from Windows 10 too, but don\'t keep using it for other things, because its normal support has ended. If Boot Camp Assistant shows an error, please post a screenshot of it here before you try anything else.',
     power: 'Don\'t turn off or unplug the printer or the computer during the update, because that can break the printer.',
     end: 'Please tell us whether it prints now. If it doesn\'t, tell us which step failed, and whether the printer works with another computer or an older macOS.',
   },
@@ -219,6 +234,12 @@ const TEXT = {
     test: 'Drucke eine Seite aus TextEdit. Falls der Auftrag hängen bleibt, lösche ihn in der Warteliste, bevor du es noch einmal versuchst.',
     firmware: '**Falls er immer noch nicht druckt: Firmware des Druckers aktualisieren**',
     firmwareFirst: '**Firmware des Druckers aktualisieren**',
+    windows: '**Falls das Update nur unter Windows läuft**',
+    windowsWhere: 'Jeder Windows-PC reicht, auch ein geliehener, denn die neue Firmware bleibt im Drucker. Falls Windows auf deinem Mac installiert ist:',
+    noWindows: 'Kein Windows auf deinem Mac und kein PC zum Ausleihen? Antworte „Ich habe kein Windows“, dann erkläre ich dir, wie du es installierst.',
+    install: login => `Hallo @${login}, du brauchst Windows nur, wenn der Hersteller das Firmware-Update weder für den Mac noch im Menü des Druckers anbietet. Falls möglich, **nimm dafür den Windows-PC von jemand anderem**. Das ist viel einfacher und nur einmal nötig, denn die neue Firmware bleibt im Drucker.`,
+    installSteps: '**So installierst du Windows 11 auf deinem Intel-Mac**',
+    installNote: 'Weder Apple noch Microsoft unterstützen Windows 11 auf diesen Macs, Microsoft garantiert dafür also keine Updates. Falls das Upgrade auf Windows 11 nicht klappt, kannst du den Drucker auch unter Windows 10 aktualisieren. Nutze es aber nicht für andere Dinge weiter, denn der normale Support ist beendet. Falls der Boot Camp-Assistent einen Fehler zeigt, poste hier bitte einen Screenshot davon, bevor du etwas anderes versuchst.',
     power: 'Schalte den Drucker und den Computer während des Updates nicht aus und ziehe keine Kabel ab, denn das kann den Drucker unbrauchbar machen.',
     end: 'Bitte sag uns, ob er jetzt druckt. Falls nicht, schreibe, welcher Schritt nicht geklappt hat und ob der Drucker an einem anderen Computer oder mit einem älteren macOS funktioniert.',
   },
@@ -226,7 +247,7 @@ const TEXT = {
 
 const numbered = steps => steps.map((s, i) => `${i + 1}. ${s}`);
 
-function answer(login, info, lang, { isOlder, escapeText }) {
+function answer(login, info, lang, windows, { isOlder, escapeText }) {
   const t = TEXT[lang];
   const { brand, model } = info.printer;
   const entry = lookUp(brand, model);
@@ -234,7 +255,8 @@ function answer(login, info, lang, { isOlder, escapeText }) {
   const steps = [t.fix, '', ...numbered([...brand.driver[lang], t.readd, t.test])];
   const firmware = entry && entry.no_firmware
     ? [entry.no_firmware[lang]]
-    : [kind === 'firmware-old' ? t.firmwareFirst : t.firmware, '', ...numbered(brand.firmware[lang]), '', `⚠️ ${t.power}`];
+    : [kind === 'firmware-old' ? t.firmwareFirst : t.firmware, '', ...numbered(brand.firmware[lang]), '', `⚠️ ${t.power}`,
+      ...(brand.windows ? ['', t.windows, '', t.windowsWhere, '', ...numbered(windows.start[lang]), '', t.noWindows] : [])];
   return [
     `${t.hi(login)} ${t.verdict[kind](printerName(info.printer, escapeText), entry, info)}`,
     ...(entry && entry.note ? ['', entry.note[lang]] : []),
@@ -244,6 +266,11 @@ function answer(login, info, lang, { isOlder, escapeText }) {
     '',
     t.end,
   ];
+}
+
+function installWindows(login, lang, windows) {
+  const t = TEXT[lang];
+  return [t.install(login), '', t.installSteps, '', ...numbered(windows.install[lang]), '', t.installNote];
 }
 
 // ---- Rule -------------------------------------------------------------------
@@ -273,18 +300,31 @@ module.exports = {
       core.info('No printing problem reported, or it is solved');
       return;
     }
-    if (await thread.findMarker(marker('answer'), { botOnly: true })) { core.info('Already answered'); return; }
-
     const asked = !!(await thread.findMarker(marker('ask'), { botOnly: true }));
     const info = details(messages, facts.printers.brands, { ownWords: lib.ownWords, asked });
     const lang = lib.language(lib.ownWords(messages.join('\n')));
+    const { windows } = facts.printers;
+    // Once the answer is there: how to install Windows for the update, if they don't have it
+    const helpWithWindows = async () => {
+      const entry = info.printer && info.printer.model && lookUp(info.printer.brand, info.printer.model);
+      if ((entry && entry.no_firmware) || !messages.some(m => NO_WINDOWS_RE.test(lib.ownWords(m)))) return;
+      if (await thread.postOnce(marker('windows'), [marker('windows'), ...installWindows(login, lang, windows)].join('\n'), { botOnly: true })) {
+        core.info('Explained how to install Windows');
+      }
+    };
+    if (await thread.findMarker(marker('answer'), { botOnly: true })) {
+      core.info('Already answered');
+      await helpWithWindows();
+      return;
+    }
     const wanted = missing(info);
     // Nobody is held up by a version they can't find: once they've replied, brand and model are
     // enough. Before that, the firmware version is, or the driver version if there's no firmware.
     const complete = !wanted.includes('model') && ((asked && thread.comment)
       || (!wanted.includes('firmware') && (info.firmware || info.noFirmware || !wanted.includes('driver'))));
     if (complete) {
-      await thread.postOnce(marker('answer'), [marker('answer'), ...answer(login, info, lang, lib)].join('\n'), { botOnly: true });
+      await thread.postOnce(marker('answer'), [marker('answer'), ...answer(login, info, lang, windows, lib)].join('\n'), { botOnly: true });
+      await helpWithWindows();
       await cleanUp();
       core.info('Answered the printer problem');
       return;
@@ -299,5 +339,5 @@ module.exports = {
     }
   },
   // For tests
-  reportsPrinter, details, lookUp, verdict, missing, ask, answer,
+  reportsPrinter, details, lookUp, verdict, missing, ask, answer, installWindows, NO_WINDOWS_RE,
 };
