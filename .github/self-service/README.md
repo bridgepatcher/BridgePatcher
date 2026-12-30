@@ -17,6 +17,7 @@ run instead of one per notice.
 | `ask-for-panic-log.js` | Asks anyone who reports a kernel panic (in comments too) for the panic log, unless there's a log, a file, a video, or a photo that shows the cause. Photos are read with OCR (`.github/scripts/panic_images.py`). The request is removed once it's answered |
 | `printer.js` | Asks anyone who can't print for what's missing of the printer's brand, model, firmware version, driver version and connection, then answers from [`printers.json`](printers.json): whether that printer or version is known not to work on Tahoe, what to do, and how to update the firmware. If someone replies that they don't have Windows, it explains how to install Windows 11 with Boot Camp |
 | `macos-support.js` | Answers "can I install macOS Sierra ... Tahoe on my unsupported Mac?" for the Mac named, from the patcher's own model data: with BridgePatcher (Monterey and newer), without a patcher, with another tool (Big Sur and older), or not at all. Which versions BridgePatcher supports follows the main README |
+| `troubleshoot.js` | Answers the problems on the website's troubleshooting pages, the FAQ, how to install a newer macOS with BridgePatcher, how to restore a Time Machine backup (T2 Macs get their own steps), and hardware problems: heat, a worn battery, broken speakers and failing graphics. Everything is in [`troubleshooting.json`](troubleshooting.json). For batteries it asks for the cycle count first, and for failing graphics it asks for the model if it isn't known. Maintainers only get FAQ answers |
 | `windows.js` | Answers "how do I install Windows 10 / 11?" with the steps in [`windows.json`](windows.json), which the printer answers use too. Windows 10 is only a step to Windows 11, except on Macs without SSE4.2 (Core 2 and older), which can't run Windows 11 and get ESU or LTSC for updates. Macs from before 2012 install from a DVD, because Boot Camp doesn't support Windows 10 there. If that fails, they get the last Windows version Apple supported on their model first (8.1 or 7). Macs whose processor is on Microsoft's list get FlexTPM first and are advised against skipping the TPM check, because Windows stops getting updates over time then. Others can only skip it, and get the same warning. Upgrading offline is an option |
 | `old-alpha.js` | Asks people on alpha 18 or older to update first |
 | `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
@@ -120,6 +121,25 @@ that aren't listed, `windows` if some of its firmware updates only run on Window
 | `note` | Extra line for these models |
 | `no_firmware` | Replaces the firmware steps, when there's no normal update |
 | `source` | Link to the page this comes from |
+
+## Adding a troubleshooting or FAQ answer
+
+Add an entry to `topics` in [`troubleshooting.json`](troubleshooting.json). When a page on the
+website changes, change its entry too.
+
+| Field | Meaning |
+| --- | --- |
+| `match` | Regular expressions, one has to match. For `faq` entries, in a sentence that asks something |
+| `and`, `unless` | All of these have to match as well / none of these may match |
+| `faq` | A question, not a problem: maintainers get an answer too, and it's skipped when another rule already answered |
+| `always` | A `faq` entry that is posted even then |
+| `mac` | `t2` or `not_t2`: only for these Macs (`not_t2` also when the Mac isn't known) |
+| `models`, `required`, `text` | Only for these model identifiers. With `required`, the model has to be known, or `text` has to match |
+| `supported` | Not for Macs that BridgePatcher doesn't support |
+| `title`, `en`, `de`, `url` | The answer, one string per line, and the page it links to |
+| `variants` | Other answers for T2 Macs (`"mac": "t2"`) or for `models`; the first that fits is used |
+| `ask_model` | The general answer asks for the model, and a reply with it gets the variant |
+| `battery` | `ask`, `worn` or `ok`: chosen by the cycle count and condition, limits are in `battery` at the top |
 
 ## Language
 

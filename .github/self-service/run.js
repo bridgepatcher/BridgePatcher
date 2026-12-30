@@ -30,6 +30,8 @@ const RULES = [
   'printer',
   // After known-issues, which explains how to downgrade
   'macos-support',
+  // After known-issues and macos-support, whose answers are more specific than the FAQ
+  'troubleshoot',
   // After printer (it explains Windows for firmware updates) and before where
   'windows',
   'where',
@@ -68,6 +70,7 @@ module.exports = async ({ github, context, core }) => {
     knownIssues: readJson(path.join(__dirname, 'known-issues.json')),
     printers: readJson(path.join(__dirname, 'printers.json')),
     windows: readJson(path.join(__dirname, 'windows.json')),
+    troubleshooting: readJson(path.join(__dirname, 'troubleshooting.json')),
   };
 
   // Shared between rules, e.g. known-issues tells where.js that it already answered

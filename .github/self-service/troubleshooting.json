@@ -1,0 +1,2673 @@
+{
+  "_comment": [
+    "Answers to the problems on the website's troubleshooting pages, the FAQ, and hardware problems. Read by rules/troubleshoot.js, format in README.md.",
+    "Keep the answers in line with the page they link to."
+  ],
+  "battery": {
+    "limits": [
+      {
+        "models": "MacBook(?:[1-4],\\d|5,[12])|MacBookPro[1-4],\\d|MacBookAir1,1",
+        "cycles": 300
+      },
+      {
+        "models": "MacBookPro5,1|MacBookAir2,1",
+        "cycles": 500
+      }
+    ],
+    "default": 1000,
+    "why": {
+      "en": {
+        "swollen": "**Stop using the battery and don't charge it anymore.** A swollen battery can catch fire. Leave your Mac switched off and take it to a repair shop.",
+        "count": "It has **{cycles} charge cycles**, and this kind of battery is made for about **{limit}**. After that, it holds clearly less charge.",
+        "condition": "macOS or the remaining capacity shows that it's worn.",
+        "ok": "It has **{cycles} charge cycles**, and this kind of battery is made for about **{limit}**."
+      },
+      "de": {
+        "swollen": "**Nutze den Akku nicht mehr und lade ihn nicht.** Ein aufgeblähter Akku kann in Brand geraten. Lass deinen Mac ausgeschaltet und bring ihn in eine Werkstatt.",
+        "count": "Er hat **{cycles} Ladezyklen**, und solche Akkus sind für etwa **{limit}** gebaut. Danach hält er deutlich weniger Ladung.",
+        "condition": "macOS oder die verbliebene Kapazität zeigt, dass er verschlissen ist.",
+        "ok": "Er hat **{cycles} Ladezyklen**, und solche Akkus sind für etwa **{limit}** gebaut."
+      }
+    }
+  },
+  "topics": [
+    {
+      "id": "install-macos",
+      "url": {
+        "en": "https://bridgepatcher.github.io/START.html",
+        "de": "https://bridgepatcher.github.io/de/START.html"
+      },
+      "faq": true,
+      "match": [
+        "\\b(?:how|steps?|guide|instructions?|tutorial|explain)\\b[^.\\n?]{0,40}\\b(?:install\\w*|upgrad\\w*|updat\\w*|get|put|run)\\b[^.\\n?]{0,60}\\b(?:monterr?ey|ventura|sonoma|sequoia|tahoe|mac ?os (?:1[2-5]|26)|(?:a )?(?:the )?(?:newer|latest|newest|recent|neuere\\w*|neueste\\w*) (?:versions? of )?(?:mac ?os|os ?x)|mac ?os[^.\\n?]{0,20}\\bon (?:an? |my )?(?:unsupported|older?) mac\\w*|mac ?os[^.\\n?]{0,20}\\bwith bridgepatcher|mac ?os[^.\\n?]{0,20}\\b(?:auf|mit) (?:einem |einen |meinem )?(?:nicht unterstützten|alten|älteren|bridgepatcher)(?: mac)?)\\b",
+        "\\b(?:how|steps?|guide|explain)\\b[^.\\n?]{0,40}\\b(?:install\\w*|upgrad\\w*|updat\\w*|use)\\b[^.\\n?]{0,40}\\bbridgepatcher\\b[^.\\n?]{0,40}\\b(?:monterr?ey|ventura|sonoma|sequoia|tahoe|mac ?os (?:1[2-5]|26)|(?:a )?(?:the )?(?:newer|latest|newest|recent|neuere\\w*|neueste\\w*) (?:versions? of )?(?:mac ?os|os ?x)|mac ?os[^.\\n?]{0,20}\\bon (?:an? |my )?(?:unsupported|older?) mac\\w*|mac ?os[^.\\n?]{0,20}\\bwith bridgepatcher|mac ?os[^.\\n?]{0,20}\\b(?:auf|mit) (?:einem |einen |meinem )?(?:nicht unterstützten|alten|älteren|bridgepatcher)(?: mac)?)\\b",
+        "\\bhow (?:do|can|to|does)\\b[^.\\n?]{0,12}\\buse bridgepatcher\\b",
+        "\\b(?:wie|anleitung|schritte?)\\b[^.\\n?]{0,60}\\b(?:monterr?ey|ventura|sonoma|sequoia|tahoe|mac ?os (?:1[2-5]|26)|(?:a )?(?:the )?(?:newer|latest|newest|recent|neuere\\w*|neueste\\w*) (?:versions? of )?(?:mac ?os|os ?x)|mac ?os[^.\\n?]{0,20}\\bon (?:an? |my )?(?:unsupported|older?) mac\\w*|mac ?os[^.\\n?]{0,20}\\bwith bridgepatcher|mac ?os[^.\\n?]{0,20}\\b(?:auf|mit) (?:einem |einen |meinem )?(?:nicht unterstützten|alten|älteren|bridgepatcher)(?: mac)?)\\b[^.\\n?]{0,50}\\b(?:installier\\w*|installation|aktualisier\\w*|upgrad\\w*|updat\\w*|bekomm\\w*)\\b",
+        "\\b(?:wie|anleitung|schritte?)\\b[^.\\n?]{0,40}\\b(?:installier\\w*|aktualisier\\w*|bekomm\\w*)\\b[^.\\n?]{0,60}\\b(?:monterr?ey|ventura|sonoma|sequoia|tahoe|mac ?os (?:1[2-5]|26)|(?:a )?(?:the )?(?:newer|latest|newest|recent|neuere\\w*|neueste\\w*) (?:versions? of )?(?:mac ?os|os ?x)|mac ?os[^.\\n?]{0,20}\\bon (?:an? |my )?(?:unsupported|older?) mac\\w*|mac ?os[^.\\n?]{0,20}\\bwith bridgepatcher|mac ?os[^.\\n?]{0,20}\\b(?:auf|mit) (?:einem |einen |meinem )?(?:nicht unterstützten|alten|älteren|bridgepatcher)(?: mac)?)\\b"
+      ],
+      "unless": [
+        "\\bgolden[ -]?gate\\b|\\bmac ?os 2[7-9]\\b",
+        "\\bwindows\\b|\\bboot ?camp\\b",
+        "\\b(?:sierra|mojave|catalina|big sur)\\b(?![^.\\n]{0,20}\\b(?:to|zu|auf)\\b)",
+        "\\bdowngrad\\w*"
+      ],
+      "title": {
+        "en": "Install a newer macOS with BridgePatcher",
+        "de": "Ein neueres macOS mit BridgePatcher installieren"
+      },
+      "en": [
+        "This is for Macs that Apple doesn't support the version on anymore. BridgePatcher installs **Monterey (12) to Tahoe (26)**.",
+        "",
+        "**Before you start**",
+        "",
+        "- Back up your files with Time Machine.",
+        "- You need a USB drive with 32 GB. **It gets erased.**",
+        "- Update to the newest macOS that Apple offers for your Mac. To create a Tahoe installer, you need Catalina or newer.",
+        "- Turn off automatic macOS updates.",
+        "",
+        "**1. Create the USB installer**",
+        "",
+        "1. Download [BridgePatcher](https://github.com/bridgepatcher/BridgePatcher/releases/latest) and open it. If the USB drive is for another Mac, choose it under **Model**.",
+        "2. Click **Create macOS Installer → Download macOS Installer**, choose a version, and then your USB drive.",
+        "3. Click **OpenCore → Install OpenCore** and choose the same USB drive.",
+        "",
+        "**2. Install macOS**",
+        "",
+        "1. Restart, hold <kbd>Option</kbd> and choose **EFI Boot**.",
+        "2. Choose **Install macOS** and follow the installer.",
+        "3. Your Mac restarts several times. If it starts from the beginning again, hold <kbd>Option</kbd>, choose **EFI Boot** and then **macOS Installer** (grey disk).",
+        "",
+        "To keep your files, install over your current macOS without erasing anything. If you do want to erase, only erase the macOS volume on a **MacBook Pro with a Touch Bar from 2016 or 2017**, not the whole disk.",
+        "",
+        "**3. Finish**",
+        "",
+        "1. Open BridgePatcher in the new macOS, click **OpenCore → Install OpenCore** and choose your **internal disk**. Now it starts without the USB drive.",
+        "2. Install the root patches under **macOS Configuration → Root Patching**, if BridgePatcher offers them, and restart. They bring back graphics and Wi-Fi.",
+        "3. Install the root patches again after every macOS update.",
+        "",
+        "**T2 Macs (most from 2018 to 2020)** need other steps: see the [T2 guide](https://bridgepatcher.github.io/T2.html). Not sure which Mac you have? Reply with the model."
+      ],
+      "de": [
+        "Das ist für Macs, auf denen Apple die Version nicht mehr unterstützt. BridgePatcher installiert **Monterey (12) bis Tahoe (26)**.",
+        "",
+        "**Bevor du anfängst**",
+        "",
+        "- Sichere deine Dateien mit Time Machine.",
+        "- Du brauchst einen USB-Stick mit 32 GB. **Er wird gelöscht.**",
+        "- Aktualisiere auf das neueste macOS, das Apple für deinen Mac anbietet. Für ein Tahoe-Installationsprogramm brauchst du Catalina oder neuer.",
+        "- Schalte automatische macOS-Updates aus.",
+        "",
+        "**1. Erstelle den USB-Installer**",
+        "",
+        "1. Lade [BridgePatcher](https://github.com/bridgepatcher/BridgePatcher/releases/latest) und öffne es. Falls der USB-Stick für einen anderen Mac ist, wähle ihn unter **Model**.",
+        "2. Klicke auf **Create macOS Installer → Download macOS Installer**, wähle eine Version und dann deinen USB-Stick.",
+        "3. Klicke auf **OpenCore → Install OpenCore** und wähle denselben USB-Stick.",
+        "",
+        "**2. Installiere macOS**",
+        "",
+        "1. Starte neu, halte <kbd>Option</kbd> gedrückt und wähle **EFI Boot**.",
+        "2. Wähle **Install macOS** und folge dem Installationsprogramm.",
+        "3. Dein Mac startet mehrmals neu. Falls er wieder von vorn anfängt, halte <kbd>Option</kbd> gedrückt, wähle **EFI Boot** und dann **macOS Installer** (graues Laufwerk).",
+        "",
+        "Um deine Dateien zu behalten, installiere über dein jetziges macOS, ohne etwas zu löschen. Falls du doch löschen willst, lösche bei einem **MacBook Pro mit Touch Bar von 2016 oder 2017** nur das macOS-Volume, nicht das ganze Laufwerk.",
+        "",
+        "**3. Schließe es ab**",
+        "",
+        "1. Öffne BridgePatcher im neuen macOS, klicke auf **OpenCore → Install OpenCore** und wähle dein **internes Laufwerk**. Jetzt startet es ohne USB-Stick.",
+        "2. Installiere die Root-Patches unter **macOS Configuration → Root Patching**, falls BridgePatcher sie anbietet, und starte neu. Sie bringen Grafik und WLAN zurück.",
+        "3. Installiere die Root-Patches nach jedem macOS-Update noch einmal.",
+        "",
+        "**T2-Macs (die meisten von 2018 bis 2020)** brauchen andere Schritte: siehe [T2-Anleitung](https://bridgepatcher.github.io/de/T2.html). Du weißt nicht, welchen Mac du hast? Antworte mit dem Modell."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "en": [
+            "On T2 Macs that Apple doesn't support anymore, BridgePatcher only installs **Tahoe (26)**. This is still experimental. If Apple offers the version for your Mac in **Software Update**, install it from there instead.",
+            "",
+            "**Before you start**",
+            "",
+            "- Back up your files with Time Machine.",
+            "- You need a USB drive with 32 GB. **It gets erased.**",
+            "- Update to the newest macOS that Apple offers for your Mac (Sequoia or Sonoma). Tahoe doesn't update the T2 chip's firmware, and with an old one, your password can be rejected. `system_profiler SPiBridgeDataType` in Terminal should show **22P** or newer.",
+            "- In Disk Utility, add a **new APFS volume** for Tahoe. That keeps your current macOS and its Recovery.",
+            "",
+            "**1. Create the USB installer**",
+            "",
+            "1. Open [BridgePatcher](https://github.com/bridgepatcher/BridgePatcher/releases/latest) and click **Create macOS Installer → Download macOS Installer**. Choose Tahoe and then your USB drive.",
+            "2. Click **OpenCore → Install OpenCore** and choose the same USB drive.",
+            "",
+            "**2. Allow OpenCore to start**",
+            "",
+            "1. Restart and hold <kbd>Command</kbd>-<kbd>R</kbd> to open Recovery.",
+            "2. Open **Utilities → Startup Security Utility** and log in.",
+            "3. Choose **No Security** and **Allow booting from external or removable media**. This lowers your Mac's protection, because the T2 chip then starts any system. OpenCore can't start without it.",
+            "",
+            "**3. Install Tahoe**",
+            "",
+            "1. Restart, hold <kbd>Option</kbd> and choose **EFI Boot**.",
+            "2. Press <kbd>Space</kbd>, choose **Reset NVRAM**, and go to **EFI Boot** again.",
+            "3. Choose **Install macOS Tahoe** and install it on the new volume. Don't open the installer from inside Sequoia or Sonoma, because it refuses there.",
+            "4. After each restart, choose **EFI Boot** and then **macOS Installer**, if it doesn't continue by itself.",
+            "",
+            "**4. Finish**",
+            "",
+            "1. In Tahoe, open BridgePatcher, click **OpenCore → Install OpenCore** and choose your **internal disk**.",
+            "2. If Wi-Fi is missing, click **macOS Configuration → Stage T2 Wi-Fi Firmware**. T2 Macs don't need root patches."
+          ],
+          "de": [
+            "Auf T2-Macs, die Apple nicht mehr unterstützt, installiert BridgePatcher nur **Tahoe (26)**. Das ist noch experimentell. Falls Apple die Version für deinen Mac unter **Softwareupdate** anbietet, installiere sie dort.",
+            "",
+            "**Bevor du anfängst**",
+            "",
+            "- Sichere deine Dateien mit Time Machine.",
+            "- Du brauchst einen USB-Stick mit 32 GB. **Er wird gelöscht.**",
+            "- Aktualisiere auf das neueste macOS, das Apple für deinen Mac anbietet (Sequoia oder Sonoma). Tahoe aktualisiert die Firmware des T2-Chips nicht, und mit einer alten wird dein Passwort vielleicht abgelehnt. `system_profiler SPiBridgeDataType` im Terminal sollte **22P** oder neuer zeigen.",
+            "- Erstelle im Festplattendienstprogramm ein **neues APFS-Volume** für Tahoe. So bleiben dein jetziges macOS und seine Wiederherstellung erhalten.",
+            "",
+            "**1. Erstelle den USB-Installer**",
+            "",
+            "1. Öffne [BridgePatcher](https://github.com/bridgepatcher/BridgePatcher/releases/latest) und klicke auf **Create macOS Installer → Download macOS Installer**. Wähle Tahoe und dann deinen USB-Stick.",
+            "2. Klicke auf **OpenCore → Install OpenCore** und wähle denselben USB-Stick.",
+            "",
+            "**2. Erlaube OpenCore zu starten**",
+            "",
+            "1. Starte neu und halte <kbd>Command</kbd>-<kbd>R</kbd> gedrückt, um die Wiederherstellung zu öffnen.",
+            "2. Öffne **Dienstprogramme → Startsicherheitsdienstprogramm** und melde dich an.",
+            "3. Wähle **Ohne Sicherheit** und **Starten von externen Medien oder Wechselmedien erlauben**. Das senkt den Schutz deines Macs, weil der T2-Chip dann jedes System startet. OpenCore kann ohne das nicht starten.",
+            "",
+            "**3. Installiere Tahoe**",
+            "",
+            "1. Starte neu, halte <kbd>Option</kbd> gedrückt und wähle **EFI Boot**.",
+            "2. Drücke die <kbd>Leertaste</kbd>, wähle **Reset NVRAM** und geh noch einmal zu **EFI Boot**.",
+            "3. Wähle **Install macOS Tahoe** und installiere es auf dem neuen Volume. Öffne das Installationsprogramm nicht aus Sequoia oder Sonoma heraus, denn dort verweigert es.",
+            "4. Wähle nach jedem Neustart **EFI Boot** und dann **macOS Installer**, falls es nicht von selbst weitergeht.",
+            "",
+            "**4. Schließe es ab**",
+            "",
+            "1. Öffne in Tahoe BridgePatcher, klicke auf **OpenCore → Install OpenCore** und wähle dein **internes Laufwerk**.",
+            "2. Falls WLAN fehlt, klicke auf **macOS Configuration → Stage T2 Wi-Fi Firmware**. T2-Macs brauchen keine Root-Patches."
+          ]
+        }
+      ],
+      "supported": true,
+      "always": true
+    },
+    {
+      "id": "app-not-launching",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-APP.html#bridgepatcher-not-launching",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-APP.html#bridgepatcher-startet-nicht"
+      },
+      "match": [
+        "\\b(?:bridgepatcher|patcher app|the patcher|the app)(?: app)? (?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|does not|will not|is not|isn'?t)\\s*(?:launch|launching|open|opening|start|starting)\\b(?! (?:tahoe|sequoia|macos|sonoma))",
+        "\\b(?:can'?t|cannot|unable to) (?:launch|open|start) (?:the )?(?:bridgepatcher|patcher)\\b",
+        "\\bbounc\\w+ in the dock\\b",
+        "\\b(?:bridgepatcher|patcher)(?: app)? (?:startet|öffnet)(?: sich)? nicht\\b",
+        "\\b(?:bridgepatcher|patcher)\\b[^.\\n]{0,20}\\blässt sich nicht (?:öffnen|starten)\\b"
+      ],
+      "title": {
+        "en": "BridgePatcher doesn't open",
+        "de": "BridgePatcher öffnet sich nicht"
+      },
+      "en": [
+        "Start it from **Terminal** with this command:",
+        "",
+        "```sh",
+        "/Library/Application\\ Support/albert-mueller/BridgePatcher/BridgePatcher.app/Contents/MacOS/BridgePatcher",
+        "```",
+        "",
+        "If it still doesn't open, post what Terminal shows."
+      ],
+      "de": [
+        "Starte es im **Terminal** mit diesem Befehl:",
+        "",
+        "```sh",
+        "/Library/Application\\ Support/albert-mueller/BridgePatcher/BridgePatcher.app/Contents/MacOS/BridgePatcher",
+        "```",
+        "",
+        "Falls es sich trotzdem nicht öffnet, poste, was das Terminal anzeigt."
+      ]
+    },
+    {
+      "id": "no-permission-to-save",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-APP.html#you-don-t-have-permission-to-save-error-when-creating-usb-installer",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-APP.html#fehler-%E2%80%9Eyou-don-t-have-permission-to-save-beim-erstellen-des-usb-installers"
+      },
+      "match": [
+        "you don['’]?t have permission to save",
+        "bless of the installer disk failed",
+        "IAPhysicalMedia"
+      ],
+      "title": {
+        "en": "Creating the USB installer fails: no permission to save",
+        "de": "USB-Installer lässt sich nicht erstellen: keine Berechtigung"
+      },
+      "en": [
+        "1. Open **System Settings → Privacy & Security → Full Disk Access** (Big Sur and Monterey: **System Preferences → Security & Privacy**).",
+        "2. Turn on **BridgePatcher**. If it isn't there, click **+** and add it.",
+        "3. Restart BridgePatcher and create the USB drive again.",
+        "",
+        "You can turn the access off again afterwards."
+      ],
+      "de": [
+        "1. Öffne **Systemeinstellungen → Datenschutz & Sicherheit → Festplattenvollzugriff** (Big Sur und Monterey: **Sicherheit & Datenschutz**).",
+        "2. Schalte **BridgePatcher** ein. Falls es fehlt, klicke auf **+** und füge es hinzu.",
+        "3. Starte BridgePatcher neu und erstelle den USB-Stick noch einmal.",
+        "",
+        "Danach kannst du den Zugriff wieder ausschalten."
+      ]
+    },
+    {
+      "id": "no-applicable-disks",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-APP.html#internal-disk-missing-when-building-opencore",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-APP.html#internes-laufwerk-fehlt-beim-erstellen-von-opencore"
+      },
+      "match": [
+        "failed to find (?:any )?applicable disks?",
+        "\\binternal (?:disk|drive|ssd)\\b[^.\\n]{0,30}\\b(?:missing|not (?:shown|listed|found|showing|visible|there))\\b[^.\\n]{0,60}\\b(?:opencore|bridgepatcher)\\b",
+        "\\b(?:opencore|bridgepatcher)\\b[^.\\n]{0,60}\\binternal (?:disk|drive|ssd)\\b[^.\\n]{0,30}\\b(?:missing|not (?:shown|listed|found|showing|visible|there))\\b",
+        "\\binterne(?:s|n)? (?:laufwerk|ssd|festplatte)\\b[^.\\n]{0,30}\\b(?:fehlt|nicht (?:angezeigt|gefunden))\\b[^.\\n]{0,60}\\b(?:opencore|bridgepatcher)\\b"
+      ],
+      "title": {
+        "en": "The internal disk is missing when you install OpenCore",
+        "de": "Das interne Laufwerk fehlt beim Installieren von OpenCore"
+      },
+      "en": [
+        "This happens with disks that were never formatted for macOS. Do one of these:",
+        "",
+        "- In Disk Utility, create a **FAT32** partition of about 100 MB. The name doesn't matter. BridgePatcher can put OpenCore there.",
+        "- If you're about to install macOS and the disk is empty, choose **View → Show All Devices** in Disk Utility and erase the topmost entry. **This deletes everything on the disk.**"
+      ],
+      "de": [
+        "Das passiert bei Laufwerken, die noch nie für macOS formatiert wurden. Mach eins davon:",
+        "",
+        "- Erstelle im Festplattendienstprogramm eine **FAT32**-Partition mit etwa 100 MB. Der Name ist egal. BridgePatcher kann OpenCore dort ablegen.",
+        "- Falls du macOS erst installierst und das Laufwerk leer ist, wähle im Festplattendienstprogramm **Darstellung → Alle Geräte einblenden** und lösche den obersten Eintrag. **Das löscht alles auf dem Laufwerk.**"
+      ]
+    },
+    {
+      "id": "error-code-71",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-APP.html#unable-to-resolve-dependencies-error-code-71-when-root-patching",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-APP.html#%E2%80%9Eunable-to-resolve-dependencies-error-code-71-beim-root-patching"
+      },
+      "match": [
+        "unable to resolve dependencies",
+        "\\berror code:? 71\\b"
+      ],
+      "title": {
+        "en": "Root patching fails with error code 71",
+        "de": "Root-Patching schlägt mit Fehlercode 71 fehl"
+      },
+      "en": [
+        "Usually, old kernel extensions cause this.",
+        "",
+        "1. In Finder, press <kbd>Shift</kbd>-<kbd>Command</kbd>-<kbd>G</kbd> and open `/Library/Extensions`.",
+        "2. Move everything to a new folder on your desktop, **except** `HighPointIOP.kext`, `HighPointRR.kext` and `SoftRAID.kext`. Drivers of other apps in there stop working until you put them back or install them again.",
+        "3. Run root patching again.",
+        "4. If it still fails, delete everything in `/Library/Developer/KDKs` and try once more. BridgePatcher downloads what it needs again.",
+        "",
+        "The page below has one more step if that doesn't help."
+      ],
+      "de": [
+        "Meistens liegt das an alten Kernel-Erweiterungen.",
+        "",
+        "1. Drücke im Finder <kbd>Umschalt</kbd>-<kbd>Command</kbd>-<kbd>G</kbd> und öffne `/Library/Extensions`.",
+        "2. Bewege alles in einen neuen Ordner auf deinem Schreibtisch, **außer** `HighPointIOP.kext`, `HighPointRR.kext` und `SoftRAID.kext`. Treiber anderer Apps funktionieren erst wieder, wenn du sie zurücklegst oder neu installierst.",
+        "3. Starte das Root-Patching noch einmal.",
+        "4. Falls es weiter fehlschlägt, lösche alles in `/Library/Developer/KDKs` und versuche es noch einmal. BridgePatcher lädt wieder herunter, was es braucht.",
+        "",
+        "Falls das nicht hilft, steht auf der Seite unten noch ein weiterer Schritt."
+      ]
+    },
+    {
+      "id": "version-mismatch",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-APP.html#system-version-mismatch-error-when-root-patching",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-APP.html#fehler-%E2%80%9Esystem-version-mismatch-beim-root-patching"
+      },
+      "match": [
+        "SystemVersion\\.plist build version mismatch",
+        "\\b(?:system|build) version mismatch\\b"
+      ],
+      "title": {
+        "en": "Root patching stops with a version mismatch",
+        "de": "Root-Patching bricht mit „version mismatch“ ab"
+      },
+      "en": [
+        "macOS has already prepared an update, so your system is between two versions. BridgePatcher stops there because your Mac probably wouldn't start afterwards.",
+        "",
+        "- **Install the update**, if BridgePatcher supports that version, and install the root patches again.",
+        "- Otherwise, **reinstall macOS** without erasing the disk. macOS may refuse this as a downgrade.",
+        "",
+        "Then turn off **System Settings → General → Software Update → ⓘ → Download new updates when available**, so it doesn't happen again."
+      ],
+      "de": [
+        "macOS hat schon ein Update vorbereitet, dein System steckt also zwischen zwei Versionen. BridgePatcher hört dann auf, weil dein Mac danach wahrscheinlich nicht mehr starten würde.",
+        "",
+        "- **Installiere das Update**, falls BridgePatcher diese Version unterstützt, und danach die Root-Patches noch einmal.",
+        "- Sonst **installiere macOS neu**, ohne das Laufwerk zu löschen. macOS lehnt das vielleicht als Downgrade ab.",
+        "",
+        "Schalte dann **Systemeinstellungen → Allgemein → Softwareupdate → ⓘ → Neue Updates laden, wenn verfügbar** aus, damit das nicht wieder passiert."
+      ]
+    },
+    {
+      "id": "prohibited-symbol",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#stuck-on-this-version-of-mac-os-x-is-not-supported-on-this-platform-or-%F0%9F%9A%AB-prohibited-symbol",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#hangt-bei-this-version-of-mac-os-x-is-not-supported-on-this-platform-oder-beim-%F0%9F%9A%AB-verboten-symbol"
+      },
+      "match": [
+        "is not supported on this platform",
+        "\\bprohibit(?:ed|ory)[ -](?:symbol|sign|icon)\\b",
+        "🚫",
+        "\\bverbots?(?:en)?-?(?:symbol|zeichen|schild)\\b",
+        "\\bcircle with a (?:line|slash)\\b"
+      ],
+      "title": {
+        "en": "Prohibited symbol (🚫) or \"not supported on this platform\"",
+        "de": "Verboten-Symbol (🚫) oder „not supported on this platform“"
+      },
+      "en": [
+        "Your Mac probably started without OpenCore.",
+        "",
+        "1. Restart, hold <kbd>Option</kbd> and choose **EFI Boot** first.",
+        "2. In OpenCore's menu, choose macOS or the installer.",
+        "",
+        "If 🚫 only appears after macOS has started loading, the USB drive is probably bad. Create the installer again on a different USB drive."
+      ],
+      "de": [
+        "Dein Mac ist wahrscheinlich ohne OpenCore gestartet.",
+        "",
+        "1. Starte neu, halte <kbd>Option</kbd> gedrückt und wähle zuerst **EFI Boot**.",
+        "2. Wähle dann im Menü von OpenCore macOS oder das Installationsprogramm.",
+        "",
+        "Falls 🚫 erst erscheint, wenn macOS schon lädt, liegt es wahrscheinlich am USB-Stick. Erstelle das Installationsprogramm auf einem anderen USB-Stick neu."
+      ]
+    },
+    {
+      "id": "needs-usb-to-boot",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#cannot-boot-macos-without-the-usb",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#macos-bootet-nicht-ohne-den-usb-stick"
+      },
+      "match": [
+        "\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|only)\\b[^.\\n]{0,20}\\b(?:boot|start)\\w*\\b[^.\\n]{0,40}\\b(?:without|unless|with)\\b[^.\\n]{0,20}\\b(?:usb|stick|flash drive|thumb drive)\\b",
+        "\\b(?:startet|bootet)\\b[^.\\n]{0,20}\\b(?:nicht ohne|nur mit)\\b[^.\\n]{0,15}\\b(?:usb|stick)\\b"
+      ],
+      "title": {
+        "en": "macOS only starts with the USB drive",
+        "de": "macOS startet nur mit dem USB-Stick"
+      },
+      "en": [
+        "OpenCore isn't on your internal disk yet.",
+        "",
+        "1. In BridgePatcher, click **OpenCore → Install OpenCore** and choose your **internal disk**.",
+        "2. Restart, hold <kbd>Option</kbd> and choose **EFI Boot** on the internal disk once. Your Mac remembers it."
+      ],
+      "de": [
+        "OpenCore ist noch nicht auf deinem internen Laufwerk.",
+        "",
+        "1. Klicke in BridgePatcher auf **OpenCore → Install OpenCore** und wähle dein **internes Laufwerk**.",
+        "2. Starte neu, halte <kbd>Option</kbd> gedrückt und wähle einmal **EFI Boot** auf dem internen Laufwerk. Dein Mac merkt sich das."
+      ]
+    },
+    {
+      "id": "recovery-loop",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#infinite-recovery-os-booting",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#endlosschleife-beim-booten-in-die-recovery"
+      },
+      "match": [
+        "\\b(?:infinite|endless) recovery\\b",
+        "\\brecovery (?:boot ?)?loop\\b",
+        "\\b(?:keeps?|always|constantly)\\b[^.\\n]{0,15}\\b(?:re)?(?:boot|start)\\w* (?:in)?to (?:the )?recovery\\b",
+        "\\b(?:startet|bootet) (?:immer|ständig)(?: wieder)? in (?:die |den )?(?:recovery|wiederherstellung)",
+        "\\brecovery-?(?:schleife|bootschleife)\\b"
+      ],
+      "title": {
+        "en": "Your Mac always starts into Recovery",
+        "de": "Dein Mac startet immer in die Wiederherstellung"
+      },
+      "en": [
+        "- **If you use OpenCore:** hold <kbd>Option</kbd> at power-on and choose **EFI Boot**. The loop comes from settings that OpenCore needs, and they confuse your Mac when it starts without it.",
+        "- **If you don't use OpenCore anymore:** uninstall it and [reset NVRAM](https://support.apple.com/102603).",
+        "- **If root patches are installed** and macOS starts without OpenCore, the changed system volume causes the same loop. Revert the root patches or reinstall macOS."
+      ],
+      "de": [
+        "- **Falls du OpenCore benutzt:** Halte beim Einschalten <kbd>Option</kbd> gedrückt und wähle **EFI Boot**. Die Schleife kommt von Einstellungen, die OpenCore braucht und die deinen Mac verwirren, wenn er ohne OpenCore startet.",
+        "- **Falls du OpenCore nicht mehr benutzt:** Deinstalliere es und [setze den NVRAM zurück](https://support.apple.com/102603).",
+        "- **Falls Root-Patches installiert sind** und macOS ohne OpenCore startet, führt das veränderte Systemvolume zur selben Schleife. Entferne die Root-Patches oder installiere macOS neu."
+      ]
+    },
+    {
+      "id": "stuck-after-root-patch",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#stuck-on-boot-after-root-patching",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#hangt-beim-booten-nach-dem-root-patching"
+      },
+      "mac": "not_t2",
+      "match": [
+        "\\b(?:stuck|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,12}boot\\w*|no boot|black screen|boot ?loop|panics?|won'?t start)\\b[^.\\n]{0,60}\\b(?:after|since)\\b[^.\\n]{0,25}\\broot[ -]?patch",
+        "\\b(?:after|since)\\b[^.\\n]{0,25}\\broot[ -]?patch\\w*\\b[^.\\n]{0,60}\\b(?:stuck|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,12}boot\\w*|black screen|boot ?loop|panics?|won'?t start)\\b",
+        "\\bnach (?:dem |den )?root-?patch\\w*\\b[^.\\n]{0,60}\\b(?:hängt|startet nicht|bootet nicht|schwarzer bildschirm)",
+        "\\b(?:hängt|startet nicht|bootet nicht|schwarzer bildschirm)\\b[^.\\n]{0,60}\\bnach (?:dem |den )?root-?patch"
+      ],
+      "title": {
+        "en": "Your Mac doesn't start after root patching",
+        "de": "Dein Mac startet nach dem Root-Patching nicht"
+      },
+      "en": [
+        "You can undo the root patches in Recovery (Monterey and newer):",
+        "",
+        "1. In OpenCore's menu, press <kbd>Space</kbd> and choose **Recovery**. If you don't see the menu, hold <kbd>Esc</kbd> while your Mac starts.",
+        "2. If FileVault is on, open **Disk Utility** and mount your **Data** volume first.",
+        "3. Open **Utilities → Terminal** and run these commands. Replace `Macintosh HD` if your disk has another name:",
+        "",
+        "```sh",
+        "mount -uw \"/Volumes/Macintosh HD\"",
+        "bless --mount \"/Volumes/Macintosh HD\" --bootefi --last-sealed-snapshot",
+        "```",
+        "",
+        "4. Restart. If it still hangs, old kernel extensions also have to go. The page below has the command. Type it exactly as shown, because it deletes files."
+      ],
+      "de": [
+        "Du kannst die Root-Patches in der Wiederherstellung rückgängig machen (ab Monterey):",
+        "",
+        "1. Drücke im Menü von OpenCore die <kbd>Leertaste</kbd> und wähle **Recovery**. Falls du das Menü nicht siehst, halte beim Starten <kbd>Esc</kbd> gedrückt.",
+        "2. Falls FileVault an ist, öffne das **Festplattendienstprogramm** und aktiviere zuerst dein **Data**-Volume.",
+        "3. Öffne **Dienstprogramme → Terminal** und führe diese Befehle aus. Ersetze `Macintosh HD`, falls dein Laufwerk anders heißt:",
+        "",
+        "```sh",
+        "mount -uw \"/Volumes/Macintosh HD\"",
+        "bless --mount \"/Volumes/Macintosh HD\" --bootefi --last-sealed-snapshot",
+        "```",
+        "",
+        "4. Starte neu. Falls es weiter hängt, müssen auch alte Kernel-Erweiterungen weg. Den Befehl findest du auf der Seite unten. Gib ihn genau so ein, denn er löscht Dateien."
+      ]
+    },
+    {
+      "id": "open-recovery",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#booting-recovery-through-bridgepatcher",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#recovery-uber-bridgepatcher-booten"
+      },
+      "faq": true,
+      "match": [
+        "\\b(?:boot|start|enter|open|get|go)\\b[^.\\n?]{0,20}\\b(?:recovery|recoveryos)\\b",
+        "\\b(?:recovery|wiederherstellung)\\b[^.\\n?]{0,30}\\b(?:starten|booten|öffnen|komme)\\b",
+        "\\b(?:komme|starte|boote)\\b[^.\\n?]{0,20}\\b(?:recovery|wiederherstellung)\\b"
+      ],
+      "unless": [
+        "time ?machine|\\bbackup\\b|\\bsip\\b|csrutil"
+      ],
+      "title": {
+        "en": "How to open Recovery",
+        "de": "So öffnest du die Wiederherstellung"
+      },
+      "en": [
+        "1. Restart your Mac through OpenCore. If the menu doesn't appear, hold <kbd>Esc</kbd> while it starts.",
+        "2. Press <kbd>Space</kbd> in OpenCore's menu to show the hidden entries.",
+        "3. Choose **Recovery** for your macOS version.",
+        "",
+        "On an unsupported macOS, <kbd>Command</kbd>-<kbd>R</kbd> ends in a 🚫 symbol. T2 Macs that still have Apple's own Recovery can open it that way."
+      ],
+      "de": [
+        "1. Starte deinen Mac über OpenCore neu. Falls das Menü nicht erscheint, halte beim Starten <kbd>Esc</kbd> gedrückt.",
+        "2. Drücke im Menü von OpenCore die <kbd>Leertaste</kbd>, um die versteckten Einträge zu zeigen.",
+        "3. Wähle **Recovery** für deine macOS-Version.",
+        "",
+        "Bei einem nicht unterstützten macOS führt <kbd>Command</kbd>-<kbd>R</kbd> zu einem 🚫-Symbol. T2-Macs, die noch Apples eigene Wiederherstellung haben, können sie so öffnen."
+      ]
+    },
+    {
+      "id": "t2-password-rejected",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#t2-mac-rejects-password-in-gui-prompts-or-icloud-on-tahoe",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#t2-mac-lehnt-passwort-bei-gui-abfragen-oder-icloud-unter-tahoe-ab"
+      },
+      "mac": "t2",
+      "match": [
+        "\\bpassword\\b[^.\\n]{0,60}\\b(?:reject\\w*|not accept\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:work|accept)\\w*|incorrect|wrong)\\b",
+        "\\b(?:reject\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt) accept)\\b[^.\\n]{0,40}\\bpassword\\b",
+        "\\b(?:passwort|kennwort)\\b[^.\\n]{0,60}\\b(?:abgelehnt|nicht akzeptiert|falsch|nicht angenommen)\\b"
+      ],
+      "and": [
+        "\\btahoe\\b|\\b26\\.\\d"
+      ],
+      "title": {
+        "en": "Tahoe rejects your password on a T2 Mac",
+        "de": "Tahoe lehnt dein Passwort auf einem T2-Mac ab"
+      },
+      "en": [
+        "If logging in works but system dialogs, iCloud or Touch ID reject your password, the firmware of the T2 chip is probably too old.",
+        "",
+        "1. Run `system_profiler SPiBridgeDataType` in Terminal. The version should be **22P** (22.16) or newer.",
+        "2. If it's older, update it: install **macOS Sequoia** natively, or the latest **Sonoma** update on the MacBook Air 2018 and 2019. That updates the T2 chip too.",
+        "3. Check in **Startup Security Utility** that **No Security** and starting from external media are still on. Then start Tahoe through OpenCore again."
+      ],
+      "de": [
+        "Falls die Anmeldung klappt, aber Systemfenster, iCloud oder Touch ID dein Passwort ablehnen, ist die Firmware des T2-Chips wahrscheinlich zu alt.",
+        "",
+        "1. Führe im Terminal `system_profiler SPiBridgeDataType` aus. Die Version sollte **22P** (22.16) oder neuer sein.",
+        "2. Falls sie älter ist, aktualisiere sie: Installiere **macOS Sequoia** nativ, oder auf dem MacBook Air 2018 und 2019 das neueste **Sonoma**-Update. Das aktualisiert auch den T2-Chip.",
+        "3. Prüfe im **Startsicherheitsdienstprogramm**, ob **Ohne Sicherheit** und das Starten von externen Medien noch eingeschaltet sind. Starte Tahoe dann wieder über OpenCore."
+      ]
+    },
+    {
+      "id": "mbp113-black-screen",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#black-screen-on-macbookpro11-3-in-macos-monterey",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#schwarzer-bildschirm-auf-dem-macbookpro11-3-unter-macos-monterey"
+      },
+      "models": "MacBookPro11,3",
+      "required": true,
+      "match": [
+        "\\bblack screen\\b",
+        "\\bschwarze[rn] bildschirm\\b",
+        "\\bscreen\\b[^.\\n]{0,20}\\b(?:stays |goes |is )?black\\b"
+      ],
+      "title": {
+        "en": "Black screen on the MacBookPro11,3",
+        "de": "Schwarzer Bildschirm auf dem MacBookPro11,3"
+      },
+      "en": [
+        "1. In OpenCore's menu, select macOS, hold <kbd>Shift</kbd> and press <kbd>Enter</kbd>. That starts Safe Mode.",
+        "2. In BridgePatcher, install the root patches under **macOS Configuration → Root Patching**. They bring back the driver for the NVIDIA graphics.",
+        "3. Restart normally."
+      ],
+      "de": [
+        "1. Wähle im Menü von OpenCore macOS aus, halte <kbd>Umschalt</kbd> gedrückt und drücke die <kbd>Eingabetaste</kbd>. Das startet den sicheren Modus.",
+        "2. Installiere in BridgePatcher die Root-Patches unter **macOS Configuration → Root Patching**. Sie bringen den Treiber für die NVIDIA-Grafik zurück.",
+        "3. Starte normal neu."
+      ]
+    },
+    {
+      "id": "t2-not-compatible",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#t2-mac-says-not-compatible-with-this-mac-when-opening-install-macos-tahoe-app",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#t2-mac-meldet-bei-install-macos-tahoe-app-nicht-mit-diesem-mac-kompatibel"
+      },
+      "mac": "t2",
+      "match": [
+        "\\b(?:not|n['’]?t) compatible with this mac\\b",
+        "\\bnicht mit diesem mac kompatibel\\b"
+      ],
+      "title": {
+        "en": "\"Not compatible with this Mac\" when you open the Tahoe installer",
+        "de": "„Nicht mit diesem Mac kompatibel“ beim Öffnen des Tahoe-Installationsprogramms"
+      },
+      "en": [
+        "On T2 Macs, the Tahoe installer can't be opened from inside Sequoia or Sonoma.",
+        "",
+        "1. In BridgePatcher, create the installer on a USB drive (32 GB).",
+        "2. Restart, hold <kbd>Option</kbd> and choose **EFI Boot**, then **Install macOS Tahoe**.",
+        "",
+        "The [T2 guide](https://bridgepatcher.github.io/T2.html) has every step."
+      ],
+      "de": [
+        "Auf T2-Macs lässt sich das Tahoe-Installationsprogramm nicht aus Sequoia oder Sonoma heraus öffnen.",
+        "",
+        "1. Erstelle in BridgePatcher das Installationsprogramm auf einem USB-Stick (32 GB).",
+        "2. Starte neu, halte <kbd>Option</kbd> gedrückt und wähle **EFI Boot** und dann **Install macOS Tahoe**.",
+        "",
+        "In der [T2-Anleitung](https://bridgepatcher.github.io/de/T2.html) steht jeder Schritt."
+      ]
+    },
+    {
+      "id": "greyed-out-disk",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#stuck-on-hard-disk-selection-with-greyed-out-buttons-in-installer",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#hangt-bei-der-laufwerksauswahl-mit-ausgegrauten-schaltflachen-im-installer"
+      },
+      "match": [
+        "\\b(?:continue|install|select\\w*|disk|drive)\\b[^.\\n]{0,50}\\bgr[ea]yed[ -]?out\\b",
+        "\\bgr[ea]yed[ -]?out\\b[^.\\n]{0,50}\\b(?:continue|install\\w*|disk|drive)\\b",
+        "\\b(?:laufwerk|festplatte|fortfahren|installieren)\\b[^.\\n]{0,50}\\bausgegraut\\b"
+      ],
+      "title": {
+        "en": "The installer's buttons are greyed out",
+        "de": "Die Schaltflächen im Installationsprogramm sind ausgegraut"
+      },
+      "en": [
+        "Switch the installer's language to **English**. If you can't choose a language, [reset NVRAM](https://support.apple.com/102603) and start the installer again. You can change the language back after installing."
+      ],
+      "de": [
+        "Stelle die Sprache des Installationsprogramms auf **Englisch** um. Falls du keine Sprache wählen kannst, [setze den NVRAM zurück](https://support.apple.com/102603) und starte das Installationsprogramm noch einmal. Nach der Installation kannst du die Sprache wieder ändern."
+      ]
+    },
+    {
+      "id": "error-preparing-update",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#installer-fails-with-an-error-occurred-preparing-the-software-update",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#installer-schlagt-mit-%E2%80%9Ean-error-occurred-preparing-the-software-update-fehl"
+      },
+      "match": [
+        "\\berror (?:occurred )?(?:while |when )?preparing (?:the )?software update\\b",
+        "\\bvorbereitung des softwareupdates ist fehlgesc",
+        "准备软件更新时出错"
+      ],
+      "title": {
+        "en": "\"An error occurred preparing the software update\"",
+        "de": "„Beim Vorbereiten des Softwareupdates ist ein Fehler aufgetreten“"
+      },
+      "en": [
+        "1. Update BridgePatcher to the [latest version](https://github.com/bridgepatcher/BridgePatcher/releases/latest) and install OpenCore again.",
+        "2. In OpenCore's menu, start **macOS Installer** again. Try this several times, because it sometimes works on a later attempt.",
+        "3. **T2 Mac:** check in **OpenCore → Security** that SIP is at the default `0x803`. With full SIP, Tahoe updates fail."
+      ],
+      "de": [
+        "1. Aktualisiere BridgePatcher auf die [neueste Version](https://github.com/bridgepatcher/BridgePatcher/releases/latest) und installiere OpenCore noch einmal.",
+        "2. Starte im Menü von OpenCore noch einmal **macOS Installer**. Versuche das mehrmals, denn manchmal klappt es erst später.",
+        "3. **T2-Mac:** Prüfe unter **OpenCore → Security**, ob SIP auf dem Standard `0x803` steht. Mit vollem SIP schlagen Tahoe-Updates fehl."
+      ]
+    },
+    {
+      "id": "less-than-a-minute",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#stuck-on-less-than-a-minute-remaining",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#hangt-bei-%E2%80%9Eweniger-als-eine-minute-verbleibend"
+      },
+      "match": [
+        "\\bless than (?:a|one|1) minute\\b",
+        "\\bweniger als (?:eine?|1) minute\\b"
+      ],
+      "title": {
+        "en": "Stuck at \"Less than a minute remaining\"",
+        "de": "Hängt bei „Weniger als eine Minute verbleibend“"
+      },
+      "en": [
+        "This step can take **several hours** on older Macs and slow disks. Don't turn your Mac off, or you have to install macOS again.",
+        "",
+        "To check whether it's still working, press <kbd>Caps Lock</kbd>. If its light turns on, your Mac isn't frozen."
+      ],
+      "de": [
+        "Dieser Schritt kann auf älteren Macs und langsamen Laufwerken **mehrere Stunden** dauern. Schalte deinen Mac nicht aus, sonst musst du macOS neu installieren.",
+        "",
+        "Drücke die <kbd>Feststelltaste</kbd>, um zu prüfen, ob er noch arbeitet. Geht ihr Licht an, ist dein Mac nicht eingefroren."
+      ]
+    },
+    {
+      "id": "needs-firmware-update",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#stuck-on-your-mac-needs-a-firmware-update",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#hangt-bei-%E2%80%9Eyour-mac-needs-a-firmware-update"
+      },
+      "mac": "not_t2",
+      "match": [
+        "\\bneeds a firmware update\\b",
+        "\\bbenötigt ein(?:e)? firmware-?update\\b"
+      ],
+      "title": {
+        "en": "\"Your Mac needs a firmware update\"",
+        "de": "„Your Mac needs a firmware update“"
+      },
+      "en": [
+        "1. In BridgePatcher, open **OpenCore → SMBIOS** and set **SMBIOS Spoof Level** to **Moderate**.",
+        "2. Click **Install OpenCore** and start the installer again through **EFI Boot**."
+      ],
+      "de": [
+        "1. Öffne in BridgePatcher **OpenCore → SMBIOS** und stelle **SMBIOS Spoof Level** auf **Moderate**.",
+        "2. Klicke auf **Install OpenCore** und starte das Installationsprogramm noch einmal über **EFI Boot**."
+      ]
+    },
+    {
+      "id": "sleep-wake-failure",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#reboot-when-entering-hibernation-sleep-wake-failure",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#neustart-beim-wechsel-in-den-ruhezustand-sleep-wake-failure"
+      },
+      "match": [
+        "\\bsleep[ -]?wake[ -]?failures?\\b"
+      ],
+      "title": {
+        "en": "Your Mac restarts during long sleep (Sleep Wake Failure)",
+        "de": "Dein Mac startet im langen Ruhezustand neu (Sleep Wake Failure)"
+      },
+      "en": [
+        "Turn off hibernation in Terminal as a workaround:",
+        "",
+        "```sh",
+        "sudo pmset -a hibernatemode 0",
+        "```",
+        "",
+        "On a MacBook, open documents are then lost if the battery runs empty while it sleeps, so save them first. On T2 Macs, long sleep isn't stable on Tahoe yet, so this may not be enough there."
+      ],
+      "de": [
+        "Schalte zur Umgehung den Tiefschlaf im Terminal aus:",
+        "",
+        "```sh",
+        "sudo pmset -a hibernatemode 0",
+        "```",
+        "",
+        "Bei einem MacBook gehen offene Dokumente dann verloren, wenn der Akku im Ruhezustand leer wird. Sichere sie also vorher. Auf T2-Macs läuft langer Ruhezustand unter Tahoe noch nicht stabil, dort reicht das vielleicht nicht."
+      ]
+    },
+    {
+      "id": "volume-hash-mismatch",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#volume-hash-mismatch-error-in-macos-monterey",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#fehler-%E2%80%9Evolume-hash-mismatch-unter-macos-monterey"
+      },
+      "match": [
+        "\\bvolume hash mismatch\\b"
+      ],
+      "title": {
+        "en": "\"Volume Hash Mismatch\"",
+        "de": "„Volume Hash Mismatch“"
+      },
+      "en": [
+        "You can usually ignore this message. It also appears on supported Macs.",
+        "",
+        "If your Mac starts crashing after it, set **FeatureUnlock** to **Partial** or **Disabled** in **OpenCore → Advanced** and click **Install OpenCore**. If that doesn't help, back up your files and reinstall macOS."
+      ],
+      "de": [
+        "Diese Meldung kannst du meistens ignorieren. Sie erscheint auch auf unterstützten Macs.",
+        "",
+        "Falls dein Mac danach abstürzt, stelle **FeatureUnlock** unter **OpenCore → Advanced** auf **Partial** oder **Disabled** und klicke auf **Install OpenCore**. Hilft das nicht, sichere deine Dateien und installiere macOS neu."
+      ]
+    },
+    {
+      "id": "sip-in-recovery",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-MISC.html#cannot-disable-sip-in-recoveryos",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#sip-lasst-sich-in-recoveryos-nicht-deaktivieren"
+      },
+      "match": [
+        "\\bcsrutil (?:disable|enable)\\b",
+        "\\b(?:sip|system integrity protection)\\b[^.\\n]{0,50}\\b(?:recovery|recoveryos|wiederherstellung)\\b",
+        "\\b(?:recovery|recoveryos|wiederherstellung)\\b[^.\\n]{0,50}\\b(?:sip|system integrity protection)\\b"
+      ],
+      "title": {
+        "en": "Changing SIP in Recovery doesn't work",
+        "de": "SIP lässt sich in der Wiederherstellung nicht ändern"
+      },
+      "en": [
+        "OpenCore sets SIP again at every start, so `csrutil` in Recovery has no lasting effect.",
+        "",
+        "1. In BridgePatcher, open **OpenCore → Security** and change SIP there.",
+        "2. Click **Install OpenCore** and restart.",
+        "",
+        "SIP protects your system from malware, so only turn off what you really need."
+      ],
+      "de": [
+        "OpenCore setzt SIP bei jedem Start neu, deshalb wirkt `csrutil` in der Wiederherstellung nicht dauerhaft.",
+        "",
+        "1. Öffne in BridgePatcher **OpenCore → Security** und ändere SIP dort.",
+        "2. Klicke auf **Install OpenCore** und starte neu.",
+        "",
+        "SIP schützt dein System vor Malware. Schalte also nur aus, was du wirklich brauchst."
+      ]
+    },
+    {
+      "id": "firefox-hd3000",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-NONMETAL.html#broken-firefox-and-thunderbird-hd-3000",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-NONMETAL.html#firefox-und-thunderbird-funktionieren-nicht-hd-3000"
+      },
+      "models": "MacBookPro8,\\d|MacBookAir4,\\d|Macmini5,\\d|iMac12,\\d",
+      "required": true,
+      "text": "\\bhd ?3000\\b",
+      "match": [
+        "\\b(?:firefox|thunderbird)\\b[^.\\n]{0,80}\\b(?:crash\\w*|freez\\w*|froze|broken|lock\\w* up|black|glitch\\w*|hang\\w*|hängt|stürzt|friert|kaputt)\\b"
+      ],
+      "title": {
+        "en": "Firefox and Thunderbird on Macs with HD 3000 graphics",
+        "de": "Firefox und Thunderbird auf Macs mit HD-3000-Grafik"
+      },
+      "en": [
+        "Mozilla removed support for this graphics chip in version 145.",
+        "",
+        "1. If your Mac freezes, hold <kbd>Shift</kbd> while it starts to open Safe Mode.",
+        "2. In Firefox, open **Settings → General → Performance**, turn off **Use recommended performance settings**, and then **Use hardware acceleration when available**. Thunderbird has the same setting.",
+        "3. Restart the app."
+      ],
+      "de": [
+        "Mozilla hat die Unterstützung für diesen Grafikchip in Version 145 entfernt.",
+        "",
+        "1. Falls dein Mac einfriert, halte beim Starten <kbd>Umschalt</kbd> gedrückt, um den sicheren Modus zu öffnen.",
+        "2. Öffne in Firefox **Einstellungen → Allgemein → Leistung**, schalte **Empfohlene Leistungseinstellungen verwenden** aus und dann **Hardwarebeschleunigung verwenden, wenn verfügbar**. Thunderbird hat dieselbe Einstellung.",
+        "3. Starte die App neu."
+      ]
+    },
+    {
+      "id": "old-apple-apps",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-NONMETAL.html#downloading-older-non-metal-apps",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-NONMETAL.html#altere-nicht-metal-apps-herunterladen"
+      },
+      "models": "MacBook[5-7],\\d|MacBookAir[2-4],\\d|MacBookPro[4-8],\\d|Macmini[3-5],\\d|iMac(?:[7-9]|1[0-2]),\\d|MacPro[3-5],1|Xserve[23],1",
+      "required": true,
+      "text": "\\bnon-?metal\\b|\\bnicht-?metal\\b|\\bterascale\\b",
+      "match": [
+        "\\b(?:imovie|garageband|pages|numbers|keynote)\\b[^.\\n]{0,60}\\b(?:crash\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:open|launch|work|start|run)\\w*|stürzt|startet nicht|funktioniert nicht)\\b"
+      ],
+      "title": {
+        "en": "iMovie, GarageBand, Pages and other Apple apps don't open",
+        "de": "iMovie, GarageBand, Pages und andere Apple-Apps öffnen sich nicht"
+      },
+      "en": [
+        "The current versions need a graphics card that supports Metal, and yours doesn't. Older versions still work. The page below links them. You need to have got these apps from the Mac App Store."
+      ],
+      "de": [
+        "Die aktuellen Versionen brauchen eine Grafikkarte mit Metal, und deine hat das nicht. Ältere Versionen funktionieren noch. Die Seite unten verlinkt sie. Du musst diese Apps im Mac App Store geladen haben."
+      ]
+    },
+    {
+      "id": "zoom",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-NONMETAL.html#unable-to-run-zoom",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-NONMETAL.html#zoom-startet-nicht"
+      },
+      "models": "MacBook[5-7],\\d|MacBookAir[2-4],\\d|MacBookPro[4-8],\\d|Macmini[3-5],\\d|iMac(?:[7-9]|1[0-2]),\\d|MacPro[3-5],1|Xserve[23],1",
+      "required": true,
+      "text": "\\bnon-?metal\\b|\\bnicht-?metal\\b|\\bterascale\\b",
+      "match": [
+        "\\bzoom\\b[^.\\n]{0,40}\\b(?:crash\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:open|launch|work|start|run)\\w*|stürzt|startet nicht|funktioniert nicht)\\b",
+        "\\b(?:can'?t|cannot|unable to) (?:open|run|start|use) zoom\\b"
+      ],
+      "title": {
+        "en": "Zoom doesn't open",
+        "de": "Zoom öffnet sich nicht"
+      },
+      "en": [
+        "Zoom needs Metal, which your graphics card doesn't support. The page below links a script by dosdude1 that fixes this. Or use Zoom in your browser, without the app."
+      ],
+      "de": [
+        "Zoom braucht Metal, und das unterstützt deine Grafikkarte nicht. Die Seite unten verlinkt ein Skript von dosdude1, das das behebt. Oder nutze Zoom im Browser, ohne die App."
+      ]
+    },
+    {
+      "id": "app-permissions",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-NONMETAL.html#unable-to-grant-special-permissions-to-apps-ie-camera-access-to-zoom",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-NONMETAL.html#apps-konnen-keine-sonderberechtigungen-erteilt-werden-z-b-kamerazugriff-fur-zoom"
+      },
+      "mac": "not_t2",
+      "match": [
+        "\\b(?:camera|microphone|mic|screen recording)\\b[^.\\n]{0,40}\\b(?:permission|access)s?\\b[^.\\n]{0,40}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|missing|denied|no prompt)\\b",
+        "\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|unable to)\\b[^.\\n]{0,25}\\b(?:grant|give|allow|ask)\\w*\\b[^.\\n]{0,30}\\b(?:camera|microphone|mic|screen recording)\\b",
+        "\\b(?:kamera|mikrofon)\\w*\\b[^.\\n]{0,40}\\b(?:nicht|kein\\w*)\\b[^.\\n]{0,30}\\b(?:erlauben|zugriff|berechtigung|freigeben)\\b"
+      ],
+      "title": {
+        "en": "Apps don't ask for the camera or microphone",
+        "de": "Apps fragen nicht nach Kamera oder Mikrofon"
+      },
+      "en": [
+        "A setting that the root patches need can stop macOS from asking. Add the permission with [tccplus](https://github.com/jslegendre/tccplus):",
+        "",
+        "```sh",
+        "cd ~/Downloads/",
+        "chmod +x tccplus",
+        "./tccplus add Microphone com.hnc.Discord",
+        "```",
+        "",
+        "Use `Camera` for the camera. `osascript -e 'id of app \"zoom.us\"'` shows the ID of another app."
+      ],
+      "de": [
+        "Eine Einstellung, die die Root-Patches brauchen, kann verhindern, dass macOS fragt. Füge die Berechtigung mit [tccplus](https://github.com/jslegendre/tccplus) hinzu:",
+        "",
+        "```sh",
+        "cd ~/Downloads/",
+        "chmod +x tccplus",
+        "./tccplus add Microphone com.hnc.Discord",
+        "```",
+        "",
+        "Nimm `Camera` für die Kamera. `osascript -e 'id of app \"zoom.us\"'` zeigt die ID einer anderen App an."
+      ]
+    },
+    {
+      "id": "maps-photos",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-NONMETAL.html#photos-and-maps-app-issues",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-NONMETAL.html#probleme-mit-den-apps-fotos-und-karten"
+      },
+      "models": "MacBook[5-7],\\d|MacBookAir[2-4],\\d|MacBookPro[4-8],\\d|Macmini[3-5],\\d|iMac(?:[7-9]|1[0-2]),\\d|MacPro[3-5],1|Xserve[23],1",
+      "required": true,
+      "text": "\\bnon-?metal\\b|\\bnicht-?metal\\b|\\bterascale\\b",
+      "match": [
+        "\\b(?:maps|find my|photos)\\b[^.\\n]{0,60}\\b(?:crash\\w*|blank|empty|broken|glitch\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:open|load|work|show)\\w*)\\b",
+        "\\b(?:karten|wo ist|fotos)\\b[^.\\n]{0,60}\\b(?:stürzt|leer|kaputt|lädt nicht|funktioniert nicht|öffnet sich nicht)\\b"
+      ],
+      "title": {
+        "en": "Maps, Find My or places in Photos don't work",
+        "de": "Karten, „Wo ist?“ oder Orte in Fotos funktionieren nicht"
+      },
+      "en": [
+        "Since Monterey, Maps needs Metal, and your graphics card doesn't support it. Find My and places in Photos use Maps, so they don't work either. There's no fix. You can use [icloud.com/find](https://www.icloud.com/find) and maps in your browser."
+      ],
+      "de": [
+        "Seit Monterey braucht Karten Metal, und deine Grafikkarte unterstützt das nicht. „Wo ist?“ und Orte in Fotos nutzen Karten und funktionieren deshalb auch nicht. Dafür gibt es keine Lösung. Du kannst [icloud.com/find](https://www.icloud.com/find) und Karten im Browser nutzen."
+      ]
+    },
+    {
+      "id": "widget-done",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-NONMETAL.html#cannot-press-done-when-editing-a-sidebar-widget",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-NONMETAL.html#%E2%80%9Efertig-lasst-sich-beim-bearbeiten-eines-widgets-in-der-seitenleiste-nicht-drucken"
+      },
+      "match": [
+        "\\bwidgets?\\b[^.\\n]{0,60}\\bdone\\b",
+        "\\bdone\\b[^.\\n]{0,40}\\bwidgets?\\b",
+        "\\bwidgets?\\b[^.\\n]{0,60}\\bfertig\\b"
+      ],
+      "title": {
+        "en": "\"Done\" doesn't react when you edit a widget",
+        "de": "„Fertig“ reagiert beim Bearbeiten eines Widgets nicht"
+      },
+      "en": [
+        "Press <kbd>Tab</kbd> or <kbd>Shift</kbd>-<kbd>Tab</kbd> until **Done** is highlighted, and then <kbd>Space</kbd>."
+      ],
+      "de": [
+        "Drücke <kbd>Tab</kbd> oder <kbd>Umschalt</kbd>-<kbd>Tab</kbd>, bis **Fertig** markiert ist, und dann die <kbd>Leertaste</kbd>."
+      ]
+    },
+    {
+      "id": "keyboard-backlight",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#keyboard-backlight-broken",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#tastaturbeleuchtung-funktioniert-nicht"
+      },
+      "models": "MacBook[5-7],\\d|MacBookAir[2-4],\\d|MacBookPro[4-8],\\d|Macmini[3-5],\\d|iMac(?:[7-9]|1[0-2]),\\d|MacPro[3-5],1|Xserve[23],1",
+      "required": true,
+      "text": "\\bnon-?metal\\b|\\bnicht-?metal\\b|\\bterascale\\b",
+      "match": [
+        "\\bkeyboard (?:back)?light\\w*\\b[^.\\n]{0,50}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|off|gone|missing)\\b",
+        "\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|no)\\b[^.\\n]{0,20}\\bkeyboard backlight\\b",
+        "\\btastaturbeleuchtung\\b[^.\\n]{0,50}\\b(?:nicht|geht nicht|fehlt|aus)\\b"
+      ],
+      "title": {
+        "en": "The keyboard backlight doesn't work",
+        "de": "Die Tastaturbeleuchtung geht nicht"
+      },
+      "en": [
+        "macOS doesn't recognise the backlight anymore, but its driver still works. The app [LabTick](https://www.macupdate.com/app/mac/22151/lab-tick) can control it."
+      ],
+      "de": [
+        "macOS erkennt die Beleuchtung nicht mehr, aber ihr Treiber funktioniert noch. Die App [LabTick](https://www.macupdate.com/app/mac/22151/lab-tick) kann sie steuern."
+      ]
+    },
+    {
+      "id": "no-brightness",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#no-brightness-control",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#keine-helligkeitssteuerung"
+      },
+      "mac": "not_t2",
+      "match": [
+        "\\b(?:no|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,20}) ?(?:screen |display )?brightness\\b(?! of the keyboard)",
+        "\\bbrightness\\b[^.\\n]{0,40}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|missing|gone)\\b",
+        "\\bhelligkeit\\w*\\b[^.\\n]{0,40}\\b(?:nicht|fehlt|geht nicht)\\b"
+      ],
+      "title": {
+        "en": "You can't change the brightness",
+        "de": "Die Helligkeit lässt sich nicht ändern"
+      },
+      "en": [
+        "1. Install the root patches under **macOS Configuration → Root Patching** and restart. On many Macs, that brings brightness control back.",
+        "2. If only the keys don't work, use the free app [Brightness Slider](https://actproductions.net/free-apps/brightness-slider/)."
+      ],
+      "de": [
+        "1. Installiere die Root-Patches unter **macOS Configuration → Root Patching** und starte neu. Auf vielen Macs funktioniert die Helligkeit dann wieder.",
+        "2. Falls nur die Tasten nicht gehen, nimm die kostenlose App [Brightness Slider](https://actproductions.net/free-apps/brightness-slider/)."
+      ]
+    },
+    {
+      "id": "wifi-monterey",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#cannot-connect-wi-fi-on-monterey-with-legacy-cards",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#keine-wlan-verbindung-unter-monterey-mit-alteren-karten"
+      },
+      "mac": "not_t2",
+      "match": [
+        "\\b(?:wi-?fi|wireless|wlan)\\b[^.\\n]{0,50}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|verbindet nicht)\\b",
+        "\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt))\\b[^.\\n]{0,20}\\b(?:connect|join|verbinden)\\b[^.\\n]{0,30}\\b(?:wi-?fi|wireless|wlan)\\b"
+      ],
+      "and": [
+        "\\bmonterey\\b"
+      ],
+      "title": {
+        "en": "Wi-Fi doesn't connect on Monterey",
+        "de": "WLAN verbindet sich unter Monterey nicht"
+      },
+      "en": [
+        "1. Check that the root patches are installed (**macOS Configuration → Root Patching**).",
+        "2. In the Wi-Fi menu, choose **Other…** and type in the name and password of your network."
+      ],
+      "de": [
+        "1. Prüfe, ob die Root-Patches installiert sind (**macOS Configuration → Root Patching**).",
+        "2. Wähle im WLAN-Menü **Anderes …** und gib Namen und Passwort deines Netzwerks ein."
+      ]
+    },
+    {
+      "id": "mac-pro-gpu-swap",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#no-acceleration-after-a-metal-gpu-swap-on-mac-pro",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#keine-beschleunigung-nach-dem-wechsel-auf-eine-metal-gpu-im-mac-pro"
+      },
+      "models": "MacPro[3-5],1|Xserve[23],1",
+      "required": true,
+      "match": [
+        "\\b(?:swapp?ed|replaced|changed|upgraded|new)\\b[^.\\n]{0,30}\\b(?:gpu|graphics card|video card)\\b",
+        "\\b(?:gpu|grafikkarte)\\b[^.\\n]{0,30}\\b(?:gewechselt|getauscht|ausgetauscht)\\b"
+      ],
+      "and": [
+        "\\b(?:acceleration|slow|lag\\w*|langsam|ruckel\\w*|beschleunigung)\\b"
+      ],
+      "unless": [
+        "\\b(?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)\\b",
+        "\\b(?:defekt|kaputt)\\w*\\b"
+      ],
+      "title": {
+        "en": "No acceleration after you changed the graphics card",
+        "de": "Keine Beschleunigung nach dem Wechsel der Grafikkarte"
+      },
+      "en": [
+        "The root patches still fit your old card.",
+        "",
+        "1. In BridgePatcher, open **macOS Configuration → Root Patching** and click **Revert Root Patches**.",
+        "2. Restart.",
+        "3. On Ventura and newer, install the root patches again, now with the new card."
+      ],
+      "de": [
+        "Die Root-Patches passen noch zu deiner alten Karte.",
+        "",
+        "1. Öffne in BridgePatcher **macOS Configuration → Root Patching** und klicke auf **Revert Root Patches**.",
+        "2. Starte neu.",
+        "3. Installiere ab Ventura die Root-Patches noch einmal, jetzt mit der neuen Karte."
+      ]
+    },
+    {
+      "id": "displayport-kepler",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#no-displayport-output-on-mac-pros-with-nvidia-kepler",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#keine-displayport-ausgabe-auf-mac-pros-mit-nvidia-kepler"
+      },
+      "models": "MacPro[3-5],1",
+      "required": true,
+      "match": [
+        "\\bdisplay ?port\\b[^.\\n]{0,50}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|no (?:signal|output|image|picture)|black)\\b",
+        "\\b(?:no|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt))\\b[^.\\n]{0,30}\\bdisplay ?port\\b"
+      ],
+      "title": {
+        "en": "No picture over DisplayPort on a Mac Pro",
+        "de": "Kein Bild über DisplayPort am Mac Pro"
+      },
+      "en": [
+        "This helps with NVIDIA Kepler cards (GTX 600 and 700 series):",
+        "",
+        "1. In BridgePatcher, open **OpenCore → SMBIOS** and set **SMBIOS Spoof Level** to **Minimal**.",
+        "2. Click **Install OpenCore** and restart."
+      ],
+      "de": [
+        "Das hilft bei NVIDIA-Kepler-Karten (GTX-600- und -700-Serie):",
+        "",
+        "1. Öffne in BridgePatcher **OpenCore → SMBIOS** und stelle **SMBIOS Spoof Level** auf **Minimal**.",
+        "2. Klicke auf **Install OpenCore** und starte neu."
+      ]
+    },
+    {
+      "id": "mac-pro-usb11",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#intermediate-issues-with-usb-1-1-and-bluetooth-on-macpro3-1-macpro5-1",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#zeitweise-probleme-mit-usb-1-1-und-bluetooth-auf-macpro3-1-%E2%80%93-macpro5-1"
+      },
+      "models": "MacPro[3-5],1",
+      "required": true,
+      "match": [
+        "\\b(?:usb|bluetooth|keyboard|mouse)\\b[^.\\n]{0,50}\\b(?:disconnect\\w*|drops?|dropping|intermittent\\w*|unreliable|sometimes|randomly|stops)\\b",
+        "\\b(?:usb|bluetooth|tastatur|maus)\\b[^.\\n]{0,50}\\b(?:bricht ab|trennt|manchmal|zeitweise|unzuverlässig)\\b"
+      ],
+      "title": {
+        "en": "USB devices or Bluetooth drop out on a Mac Pro",
+        "de": "USB-Geräte oder Bluetooth fallen am Mac Pro aus"
+      },
+      "en": [
+        "Newer macOS versions don't handle the old USB 1.1 controller well. Connect your devices through a **USB 2.0 or 3.0 hub**, which avoids it. Turning the Mac off completely and on again can help too."
+      ],
+      "de": [
+        "Neuere macOS-Versionen kommen mit dem alten USB-1.1-Controller schlecht zurecht. Schließe deine Geräte über einen **USB-2.0- oder 3.0-Hub** an, der ihn umgeht. Den Mac ganz aus- und wieder einzuschalten kann auch helfen."
+      ]
+    },
+    {
+      "id": "second-cpu",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#secondary-cpu-not-visible-on-macpro3-1-xserve2-1",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#zweite-cpu-auf-macpro3-1-xserve2-1-nicht-sichtbar"
+      },
+      "models": "MacPro3,1|Xserve2,1",
+      "required": true,
+      "match": [
+        "\\b(?:second|secondary|only one|one) (?:cpu|processor)\\b",
+        "\\b(?:zweite|nur eine) cpu\\b"
+      ],
+      "title": {
+        "en": "Only one processor shows up",
+        "de": "Nur ein Prozessor wird angezeigt"
+      },
+      "en": [
+        "Older versions had to turn off the second processor. Update BridgePatcher, click **OpenCore → Install OpenCore** and restart."
+      ],
+      "de": [
+        "Ältere Versionen mussten den zweiten Prozessor ausschalten. Aktualisiere BridgePatcher, klicke auf **OpenCore → Install OpenCore** und starte neu."
+      ]
+    },
+    {
+      "id": "usb11-input",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#keyboard-mouse-and-trackpad-not-working-in-installer-or-after-update",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#tastatur-maus-und-trackpad-funktionieren-im-installer-oder-nach-einem-update-nicht"
+      },
+      "models": "MacBook[5-7],\\d|MacBookAir[23],\\d|MacBookPro(?:[45],\\d|7,1)|iMac(?:[7-9]|10),\\d|Macmini[3-5],\\d|MacPro[3-5],1",
+      "required": true,
+      "match": [
+        "\\b(?:keyboard|mouse|trackpad)\\b[^.\\n]{0,60}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:work|respond|react|recogni[sz]e|detect)\\w*|dead|unresponsive|not recogni[sz]ed)\\b",
+        "\\b(?:tastatur|maus|trackpad)\\b[^.\\n]{0,60}\\b(?:funktionier\\w* nicht|geh(?:t|en) nicht|reagier\\w* nicht|nicht erkannt)\\b"
+      ],
+      "unless": [
+        "\\bbacklight|beleuchtung"
+      ],
+      "title": {
+        "en": "Keyboard, mouse or trackpad don't work",
+        "de": "Tastatur, Maus oder Trackpad funktionieren nicht"
+      },
+      "en": [
+        "Since Ventura, macOS has no drivers for the old USB 1.1 controller in your Mac. The root patches bring them back, so you need another way in until they're installed:",
+        "",
+        "1. Connect a keyboard and mouse through a **USB 2.0 hub**. On a MacBook, that has to be an external keyboard and mouse. If the hub doesn't work on Sonoma or newer, try another one.",
+        "2. Install the root patches under **macOS Configuration → Root Patching** and restart.",
+        "",
+        "After every macOS update, you have to do this again. The page below also explains how to do it from another computer."
+      ],
+      "de": [
+        "Seit Ventura hat macOS keine Treiber mehr für den alten USB-1.1-Controller in deinem Mac. Die Root-Patches bringen sie zurück. Bis dahin brauchst du einen anderen Weg:",
+        "",
+        "1. Schließe Tastatur und Maus über einen **USB-2.0-Hub** an. Bei einem MacBook müssen es eine externe Tastatur und Maus sein. Falls der Hub ab Sonoma nicht geht, probiere einen anderen.",
+        "2. Installiere die Root-Patches unter **macOS Configuration → Root Patching** und starte neu.",
+        "",
+        "Nach jedem macOS-Update musst du das wiederholen. Die Seite unten erklärt auch, wie das von einem anderen Computer aus geht."
+      ]
+    },
+    {
+      "id": "t1-missing",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#no-t1-functionality-after-installing-sonoma-or-newer",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#keine-t1-funktionen-nach-der-installation-von-sonoma-oder-neuer"
+      },
+      "models": "MacBookPro1[34],[23]",
+      "required": true,
+      "match": [
+        "\\btouch ?bar\\b[^.\\n]{0,50}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|dead|black|blank|gone|missing)\\b",
+        "\\bt1\\b[^.\\n]{0,20}\\b(?:missing|gone|not (?:detected|found|recogni[sz]ed|working))\\b",
+        "\\btouch ?bar\\b[^.\\n]{0,50}\\b(?:schwarz|dunkel|geht nicht|tot)\\b"
+      ],
+      "title": {
+        "en": "The Touch Bar and Touch ID don't work (T1 chip)",
+        "de": "Touch Bar und Touch ID funktionieren nicht (T1-Chip)"
+      },
+      "en": [
+        "This happens when the **whole disk** was erased with Sonoma or newer, because that also deletes the T1 chip's firmware.",
+        "",
+        "1. Install **Ventura or older** on another volume or an external disk, and start it once. It puts the firmware back.",
+        "2. Start your normal macOS again. You can delete the other one now.",
+        "",
+        "If you didn't erase the whole disk, update BridgePatcher, install OpenCore again and install the root patches. Next time, only erase the macOS volume."
+      ],
+      "de": [
+        "Das passiert, wenn das **ganze Laufwerk** mit Sonoma oder neuer gelöscht wurde, denn dabei wird auch die Firmware des T1-Chips gelöscht.",
+        "",
+        "1. Installiere **Ventura oder älter** auf einem anderen Volume oder einem externen Laufwerk und starte es einmal. Es stellt die Firmware wieder her.",
+        "2. Starte wieder dein normales macOS. Das andere kannst du jetzt löschen.",
+        "",
+        "Falls du nicht das ganze Laufwerk gelöscht hast, aktualisiere BridgePatcher, installiere OpenCore noch einmal und danach die Root-Patches. Lösche beim nächsten Mal nur das macOS-Volume."
+      ]
+    },
+    {
+      "id": "terascale1-wake",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#wake-from-sleep-heavily-distorted-on-ati-amd-terascale-1-from-macos-11-3-to-monterey",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#stark-verzerrte-darstellung-nach-dem-ruhezustand-auf-ati-amd-terascale-1-von-macos-11-3-bis-monterey"
+      },
+      "models": "iMac(?:7|8|9|10),\\d|MacPro3,1",
+      "required": true,
+      "text": "\\bterascale 1\\b|\\bhd ?[234]\\d{3}\\b",
+      "match": [
+        "\\b(?:sleep|wak\\w+)\\b[^.\\n]{0,60}\\b(?:distort\\w*|garbled|corrupt\\w*|glitch\\w*)\\b",
+        "\\b(?:distort\\w*|garbled|corrupt\\w*|glitch\\w*)\\b[^.\\n]{0,60}\\b(?:sleep|wak\\w+)\\b",
+        "\\bruhezustand\\b[^.\\n]{0,60}\\bverzerrt\\b"
+      ],
+      "and": [
+        "\\b(?:big sur|monterey|11\\.\\d|12\\.\\d)"
+      ],
+      "title": {
+        "en": "Distorted picture after sleep",
+        "de": "Verzerrtes Bild nach dem Ruhezustand"
+      },
+      "en": [
+        "This affects old ATI/AMD cards (HD 2000 to 4000) on Big Sur 11.3 to Monterey. Log out and in again to fix it until the next sleep. Ventura and newer don't have this problem."
+      ],
+      "de": [
+        "Das betrifft alte ATI/AMD-Karten (HD 2000 bis 4000) unter Big Sur 11.3 bis Monterey. Melde dich ab und wieder an, dann ist es bis zum nächsten Ruhezustand behoben. Ventura und neuer haben dieses Problem nicht."
+      ]
+    },
+    {
+      "id": "terascale2-colours",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#erratic-colours-on-ati-terascale-2-gpus-hd5000-hd6000",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#fehlerhafte-farben-auf-ati-terascale-2-gpus-hd5000-hd6000"
+      },
+      "models": "iMac1[12],\\d|MacBookPro8,[23]|Macmini5,2",
+      "required": true,
+      "text": "\\bterascale 2\\b|\\bhd ?[56]\\d{3}m?\\b",
+      "match": [
+        "\\b(?:strobing|erratic|flicker\\w*|flashing|wrong|weird) colou?rs?\\b",
+        "\\bfarben\\b[^.\\n]{0,30}\\b(?:flackern|falsch|fehlerhaft)\\b"
+      ],
+      "title": {
+        "en": "Wrong or flickering colours",
+        "de": "Falsche oder flackernde Farben"
+      },
+      "en": [
+        "This was fixed long ago for these graphics cards. Update BridgePatcher and install the root patches again (**macOS Configuration → Root Patching**). If it still happens, set your display to **millions of colours** with [SwitchResX](https://www.madrau.com)."
+      ],
+      "de": [
+        "Für diese Grafikkarten ist das schon lange behoben. Aktualisiere BridgePatcher und installiere die Root-Patches noch einmal (**macOS Configuration → Root Patching**). Falls es weiter auftritt, stelle dein Display mit [SwitchResX](https://www.madrau.com) auf **Millionen Farben**."
+      ]
+    },
+    {
+      "id": "mbp2011-login",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#cannot-login-on-2011-15-and-17-macbook-pros",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#anmeldung-auf-macbook-pros-2011-mit-15-und-17-nicht-moglich"
+      },
+      "models": "MacBookPro8,[23]",
+      "required": true,
+      "match": [
+        "\\blog-?in loop\\b",
+        "\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|unable to)\\b[^.\\n]{0,10}\\blog ?-?in\\b",
+        "\\b(?:returns?|back|kicks?)\\b[^.\\n]{0,20}\\b(?:to )?(?:the )?log-?in (?:screen|window)\\b",
+        "\\b(?:anmeldeschleife|nicht anmelden)\\b"
+      ],
+      "title": {
+        "en": "You can't log in on a 15\" or 17\" MacBook Pro 2011",
+        "de": "Du kannst dich auf einem MacBook Pro 2011 (15\" oder 17\") nicht anmelden"
+      },
+      "en": [
+        "BridgePatcher assumes that the AMD graphics chip is faulty, because it often is in these Macs. If the chip is still on, you end up in a login loop. Turn it off:",
+        "",
+        "1. In OpenCore's menu, press <kbd>Command</kbd>-<kbd>S</kbd> to start in single-user mode.",
+        "2. Type this command and restart:",
+        "",
+        "```sh",
+        "nvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
+        "```",
+        "",
+        "External displays don't work with the AMD chip off. If yours is fine and you want to keep it on, the page below explains how."
+      ],
+      "de": [
+        "BridgePatcher nimmt an, dass der AMD-Grafikchip defekt ist, weil das bei diesen Macs oft so ist. Ist der Chip noch eingeschaltet, landest du in einer Anmeldeschleife. Schalte ihn aus:",
+        "",
+        "1. Drücke im Menü von OpenCore <kbd>Command</kbd>-<kbd>S</kbd>, um im Einzelbenutzermodus zu starten.",
+        "2. Gib diesen Befehl ein und starte neu:",
+        "",
+        "```sh",
+        "nvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
+        "```",
+        "",
+        "Externe Displays funktionieren ohne den AMD-Chip nicht. Falls deiner in Ordnung ist und an bleiben soll, erklärt die Seite unten, wie das geht."
+      ]
+    },
+    {
+      "id": "mbp2011-gpu-switch",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#unable-to-switch-gpus-on-2011-15-and-17-macbook-pros",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#gpu-umschaltung-auf-macbook-pros-2011-mit-15-und-17-funktioniert-nicht"
+      },
+      "models": "MacBookPro8,[23]",
+      "required": true,
+      "match": [
+        "\\b(?:switch\\w*|disable|turn off)\\b[^.\\n]{0,30}\\b(?:d?gpus?|igpu|graphics)\\b",
+        "\\b(?:gpu|grafik\\w*)\\b[^.\\n]{0,30}\\b(?:umschalt\\w*|wechsel\\w*|ausschalten|deaktivieren)\\b"
+      ],
+      "unless": [
+        "\\b(?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)\\b",
+        "\\b(?:defekt|kaputt)\\w*\\b"
+      ],
+      "title": {
+        "en": "Switching graphics on a 15\" or 17\" MacBook Pro 2011",
+        "de": "Grafik umschalten auf einem MacBook Pro 2011 (15\" oder 17\")"
+      },
+      "en": [
+        "Automatic switching doesn't work there. You can turn off the AMD chip and only use the Intel graphics, which also saves power:",
+        "",
+        "1. Start Recovery and open **Utilities → Terminal**.",
+        "2. Run this command and restart:",
+        "",
+        "```sh",
+        "nvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
+        "```",
+        "",
+        "External displays don't work then."
+      ],
+      "de": [
+        "Das automatische Umschalten funktioniert dort nicht. Du kannst den AMD-Chip ausschalten und nur die Intel-Grafik nutzen, das spart auch Strom:",
+        "",
+        "1. Starte die Wiederherstellung und öffne **Dienstprogramme → Terminal**.",
+        "2. Führe diesen Befehl aus und starte neu:",
+        "",
+        "```sh",
+        "nvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
+        "```",
+        "",
+        "Externe Displays funktionieren dann nicht."
+      ]
+    },
+    {
+      "id": "hd3000-black-boxes",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#black-boxes-on-hd3000-igpus",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#schwarze-kasten-auf-hd3000-igpus"
+      },
+      "models": "MacBookPro8,\\d|MacBookAir4,\\d|Macmini5,\\d|iMac12,\\d",
+      "required": true,
+      "text": "\\bhd ?3000\\b",
+      "match": [
+        "\\bblack (?:boxes|squares|rectangles|bars)\\b",
+        "\\bschwarze (?:kästen|rechtecke|balken)\\b"
+      ],
+      "title": {
+        "en": "Black boxes on the screen (HD 3000 graphics)",
+        "de": "Schwarze Kästen auf dem Bildschirm (HD-3000-Grafik)"
+      },
+      "en": [
+        "Open the display settings and choose **Display** or **Display P3** as the colour profile. This mostly happens on displays connected with HDMI."
+      ],
+      "de": [
+        "Öffne die Display-Einstellungen und wähle **Display** oder **Display P3** als Farbprofil. Das passiert vor allem bei Displays, die über HDMI angeschlossen sind."
+      ]
+    },
+    {
+      "id": "bluetooth-pairing",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TROUBLESHOOT-HARDWARE.html#cannot-pair-bluetooth-devices",
+        "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-HARDWARE.html#bluetooth-gerate-lassen-sich-nicht-koppeln"
+      },
+      "models": "MacBook[5-7],\\d|MacBookAir[2-4],\\d|MacBookPro[4-8],\\d|Macmini[3-5],\\d|iMac(?:[7-9]|1[0-2]),\\d|MacPro[3-5],1|Xserve[23],1",
+      "required": true,
+      "text": "\\bnon-?metal\\b|\\bnicht-?metal\\b|\\bterascale\\b",
+      "match": [
+        "\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|unable to)\\b[^.\\n]{0,15}\\b(?:pair|connect)\\b[^.\\n]{0,40}\\bbluetooth\\b",
+        "\\bbluetooth\\b[^.\\n]{0,60}\\b(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}pair\\w*|no connect button|connect button)\\b",
+        "\\bbluetooth\\b[^.\\n]{0,60}\\bnicht (?:koppeln|verbinden)\\b"
+      ],
+      "title": {
+        "en": "Bluetooth devices can't be paired",
+        "de": "Bluetooth-Geräte lassen sich nicht koppeln"
+      },
+      "en": [
+        "The **Connect** button may not appear on your Mac.",
+        "",
+        "1. Turn on **System Settings → Keyboard → Keyboard navigation**.",
+        "2. Open **Bluetooth**, go to the device with <kbd>Tab</kbd> and press <kbd>Space</kbd>. The button should appear."
+      ],
+      "de": [
+        "Die Taste **Verbinden** erscheint auf deinem Mac vielleicht nicht.",
+        "",
+        "1. Schalte **Systemeinstellungen → Tastatur → Tastaturnavigation** ein.",
+        "2. Öffne **Bluetooth**, gehe mit <kbd>Tab</kbd> zum Gerät und drücke die <kbd>Leertaste</kbd>. Die Taste sollte dann erscheinen."
+      ]
+    },
+    {
+      "id": "overheating",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#thermal-issues-or-bad-missing-battery",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#thermische-probleme-oder-schlechter-fehlender-akku"
+      },
+      "match": [
+        "\\b(?:cpu|processor|mac\\w*|imac|laptop|core) ?(?:temps?|temperatures?)\\b",
+        "\\b(?:temps?|temperatures?)\\b[^.\\n]{0,30}\\b(?:high|hot|too|increas\\w*|rising|\\d{2,3} ?(?:°|degrees|c\\b))",
+        "\\b(?:increased|high) (?:cpu )?temp\\w*",
+        "\\boverheat\\w*\\b",
+        "\\b(?:mac\\w*|macbook\\w*(?: (?:pro|air))?|imac|mac ?mini|laptop|cpu|it)\\b(?: \\w+)? (?:is|gets?|runs?|running|getting|becomes?) (?:very |really |too |extremely |so )?hot\\b",
+        "\\bfans?\\b[^.\\n]{0,40}\\b(?:loud|noisy|full speed|max speed|constantly|always)\\b",
+        "(?<!\\p{L})überhitz\\w*",
+        "\\b(?:temperatur\\w*)\\b[^.\\n]{0,30}\\b(?:hoch|heiß)\\b",
+        "\\bzu heiß\\b|\\bsehr heiß\\b",
+        "\\blüfter\\b[^.\\n]{0,40}\\b(?:laut|volle\\w*|ständig|immer)\\b"
+      ],
+      "unless": [
+        "\\bapple ?silicon\\b"
+      ],
+      "title": {
+        "en": "Your Mac gets too hot",
+        "de": "Dein Mac wird zu heiß"
+      },
+      "en": [
+        "**1. Find the cause first**",
+        "",
+        "1. Open **Activity Monitor**, choose **View → All Processes** and sort by **% CPU**.",
+        "2. `mds_stores` at the top: Spotlight is indexing your disk after an installation. Leave your Mac on for a few hours, and it stops.",
+        "3. `kernel_task` at the top: macOS is slowing your Mac down because it's too hot. It isn't the cause. On a MacBook, a worn or missing battery can do this too.",
+        "4. Another app at the top: quit it.",
+        "5. Check that the root patches are installed under **macOS Configuration → Root Patching**. Without graphics drivers, the processor has to do all the drawing.",
+        "6. Shut down and [reset the SMC](https://support.apple.com/102605). Then start [Apple Diagnostics](https://support.apple.com/102550) with <kbd>D</kbd> to test the fans.",
+        "",
+        "Short peaks of 90 to 100 °C under load are normal for Intel Macs. High temperatures while your Mac does nothing aren't.",
+        "",
+        "**2. Clean the fans**",
+        "",
+        "1. Find the guide for your exact model on [iFixit](https://www.ifixit.com/Device/Mac). It shows the screws and tools you need.",
+        "2. Shut down and unplug everything. **Stop if the battery is swollen** (the case bulges or the trackpad doesn't click), and have it replaced first.",
+        "3. Open the Mac and **disconnect the battery** before you touch anything else.",
+        "4. **Hold the fan blades still** and blow out the dust with short bursts of compressed air, with the can upright and about 10 cm away. Also clean the fins of the heat sink.",
+        "5. Reconnect the battery, close the Mac and check the temperatures again.",
+        "",
+        "**3. Renew the thermal paste**",
+        "",
+        "Do this if cleaning didn't help and your Mac is several years old. The paste carries the heat from the processor to the heat sink, and it dries out. The processor itself can't be repaired.",
+        "",
+        "1. You need thermal paste that **doesn't conduct electricity** (no liquid metal), isopropyl alcohol with at least 90%, a lint-free cloth and a **plastic** spudger.",
+        "2. Open the Mac, disconnect the battery and take off the heat sink as your iFixit guide shows.",
+        "3. Scrape the old paste off the processor, the graphics chip and the heat sink with the spudger. Never use metal.",
+        "4. Wipe them with alcohol until they're clean, let them dry completely, and don't touch them with your fingers.",
+        "5. Put a **thin layer** of new paste on each chip ([iFixit shows how](https://www.ifixit.com/Guide/How+to+Apply+Thermal+Paste/744)). **Never start the Mac without paste**, because the processor can be damaged.",
+        "6. Put the heat sink on straight and tighten its screws a little at a time, crosswise. Reconnect everything.",
+        "",
+        "**iMac:** leave steps 2 and 3 to a repair shop if you haven't done this before. The display is glued on, and the power supply inside can give you a dangerous shock even when it's unplugged."
+      ],
+      "de": [
+        "**1. Finde zuerst die Ursache**",
+        "",
+        "1. Öffne die **Aktivitätsanzeige**, wähle **Darstellung → Alle Prozesse** und sortiere nach **% CPU**.",
+        "2. `mds_stores` steht oben: Spotlight indiziert dein Laufwerk nach einer Installation. Lass deinen Mac ein paar Stunden an, dann hört das auf.",
+        "3. `kernel_task` steht oben: macOS bremst deinen Mac, weil er zu heiß ist. Das ist nicht die Ursache. Bei einem MacBook kann auch ein verschlissener oder fehlender Akku der Grund sein.",
+        "4. Eine andere App steht oben: Beende sie.",
+        "5. Prüfe, ob die Root-Patches unter **macOS Configuration → Root Patching** installiert sind. Ohne Grafiktreiber muss der Prozessor alles allein zeichnen.",
+        "6. Schalte den Mac aus und [setze den SMC zurück](https://support.apple.com/102605). Starte dann mit <kbd>D</kbd> die [Apple-Diagnose](https://support.apple.com/102550), um die Lüfter zu testen.",
+        "",
+        "Kurze Spitzen von 90 bis 100 °C unter Last sind bei Intel-Macs normal. Hohe Temperaturen, während dein Mac nichts tut, sind es nicht.",
+        "",
+        "**2. Reinige die Lüfter**",
+        "",
+        "1. Such auf [iFixit](https://www.ifixit.com/Device/Mac) die Anleitung für dein genaues Modell. Sie zeigt die Schrauben und das nötige Werkzeug.",
+        "2. Schalte den Mac aus und ziehe alle Kabel ab. **Hör auf, falls der Akku aufgebläht ist** (das Gehäuse wölbt sich oder das Trackpad klickt nicht), und lass ihn zuerst tauschen.",
+        "3. Öffne den Mac und **trenne den Akku**, bevor du etwas anderes anfasst.",
+        "4. **Halte die Lüfterflügel fest** und blase den Staub mit kurzen Stößen Druckluft heraus. Halte die Dose aufrecht und etwa 10 cm entfernt. Reinige auch die Lamellen des Kühlkörpers.",
+        "5. Schließe den Akku wieder an, schließe den Mac und prüfe die Temperaturen noch einmal.",
+        "",
+        "**3. Erneuere die Wärmeleitpaste**",
+        "",
+        "Mach das, falls die Reinigung nicht geholfen hat und dein Mac schon mehrere Jahre alt ist. Die Paste leitet die Wärme vom Prozessor zum Kühlkörper und trocknet aus. Der Prozessor selbst lässt sich nicht reparieren.",
+        "",
+        "1. Du brauchst Wärmeleitpaste, die **keinen Strom leitet** (kein Flüssigmetall), Isopropylalkohol mit mindestens 90 %, ein fusselfreies Tuch und einen **Kunststoffspatel**.",
+        "2. Öffne den Mac, trenne den Akku und nimm den Kühlkörper ab, wie es deine iFixit-Anleitung zeigt.",
+        "3. Kratze die alte Paste mit dem Spatel von Prozessor, Grafikchip und Kühlkörper. Nimm nie Metall.",
+        "4. Wische alles mit Alkohol sauber, lass es vollständig trocknen und fass es nicht mit den Fingern an.",
+        "5. Trage auf jeden Chip eine **dünne Schicht** neue Paste auf ([iFixit zeigt, wie](https://www.ifixit.com/Guide/How+to+Apply+Thermal+Paste/744)). **Starte den Mac nie ohne Paste**, denn der Prozessor kann beschädigt werden.",
+        "6. Setze den Kühlkörper gerade auf und ziehe die Schrauben nach und nach über Kreuz fest. Schließe alles wieder an.",
+        "",
+        "**iMac:** Überlass Schritt 2 und 3 einer Werkstatt, wenn du das noch nie gemacht hast. Das Display ist verklebt, und das Netzteil im Inneren kann dir auch ohne Stecker einen gefährlichen Stromschlag geben."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "en": [
+            "**1. Find the cause first**",
+            "",
+            "1. Open **Activity Monitor**, choose **View → All Processes** and sort by **% CPU**.",
+            "2. `mds_stores` at the top: Spotlight is indexing your disk after an installation. Leave your Mac on for a few hours, and it stops.",
+            "3. `kernel_task` at the top: macOS is slowing your Mac down because it's too hot. It isn't the cause. On a MacBook, a worn or missing battery can do this too.",
+            "4. Another app at the top: quit it.",
+            "5. Update BridgePatcher to the [latest version](https://github.com/bridgepatcher/BridgePatcher/releases/latest), because problems with the graphics on T2 Macs can keep the processor busy.",
+            "6. Shut down and [reset the SMC](https://support.apple.com/102605). Then start [Apple Diagnostics](https://support.apple.com/102550) with <kbd>D</kbd> to test the fans.",
+            "",
+            "Short peaks of 90 to 100 °C under load are normal for Intel Macs. High temperatures while your Mac does nothing aren't.",
+            "",
+            "**2. Clean the fans**",
+            "",
+            "1. Find the guide for your exact model on [iFixit](https://www.ifixit.com/Device/Mac). It shows the screws and tools you need.",
+            "2. Shut down and unplug everything. **Stop if the battery is swollen** (the case bulges or the trackpad doesn't click), and have it replaced first.",
+            "3. Open the Mac and **disconnect the battery** before you touch anything else.",
+            "4. **Hold the fan blades still** and blow out the dust with short bursts of compressed air, with the can upright and about 10 cm away. Also clean the fins of the heat sink.",
+            "5. Reconnect the battery, close the Mac and check the temperatures again.",
+            "",
+            "**3. Renew the thermal paste**",
+            "",
+            "Do this if cleaning didn't help and your Mac is several years old. The paste carries the heat from the processor to the heat sink, and it dries out. The processor itself can't be repaired.",
+            "",
+            "1. You need thermal paste that **doesn't conduct electricity** (no liquid metal), isopropyl alcohol with at least 90%, a lint-free cloth and a **plastic** spudger.",
+            "2. Open the Mac, disconnect the battery and take off the heat sink as your iFixit guide shows.",
+            "3. Scrape the old paste off the processor, the graphics chip and the heat sink with the spudger. Never use metal.",
+            "4. Wipe them with alcohol until they're clean, let them dry completely, and don't touch them with your fingers.",
+            "5. Put a **thin layer** of new paste on each chip ([iFixit shows how](https://www.ifixit.com/Guide/How+to+Apply+Thermal+Paste/744)). **Never start the Mac without paste**, because the processor can be damaged.",
+            "6. Put the heat sink on straight and tighten its screws a little at a time, crosswise. Reconnect everything.",
+            "",
+            "**iMac:** leave steps 2 and 3 to a repair shop if you haven't done this before. The display is glued on, and the power supply inside can give you a dangerous shock even when it's unplugged."
+          ],
+          "de": [
+            "**1. Finde zuerst die Ursache**",
+            "",
+            "1. Öffne die **Aktivitätsanzeige**, wähle **Darstellung → Alle Prozesse** und sortiere nach **% CPU**.",
+            "2. `mds_stores` steht oben: Spotlight indiziert dein Laufwerk nach einer Installation. Lass deinen Mac ein paar Stunden an, dann hört das auf.",
+            "3. `kernel_task` steht oben: macOS bremst deinen Mac, weil er zu heiß ist. Das ist nicht die Ursache. Bei einem MacBook kann auch ein verschlissener oder fehlender Akku der Grund sein.",
+            "4. Eine andere App steht oben: Beende sie.",
+            "5. Aktualisiere BridgePatcher auf die [neueste Version](https://github.com/bridgepatcher/BridgePatcher/releases/latest), denn Grafikprobleme auf T2-Macs können den Prozessor auslasten.",
+            "6. Schalte den Mac aus und [setze den SMC zurück](https://support.apple.com/102605). Starte dann mit <kbd>D</kbd> die [Apple-Diagnose](https://support.apple.com/102550), um die Lüfter zu testen.",
+            "",
+            "Kurze Spitzen von 90 bis 100 °C unter Last sind bei Intel-Macs normal. Hohe Temperaturen, während dein Mac nichts tut, sind es nicht.",
+            "",
+            "**2. Reinige die Lüfter**",
+            "",
+            "1. Such auf [iFixit](https://www.ifixit.com/Device/Mac) die Anleitung für dein genaues Modell. Sie zeigt die Schrauben und das nötige Werkzeug.",
+            "2. Schalte den Mac aus und ziehe alle Kabel ab. **Hör auf, falls der Akku aufgebläht ist** (das Gehäuse wölbt sich oder das Trackpad klickt nicht), und lass ihn zuerst tauschen.",
+            "3. Öffne den Mac und **trenne den Akku**, bevor du etwas anderes anfasst.",
+            "4. **Halte die Lüfterflügel fest** und blase den Staub mit kurzen Stößen Druckluft heraus. Halte die Dose aufrecht und etwa 10 cm entfernt. Reinige auch die Lamellen des Kühlkörpers.",
+            "5. Schließe den Akku wieder an, schließe den Mac und prüfe die Temperaturen noch einmal.",
+            "",
+            "**3. Erneuere die Wärmeleitpaste**",
+            "",
+            "Mach das, falls die Reinigung nicht geholfen hat und dein Mac schon mehrere Jahre alt ist. Die Paste leitet die Wärme vom Prozessor zum Kühlkörper und trocknet aus. Der Prozessor selbst lässt sich nicht reparieren.",
+            "",
+            "1. Du brauchst Wärmeleitpaste, die **keinen Strom leitet** (kein Flüssigmetall), Isopropylalkohol mit mindestens 90 %, ein fusselfreies Tuch und einen **Kunststoffspatel**.",
+            "2. Öffne den Mac, trenne den Akku und nimm den Kühlkörper ab, wie es deine iFixit-Anleitung zeigt.",
+            "3. Kratze die alte Paste mit dem Spatel von Prozessor, Grafikchip und Kühlkörper. Nimm nie Metall.",
+            "4. Wische alles mit Alkohol sauber, lass es vollständig trocknen und fass es nicht mit den Fingern an.",
+            "5. Trage auf jeden Chip eine **dünne Schicht** neue Paste auf ([iFixit zeigt, wie](https://www.ifixit.com/Guide/How+to+Apply+Thermal+Paste/744)). **Starte den Mac nie ohne Paste**, denn der Prozessor kann beschädigt werden.",
+            "6. Setze den Kühlkörper gerade auf und ziehe die Schrauben nach und nach über Kreuz fest. Schließe alles wieder an.",
+            "",
+            "**iMac:** Überlass Schritt 2 und 3 einer Werkstatt, wenn du das noch nie gemacht hast. Das Display ist verklebt, und das Netzteil im Inneren kann dir auch ohne Stecker einen gefährlichen Stromschlag geben."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "time-machine",
+      "url": {
+        "en": "https://bridgepatcher.github.io/TIMEMACHINE.html",
+        "de": "https://bridgepatcher.github.io/de/TIMEMACHINE.html"
+      },
+      "match": [
+        "\\b(?:restor\\w*|recover\\w*|import|migrat\\w*|transfer\\w*|get back|bring back)\\b[^.\\n]{0,60}\\b(?:time ?machine|backup)\\b",
+        "\\btime ?machine\\b[^.\\n]{0,60}\\b(?:restor\\w*|recover\\w*|migrat\\w*|transfer\\w*|panic\\w*|crash\\w*|fail\\w*)\\b",
+        "\\bmigration assistant\\b",
+        "\\bmigrationsassistent\\w*\\b",
+        "\\btime[ -]?machine\\b[^.\\n]{0,60}\\b(?:wiederherstell\\w*|zurückspiel\\w*|übertrag\\w*|einspiel\\w*)\\b",
+        "\\b(?:wiederherstell\\w*|stelle)\\b[^.\\n]{0,60}\\b(?:time[ -]?machine|backup)\\b"
+      ],
+      "title": {
+        "en": "Restore a Time Machine backup",
+        "de": "Time-Machine-Backup wiederherstellen"
+      },
+      "en": [
+        "A full restore can crash your Mac while root patches are installed. There are two ways:",
+        "",
+        "**Everything (Monterey and newer)**",
+        "",
+        "1. When you set up your Mac, **don't** restore the backup. Set it up as new.",
+        "2. In BridgePatcher, open **macOS Configuration → Root Patching**, click **Revert Root Patches** and restart. Your Mac is slow now, and Wi-Fi often doesn't work. If your backup is on the network, use Ethernet.",
+        "3. Open **Migration Assistant** and restore the backup.",
+        "4. Install the root patches again.",
+        "",
+        "**Only your user folder, apps and settings**",
+        "",
+        "Start the restore in the setup or in Migration Assistant, but **uncheck \"Other files and folders\"**. You can leave the root patches installed. Folders outside the usual ones, such as Desktop and Documents, may be missing afterwards.",
+        "",
+        "**Sequoia:** the restore can get stuck at \"Migration Finished\", even without root patches. Then restore on an older macOS and upgrade to Sequoia after that."
+      ],
+      "de": [
+        "Bei installierten Root-Patches kann eine vollständige Wiederherstellung deinen Mac abstürzen lassen. Es gibt zwei Wege:",
+        "",
+        "**Alles (ab Monterey)**",
+        "",
+        "1. Stelle das Backup beim Einrichten des Macs **nicht** wieder her. Richte ihn als neuen Mac ein.",
+        "2. Öffne in BridgePatcher **macOS Configuration → Root Patching**, klicke auf **Revert Root Patches** und starte neu. Dein Mac ist jetzt langsam, und WLAN geht oft nicht. Falls dein Backup im Netzwerk liegt, nimm Ethernet.",
+        "3. Öffne den **Migrationsassistenten** und stelle das Backup wieder her.",
+        "4. Installiere die Root-Patches wieder.",
+        "",
+        "**Nur Benutzerordner, Apps und Einstellungen**",
+        "",
+        "Starte die Wiederherstellung beim Einrichten oder im Migrationsassistenten, aber **deaktiviere „Andere Dateien und Ordner“**. Die Root-Patches können installiert bleiben. Ordner außerhalb der üblichen wie Schreibtisch und Dokumente fehlen danach vielleicht.",
+        "",
+        "**Sequoia:** Die Wiederherstellung kann bei „Migration abgeschlossen“ hängen bleiben, auch ohne Root-Patches. Stelle dann unter einem älteren macOS wieder her und upgrade danach auf Sequoia."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "en": [
+            "On T2 Macs, BridgePatcher doesn't install root patches, so you usually don't have to remove anything first.",
+            "",
+            "1. Connect the disk with your backup directly to your Mac. A backup from a **newer** macOS than the installed one can't be restored.",
+            "2. In BridgePatcher, open **macOS Configuration**. If there's a **Revert Root Patches** button, an older version did install them. Click it and restart.",
+            "3. Open **Migration Assistant** (in **Applications → Utilities**), choose **From a Mac, Time Machine backup or Startup disk**, and select your backup.",
+            "4. Select what you want back. Keep \"Other files and folders\" checked for a full restore.",
+            "5. Restart through OpenCore (**EFI Boot**) when it's done.",
+            "",
+            "If your Mac crashes during the restore or doesn't finish it, try again with **\"Other files and folders\" unchecked**. Folders outside the usual ones, such as Desktop and Documents, may be missing then.",
+            "",
+            "If Wi-Fi is missing afterwards, click **macOS Configuration → Stage T2 Wi-Fi Firmware** in BridgePatcher, if that button is there. We haven't tested the restore on every T2 Mac, so keep your backup until you've checked your files."
+          ],
+          "de": [
+            "Auf T2-Macs installiert BridgePatcher keine Root-Patches, du musst also normalerweise vorher nichts entfernen.",
+            "",
+            "1. Schließe das Laufwerk mit deinem Backup direkt an deinen Mac an. Ein Backup von einem **neueren** macOS als dem installierten lässt sich nicht wiederherstellen.",
+            "2. Öffne in BridgePatcher **macOS Configuration**. Falls es dort die Taste **Revert Root Patches** gibt, hat eine ältere Version sie doch installiert. Klicke darauf und starte neu.",
+            "3. Öffne den **Migrationsassistenten** (in **Programme → Dienstprogramme**), wähle **Von einem Mac, Time Machine-Backup oder Startvolume** und dann dein Backup.",
+            "4. Wähle aus, was du zurückhaben möchtest. Lass „Andere Dateien und Ordner“ für eine vollständige Wiederherstellung aktiviert.",
+            "5. Starte danach über OpenCore (**EFI Boot**) neu.",
+            "",
+            "Falls dein Mac dabei abstürzt oder nicht fertig wird, versuche es noch einmal **ohne „Andere Dateien und Ordner“**. Ordner außerhalb der üblichen wie Schreibtisch und Dokumente fehlen dann vielleicht.",
+            "",
+            "Falls danach WLAN fehlt, klicke in BridgePatcher auf **macOS Configuration → Stage T2 Wi-Fi Firmware**, falls es die Taste gibt. Wir haben die Wiederherstellung nicht auf jedem T2-Mac getestet. Behalte dein Backup also, bis du deine Dateien geprüft hast."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gpu-failing",
+      "match": [
+        "\\b(?:gpus?|dgpus?|graphics? (?:card|chip|processor)s?|video card|graphics)\\b(?: (?:is|has|are|was|may be|might be|seems?|looks|totally|completely|probably))* (?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)\\b(?! to (?:load|install|match|be))",
+        "\\b(?:(?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)|bad) (?:amd |nvidia |radeon |ati |geforce |discrete |dedicated )*(?:gpus?|dgpus?|graphics? (?:card|chip|processor)s?|video card|graphics)\\b",
+        "\\b(?:replace|disable|turn off|swap)\\w* (?:the |my |a )?(?:(?:faulty|broken|dead|bad|amd|nvidia|discrete|dedicated) )*(?:gpu|dgpu|graphics? (?:card|chip)|video card)\\b",
+        "\\b(?:vertical|horizontal|coloured|colored|pink|green|red) (?:lines|stripes|bars)\\b",
+        "\\b(?:gpus?|dgpus?|grafik(?:karte|chip|prozessor)\\w*)\\b[^.\\n]{0,30}\\b(?:defekt|kaputt|gestorben|ausgefallen|hinüber)\\b",
+        "\\b(?:defekte|kaputte)\\w* (?:gpus?|dgpus?|grafik(?:karte|chip|prozessor)\\w*)\\b",
+        "\\b(?:gpus?|dgpus?|grafik(?:karte|chip|prozessor)\\w*)\\b[^.\\n]{0,20}\\b(?:tauschen|austauschen|ersetzen|deaktivieren|ausschalten)\\b",
+        "\\b(?:vertikale|senkrechte|waagerechte|horizontale|bunte|rosa|grüne|rote) (?:linien|streifen|balken)\\b"
+      ],
+      "unless": [
+        "\\b(?:gpu|graphics)[ -]?(?:drivers?|patch\\w*|acceleration|kext\\w*|detection|profil\\w*)\\b[^.\\n]{0,30}\\bfail|\\bfail\\w*\\b[^.\\n]{0,20}\\b(?:gpu|graphics)[ -]?(?:drivers?|patch\\w*|acceleration|kext\\w*|detection)",
+        "\\bfailed to (?:load|find|detect)\\b"
+      ],
+      "title": {
+        "en": "Your graphics chip may be failing",
+        "de": "Dein Grafikchip ist vielleicht defekt"
+      },
+      "en": [
+        "**1. Check that it's really the hardware**",
+        "",
+        "- **Probably broken:** stripes, blocks or a black picture already at the Apple logo, in OpenCore's menu or in [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), also on a second display.",
+        "- **Probably software:** the picture is fine until macOS has loaded. Update BridgePatcher, install OpenCore again and the root patches, and check once more. If only the built-in display is wrong and an external one is fine, it's the display or its cable.",
+        "",
+        "**2. Back up your files now**, while the Mac still starts.",
+        "",
+        "**3. If it's broken, it depends on your Mac**",
+        "",
+        "- **Mac Pro (tower):** the graphics card can be replaced.",
+        "- **iMac 2009 to 2011:** most have a card that can be replaced, but it's a difficult repair.",
+        "- **15\", 16\" or 17\" MacBook Pro with two graphics chips:** the faulty one can often be disabled or avoided.",
+        "- **All others**, such as iMacs from 2012, Mac mini, MacBook Air and 13\" MacBook Pro: the chip is soldered on. It's best to retire the Mac.",
+        "",
+        "Reply with your model (for example `iMac12,2`, shown in **Apple menu → About This Mac → System Report**), and you'll get the steps for it."
+      ],
+      "de": [
+        "**1. Prüfe, ob es wirklich an der Hardware liegt**",
+        "",
+        "- **Wahrscheinlich defekt:** Streifen, Blöcke oder ein schwarzes Bild schon beim Apple-Logo, im Menü von OpenCore oder in der [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd> halten), auch auf einem zweiten Display.",
+        "- **Wahrscheinlich Software:** Das Bild ist in Ordnung, bis macOS geladen ist. Aktualisiere BridgePatcher, installiere OpenCore noch einmal und die Root-Patches und prüfe es erneut. Falls nur das eingebaute Display betroffen ist und ein externes nicht, liegt es am Display oder seinem Kabel.",
+        "",
+        "**2. Sichere jetzt deine Dateien**, solange der Mac noch startet.",
+        "",
+        "**3. Falls sie defekt ist, kommt es auf deinen Mac an**",
+        "",
+        "- **Mac Pro (Tower):** Die Grafikkarte lässt sich tauschen.",
+        "- **iMac 2009 bis 2011:** Die meisten haben eine Karte, die sich tauschen lässt, aber die Reparatur ist schwierig.",
+        "- **MacBook Pro mit 15\", 16\" oder 17\" und zwei Grafikchips:** Der defekte lässt sich oft ausschalten oder umgehen.",
+        "- **Alle anderen**, zum Beispiel iMacs ab 2012, Mac mini, MacBook Air und MacBook Pro mit 13\": Der Chip ist verlötet. Am besten gibst du den Mac auf.",
+        "",
+        "Antworte mit deinem Modell (zum Beispiel `iMac12,2`, zu finden unter **Apple-Menü → Über diesen Mac → Systembericht**), dann bekommst du die Schritte dafür."
+      ],
+      "variants": [
+        {
+          "models": "MacPro[3-5],1|MacPro7,1|Xserve\\d,1",
+          "en": [
+            "**1. Check that it's really the hardware**",
+            "",
+            "- **Probably broken:** stripes, blocks or a black picture already at the Apple logo, in OpenCore's menu or in [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), also on a second display.",
+            "- **Probably software:** the picture is fine until macOS has loaded. Update BridgePatcher, install OpenCore again and the root patches, and check once more. If only the built-in display is wrong and an external one is fine, it's the display or its cable.",
+            "",
+            "**2. Back up your files now**, while the Mac still starts.",
+            "",
+            "**3. Replace the graphics card**",
+            "",
+            "1. Check that the new card is supported in the [post-install guide](https://bridgepatcher.github.io/POST-INSTALL.html) and fits your power supply. Many PC cards show no picture until macOS or OpenCore has loaded. If you can, keep a working Mac card for emergencies.",
+            "2. If root patches are installed and macOS still starts, open **macOS Configuration → Root Patching** and click **Revert Root Patches**.",
+            "3. Shut down, unplug the power cable and wait 5 to 10 minutes. Open the side panel and touch the metal case to discharge static electricity.",
+            "4. Disconnect the power cables of the card, open its bracket and slot lock, and pull it straight out.",
+            "5. Put the new card in the same slot until it clicks, fix the bracket and connect its power cables. Only use cables made for the Mac Pro.",
+            "6. Close the Mac, start it, install OpenCore again and then the root patches, if BridgePatcher offers them."
+          ],
+          "de": [
+            "**1. Prüfe, ob es wirklich an der Hardware liegt**",
+            "",
+            "- **Wahrscheinlich defekt:** Streifen, Blöcke oder ein schwarzes Bild schon beim Apple-Logo, im Menü von OpenCore oder in der [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd> halten), auch auf einem zweiten Display.",
+            "- **Wahrscheinlich Software:** Das Bild ist in Ordnung, bis macOS geladen ist. Aktualisiere BridgePatcher, installiere OpenCore noch einmal und die Root-Patches und prüfe es erneut. Falls nur das eingebaute Display betroffen ist und ein externes nicht, liegt es am Display oder seinem Kabel.",
+            "",
+            "**2. Sichere jetzt deine Dateien**, solange der Mac noch startet.",
+            "",
+            "**3. Tausche die Grafikkarte**",
+            "",
+            "1. Prüfe in der [Anleitung für nach der Installation](https://bridgepatcher.github.io/de/POST-INSTALL.html), ob die neue Karte unterstützt wird, und ob sie zu deinem Netzteil passt. Viele PC-Karten zeigen erst ein Bild, wenn macOS oder OpenCore geladen ist. Behalte möglichst eine funktionierende Mac-Karte für Notfälle.",
+            "2. Falls Root-Patches installiert sind und macOS noch startet, öffne **macOS Configuration → Root Patching** und klicke auf **Revert Root Patches**.",
+            "3. Schalte den Mac aus, ziehe das Netzkabel und warte 5 bis 10 Minuten. Öffne die Seitenwand und berühre das Metallgehäuse, um dich zu entladen.",
+            "4. Trenne die Stromkabel der Karte, löse ihre Halterung und die Verriegelung am Steckplatz und ziehe sie gerade heraus.",
+            "5. Setze die neue Karte in denselben Steckplatz, bis sie einrastet, befestige die Halterung und schließe ihre Stromkabel an. Nimm nur Kabel für den Mac Pro.",
+            "6. Schließe den Mac, starte ihn und installiere OpenCore noch einmal und danach die Root-Patches, falls BridgePatcher sie anbietet."
+          ]
+        },
+        {
+          "models": "iMac(?:10,1|11,\\d|12,\\d)",
+          "en": [
+            "**1. Check that it's really the hardware**",
+            "",
+            "- **Probably broken:** stripes, blocks or a black picture already at the Apple logo, in OpenCore's menu or in [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), also on a second display.",
+            "- **Probably software:** the picture is fine until macOS has loaded. Update BridgePatcher, install OpenCore again and the root patches, and check once more. If only the built-in display is wrong and an external one is fine, it's the display or its cable.",
+            "",
+            "**2. Back up your files now**, while the Mac still starts.",
+            "",
+            "**3. Replace the graphics card**",
+            "",
+            "In most iMacs from 2009 to 2011, the graphics chip is on its own card (MXM), so it can be replaced. Some 21.5-inch models have it soldered. Look at the guide for your exact model first. This is a difficult repair: the power supply inside can give you a **dangerous shock even when it's unplugged**, so leave it to a repair shop if you've never opened an iMac.",
+            "",
+            "1. Get a card made **for your iMac model**. A normal PC card has no Mac firmware and may show no picture. You also need thermal paste and pads.",
+            "2. Unplug everything and wait at least 10 minutes. Don't touch the power supply.",
+            "3. Follow \"Graphics Card Replacement\" for your model on [iFixit](https://www.ifixit.com/Device/Mac). You take off the glass and the display, lift out the logic board and unscrew the card with its heat sink.",
+            "4. Clean off the old thermal paste with isopropyl alcohol, put new paste on the chip and new pads on the memory, and screw on the heat sink evenly.",
+            "5. Put everything back together in reverse order, connect all sensor cables, and start the Mac.",
+            "6. If the new card is a different one, install OpenCore again, and install the root patches again under **macOS Configuration → Root Patching**.",
+            "",
+            "If you can't find a card, or it isn't worth it, retire the Mac:",
+            "",
+            "1. Copy your files to another disk, if your last backup is older.",
+            "2. Sign out of iCloud, so that Find My and Activation Lock are off.",
+            "3. Erase the disk in Recovery. If the Mac doesn't start anymore and its disk can be removed, take it out and keep it.",
+            "4. Hand it in at an electronics recycling point or use [Apple's recycling](https://www.apple.com/trade-in/). Don't put it in the household waste."
+          ],
+          "de": [
+            "**1. Prüfe, ob es wirklich an der Hardware liegt**",
+            "",
+            "- **Wahrscheinlich defekt:** Streifen, Blöcke oder ein schwarzes Bild schon beim Apple-Logo, im Menü von OpenCore oder in der [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd> halten), auch auf einem zweiten Display.",
+            "- **Wahrscheinlich Software:** Das Bild ist in Ordnung, bis macOS geladen ist. Aktualisiere BridgePatcher, installiere OpenCore noch einmal und die Root-Patches und prüfe es erneut. Falls nur das eingebaute Display betroffen ist und ein externes nicht, liegt es am Display oder seinem Kabel.",
+            "",
+            "**2. Sichere jetzt deine Dateien**, solange der Mac noch startet.",
+            "",
+            "**3. Tausche die Grafikkarte**",
+            "",
+            "Bei den meisten iMacs von 2009 bis 2011 sitzt der Grafikchip auf einer eigenen Karte (MXM) und lässt sich tauschen. Bei manchen 21,5-Zoll-Modellen ist er verlötet. Sieh zuerst in der Anleitung für dein genaues Modell nach. Die Reparatur ist schwierig: Das Netzteil im Inneren kann dir **auch ohne Stecker einen gefährlichen Stromschlag** geben. Überlass sie einer Werkstatt, wenn du noch nie einen iMac geöffnet hast.",
+            "",
+            "1. Besorge eine Karte **für dein iMac-Modell**. Eine normale PC-Karte hat keine Mac-Firmware und zeigt vielleicht kein Bild. Du brauchst auch Wärmeleitpaste und Wärmeleitpads.",
+            "2. Ziehe alle Kabel ab und warte mindestens 10 Minuten. Fass das Netzteil nicht an.",
+            "3. Folge der Anleitung „Graphics Card Replacement“ für dein Modell auf [iFixit](https://www.ifixit.com/Device/Mac). Du nimmst Glas und Display ab, hebst das Logic Board heraus und schraubst die Karte mit ihrem Kühlkörper ab.",
+            "4. Entferne die alte Wärmeleitpaste mit Isopropylalkohol, trage neue Paste auf den Chip auf, klebe neue Pads auf den Speicher und schraube den Kühlkörper gleichmäßig fest.",
+            "5. Baue alles in umgekehrter Reihenfolge zusammen, schließe alle Sensorkabel an und starte den Mac.",
+            "6. Falls es eine andere Karte ist, installiere OpenCore noch einmal und danach die Root-Patches unter **macOS Configuration → Root Patching**.",
+            "",
+            "Falls du keine Karte findest oder es sich nicht lohnt, gib den Mac auf:",
+            "",
+            "1. Kopiere deine Dateien auf ein anderes Laufwerk, falls dein letztes Backup älter ist.",
+            "2. Melde dich bei iCloud ab, damit „Wo ist?“ und die Aktivierungssperre aus sind.",
+            "3. Lösche das Laufwerk in der Wiederherstellung. Falls der Mac nicht mehr startet und sich das Laufwerk ausbauen lässt, bau es aus und behalte es.",
+            "4. Gib ihn bei einer Sammelstelle für Elektrogeräte ab oder nutze [Apples Recycling](https://www.apple.com/trade-in/). Er gehört nicht in den Hausmüll."
+          ]
+        },
+        {
+          "models": "MacBookPro8,[23]",
+          "en": [
+            "**1. Check that it's really the hardware**",
+            "",
+            "- **Probably broken:** stripes, blocks or a black picture already at the Apple logo, in OpenCore's menu or in [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), also on a second display.",
+            "- **Probably software:** the picture is fine until macOS has loaded. Update BridgePatcher, install OpenCore again and the root patches, and check once more. If only the built-in display is wrong and an external one is fine, it's the display or its cable.",
+            "",
+            "**2. Back up your files now**, while the Mac still starts.",
+            "",
+            "**3. Disable the AMD chip**",
+            "",
+            "This Mac has a second graphics chip from Intel that still works. The AMD chip is a known weak point of these models.",
+            "",
+            "1. In OpenCore's menu, press <kbd>Command</kbd>-<kbd>S</kbd> to start in single-user mode. You can also use **Utilities → Terminal** in Recovery.",
+            "2. Type this command and restart:",
+            "",
+            "```sh",
+            "nvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
+            "```",
+            "",
+            "3. If your Mac works now but the AMD chip keeps causing trouble, turn on **OpenCore → Advanced → Software DeMUX** in BridgePatcher and click **Install OpenCore**. **Only do this after step 2.** Without that command, your Mac doesn't start.",
+            "4. Don't reset NVRAM afterwards. That deletes the command, and you have to type it again.",
+            "",
+            "External displays don't work without the AMD chip, and long sleep can cause problems.",
+            "",
+            "**4. If it's broken, retire the Mac**",
+            "",
+            "The graphics chip is soldered to the logic board, so it can't be replaced on its own. The only repair is another logic board, which usually costs more than an old Mac is worth. \"Reheating\" the chip rarely lasts.",
+            "",
+            "1. Copy your files to another disk, if your last backup is older.",
+            "2. Sign out of iCloud, so that Find My and Activation Lock are off.",
+            "3. Erase the disk in Recovery. If the Mac doesn't start anymore and its disk can be removed, take it out and keep it.",
+            "4. Hand it in at an electronics recycling point or use [Apple's recycling](https://www.apple.com/trade-in/). Don't put it in the household waste."
+          ],
+          "de": [
+            "**1. Prüfe, ob es wirklich an der Hardware liegt**",
+            "",
+            "- **Wahrscheinlich defekt:** Streifen, Blöcke oder ein schwarzes Bild schon beim Apple-Logo, im Menü von OpenCore oder in der [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd> halten), auch auf einem zweiten Display.",
+            "- **Wahrscheinlich Software:** Das Bild ist in Ordnung, bis macOS geladen ist. Aktualisiere BridgePatcher, installiere OpenCore noch einmal und die Root-Patches und prüfe es erneut. Falls nur das eingebaute Display betroffen ist und ein externes nicht, liegt es am Display oder seinem Kabel.",
+            "",
+            "**2. Sichere jetzt deine Dateien**, solange der Mac noch startet.",
+            "",
+            "**3. Schalte den AMD-Chip aus**",
+            "",
+            "Dieser Mac hat einen zweiten Grafikchip von Intel, der noch funktioniert. Der AMD-Chip ist eine bekannte Schwachstelle dieser Modelle.",
+            "",
+            "1. Drücke im Menü von OpenCore <kbd>Command</kbd>-<kbd>S</kbd>, um im Einzelbenutzermodus zu starten. **Dienstprogramme → Terminal** in der Wiederherstellung geht auch.",
+            "2. Gib diesen Befehl ein und starte neu:",
+            "",
+            "```sh",
+            "nvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
+            "```",
+            "",
+            "3. Falls dein Mac jetzt geht, der AMD-Chip aber weiter Probleme macht, schalte in BridgePatcher **OpenCore → Advanced → Software DeMUX** ein und klicke auf **Install OpenCore**. **Mach das nur nach Schritt 2.** Ohne den Befehl startet dein Mac nicht.",
+            "4. Setze danach den NVRAM nicht zurück. Das löscht den Befehl, und du musst ihn noch einmal eingeben.",
+            "",
+            "Ohne den AMD-Chip funktionieren keine externen Displays, und langer Ruhezustand kann Probleme machen.",
+            "",
+            "**4. Falls sie defekt ist, gib den Mac auf**",
+            "",
+            "Der Grafikchip ist auf dem Logic Board verlötet und lässt sich nicht einzeln tauschen. Reparieren lässt er sich nur mit einem anderen Logic Board, und das kostet meist mehr, als ein alter Mac wert ist. Den Chip zu erhitzen hilft selten lange.",
+            "",
+            "1. Kopiere deine Dateien auf ein anderes Laufwerk, falls dein letztes Backup älter ist.",
+            "2. Melde dich bei iCloud ab, damit „Wo ist?“ und die Aktivierungssperre aus sind.",
+            "3. Lösche das Laufwerk in der Wiederherstellung. Falls der Mac nicht mehr startet und sich das Laufwerk ausbauen lässt, bau es aus und behalte es.",
+            "4. Gib ihn bei einer Sammelstelle für Elektrogeräte ab oder nutze [Apples Recycling](https://www.apple.com/trade-in/). Er gehört nicht in den Hausmüll."
+          ]
+        },
+        {
+          "models": "MacBookPro(?:6,[12]|9,1|10,1|11,[35]|13,3|14,3|15,[13]|16,[14])",
+          "en": [
+            "**1. Check that it's really the hardware**",
+            "",
+            "- **Probably broken:** stripes, blocks or a black picture already at the Apple logo, in OpenCore's menu or in [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), also on a second display.",
+            "- **Probably software:** the picture is fine until macOS has loaded. Update BridgePatcher, install OpenCore again and the root patches, and check once more. If only the built-in display is wrong and an external one is fine, it's the display or its cable.",
+            "",
+            "**2. Back up your files now**, while the Mac still starts.",
+            "",
+            "**3. Use the Intel graphics instead**",
+            "",
+            "This Mac has a second graphics chip in its processor. If macOS still starts, try to use only that one:",
+            "",
+            "1. Unplug external displays. They need the faulty chip.",
+            "2. Run this in Terminal and restart:",
+            "",
+            "```sh",
+            "sudo pmset -a gpuswitch 0",
+            "```",
+            "",
+            "3. Run `pmset -g | grep gpuswitch`. It should show `0`. To undo it, use the same command with `2`.",
+            "",
+            "This only tells macOS to avoid the faulty chip and doesn't switch it off, so it doesn't help if your Mac already fails before macOS has loaded. Some macOS versions ignore it.",
+            "",
+            "**4. If it's broken, retire the Mac**",
+            "",
+            "The graphics chip is soldered to the logic board, so it can't be replaced on its own. The only repair is another logic board, which usually costs more than an old Mac is worth. \"Reheating\" the chip rarely lasts.",
+            "",
+            "1. Copy your files to another disk, if your last backup is older.",
+            "2. Sign out of iCloud, so that Find My and Activation Lock are off.",
+            "3. Erase the disk in Recovery. If the Mac doesn't start anymore and its disk can be removed, take it out and keep it.",
+            "4. Hand it in at an electronics recycling point or use [Apple's recycling](https://www.apple.com/trade-in/). Don't put it in the household waste."
+          ],
+          "de": [
+            "**1. Prüfe, ob es wirklich an der Hardware liegt**",
+            "",
+            "- **Wahrscheinlich defekt:** Streifen, Blöcke oder ein schwarzes Bild schon beim Apple-Logo, im Menü von OpenCore oder in der [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd> halten), auch auf einem zweiten Display.",
+            "- **Wahrscheinlich Software:** Das Bild ist in Ordnung, bis macOS geladen ist. Aktualisiere BridgePatcher, installiere OpenCore noch einmal und die Root-Patches und prüfe es erneut. Falls nur das eingebaute Display betroffen ist und ein externes nicht, liegt es am Display oder seinem Kabel.",
+            "",
+            "**2. Sichere jetzt deine Dateien**, solange der Mac noch startet.",
+            "",
+            "**3. Nutze stattdessen die Intel-Grafik**",
+            "",
+            "Dieser Mac hat einen zweiten Grafikchip in seinem Prozessor. Falls macOS noch startet, versuche, nur diesen zu nutzen:",
+            "",
+            "1. Trenne externe Displays. Sie brauchen den defekten Chip.",
+            "2. Führe das im Terminal aus und starte neu:",
+            "",
+            "```sh",
+            "sudo pmset -a gpuswitch 0",
+            "```",
+            "",
+            "3. Führe `pmset -g | grep gpuswitch` aus. Es sollte `0` anzeigen. Mit `2` im selben Befehl machst du es rückgängig.",
+            "",
+            "Das sagt macOS nur, dass es den defekten Chip meiden soll, und schaltet ihn nicht ab. Es hilft also nicht, wenn dein Mac schon vor macOS ausfällt. Manche macOS-Versionen ignorieren es.",
+            "",
+            "**4. Falls sie defekt ist, gib den Mac auf**",
+            "",
+            "Der Grafikchip ist auf dem Logic Board verlötet und lässt sich nicht einzeln tauschen. Reparieren lässt er sich nur mit einem anderen Logic Board, und das kostet meist mehr, als ein alter Mac wert ist. Den Chip zu erhitzen hilft selten lange.",
+            "",
+            "1. Kopiere deine Dateien auf ein anderes Laufwerk, falls dein letztes Backup älter ist.",
+            "2. Melde dich bei iCloud ab, damit „Wo ist?“ und die Aktivierungssperre aus sind.",
+            "3. Lösche das Laufwerk in der Wiederherstellung. Falls der Mac nicht mehr startet und sich das Laufwerk ausbauen lässt, bau es aus und behalte es.",
+            "4. Gib ihn bei einer Sammelstelle für Elektrogeräte ab oder nutze [Apples Recycling](https://www.apple.com/trade-in/). Er gehört nicht in den Hausmüll."
+          ]
+        },
+        {
+          "models": "\\w+\\d+,\\d",
+          "en": [
+            "**1. Check that it's really the hardware**",
+            "",
+            "- **Probably broken:** stripes, blocks or a black picture already at the Apple logo, in OpenCore's menu or in [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), also on a second display.",
+            "- **Probably software:** the picture is fine until macOS has loaded. Update BridgePatcher, install OpenCore again and the root patches, and check once more. If only the built-in display is wrong and an external one is fine, it's the display or its cable.",
+            "",
+            "**2. Back up your files now**, while the Mac still starts.",
+            "",
+            "**3. If it's broken, retire the Mac**",
+            "",
+            "The graphics chip is soldered to the logic board, so it can't be replaced on its own. The only repair is another logic board, which usually costs more than an old Mac is worth. \"Reheating\" the chip rarely lasts.",
+            "",
+            "1. Copy your files to another disk, if your last backup is older.",
+            "2. Sign out of iCloud, so that Find My and Activation Lock are off.",
+            "3. Erase the disk in Recovery. If the Mac doesn't start anymore and its disk can be removed, take it out and keep it.",
+            "4. Hand it in at an electronics recycling point or use [Apple's recycling](https://www.apple.com/trade-in/). Don't put it in the household waste."
+          ],
+          "de": [
+            "**1. Prüfe, ob es wirklich an der Hardware liegt**",
+            "",
+            "- **Wahrscheinlich defekt:** Streifen, Blöcke oder ein schwarzes Bild schon beim Apple-Logo, im Menü von OpenCore oder in der [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd> halten), auch auf einem zweiten Display.",
+            "- **Wahrscheinlich Software:** Das Bild ist in Ordnung, bis macOS geladen ist. Aktualisiere BridgePatcher, installiere OpenCore noch einmal und die Root-Patches und prüfe es erneut. Falls nur das eingebaute Display betroffen ist und ein externes nicht, liegt es am Display oder seinem Kabel.",
+            "",
+            "**2. Sichere jetzt deine Dateien**, solange der Mac noch startet.",
+            "",
+            "**3. Falls sie defekt ist, gib den Mac auf**",
+            "",
+            "Der Grafikchip ist auf dem Logic Board verlötet und lässt sich nicht einzeln tauschen. Reparieren lässt er sich nur mit einem anderen Logic Board, und das kostet meist mehr, als ein alter Mac wert ist. Den Chip zu erhitzen hilft selten lange.",
+            "",
+            "1. Kopiere deine Dateien auf ein anderes Laufwerk, falls dein letztes Backup älter ist.",
+            "2. Melde dich bei iCloud ab, damit „Wo ist?“ und die Aktivierungssperre aus sind.",
+            "3. Lösche das Laufwerk in der Wiederherstellung. Falls der Mac nicht mehr startet und sich das Laufwerk ausbauen lässt, bau es aus und behalte es.",
+            "4. Gib ihn bei einer Sammelstelle für Elektrogeräte ab oder nutze [Apples Recycling](https://www.apple.com/trade-in/). Er gehört nicht in den Hausmüll."
+          ]
+        }
+      ],
+      "ask_model": true
+    },
+    {
+      "id": "battery-ask",
+      "url": {
+        "en": "https://support.apple.com/102888",
+        "de": "https://support.apple.com/102888"
+      },
+      "models": "MacBook\\w*\\d+,\\d",
+      "battery": "ask",
+      "match": [
+        "\\bbattery\\b[^.\\n]{0,60}\\b(?:drain\\w*|dies?|died|dying|falls?|falling|drops?|dropping|empty|fast|quick\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,8}(?:last|hold|charg)\\w*|poor|bad|terrible|short|worse|worn|swollen|only lasts?)\\b",
+        "\\b(?:drain\\w*|poor|bad|terrible|short|worse|low|replace|swollen)\\b[^.\\n]{0,20}\\bbattery\\b",
+        "\\bakku\\w*\\b[^.\\n]{0,60}\\b(?:leer|schnell|schlecht|hält|kurz|entlädt|verschlissen|aufgebläht|tauschen|austauschen|wechseln)\\b",
+        "\\b(?:akkulaufzeit|akkuverbrauch)\\b"
+      ],
+      "unless": [
+        "\\b(?:mouse|keyboard|trackpad|airpods?|headphones?|iphone|ipad|watch|ups|cmos|pram|bios|maus|tastatur)(?:['’]?s)?\\b[^.\\n]{0,20}\\b(?:batter(?:y|ies)|akku)",
+        "\\bdead battery event\\b",
+        "\\bat \\d+ ?% battery\\b"
+      ],
+      "title": {
+        "en": "Your battery runs out fast",
+        "de": "Dein Akku ist schnell leer"
+      },
+      "en": [
+        "**How many charge cycles does it have?** Please check and reply here:",
+        "",
+        "1. Hold <kbd>Option</kbd> and open **Apple menu → System Information**.",
+        "2. Choose **Power** on the left.",
+        "3. Post the **Cycle Count** and the **Condition**. Please add your Mac model too.",
+        "",
+        "Most MacBooks since 2009 are made for 1,000 cycles. Older ones are made for 300 or 500.",
+        "",
+        "**Stop using the battery if it's swollen** (the case bulges, or the trackpad doesn't click). Don't charge it anymore and have it replaced.",
+        "",
+        "Until then, check whether something else empties it:",
+        "",
+        "- **You installed or updated macOS recently:** Spotlight and Photos work in the background for a day or two. Leave your Mac plugged in overnight.",
+        "- **Something uses the processor:** open **Activity Monitor → Energy** and quit what's at the top.",
+        "- **No root patches:** without graphics drivers, the processor works much harder. Check **macOS Configuration → Root Patching**. T2 Macs don't need them.",
+        "- **Your Mac is always warm:** clean the fans.",
+        "- Turn the display brightness down, and turn off **Wake for network access** in the battery settings."
+      ],
+      "de": [
+        "**Wie viele Ladezyklen hat er?** Bitte sieh nach und antworte hier:",
+        "",
+        "1. Halte <kbd>Option</kbd> gedrückt und öffne **Apple-Menü → Systeminformationen**.",
+        "2. Wähle links **Stromversorgung**.",
+        "3. Poste **Anzahl der Ladevorgänge** und **Zustand**, und bitte auch dein Mac-Modell.",
+        "",
+        "Die meisten MacBooks seit 2009 sind für 1.000 Zyklen gebaut, ältere für 300 oder 500.",
+        "",
+        "**Nutze den Akku nicht weiter, falls er aufgebläht ist** (das Gehäuse wölbt sich oder das Trackpad klickt nicht). Lade ihn nicht mehr und lass ihn tauschen.",
+        "",
+        "Prüfe bis dahin, ob etwas anderes ihn leert:",
+        "",
+        "- **Du hast macOS vor Kurzem installiert oder aktualisiert:** Spotlight und Fotos arbeiten ein bis zwei Tage im Hintergrund. Lass deinen Mac über Nacht am Netzteil.",
+        "- **Etwas beansprucht den Prozessor:** Öffne **Aktivitätsanzeige → Energie** und beende, was ganz oben steht.",
+        "- **Keine Root-Patches:** Ohne Grafiktreiber muss der Prozessor viel mehr arbeiten. Prüfe **macOS Configuration → Root Patching**. T2-Macs brauchen sie nicht.",
+        "- **Dein Mac ist ständig warm:** Reinige die Lüfter.",
+        "- Stelle die Displayhelligkeit niedriger und schalte in den Batterie-Einstellungen **Ruhezustand bei Netzwerkzugriff beenden** aus."
+      ]
+    },
+    {
+      "id": "battery-worn",
+      "url": {
+        "en": "https://support.apple.com/102888",
+        "de": "https://support.apple.com/102888"
+      },
+      "models": "MacBook\\w*\\d+,\\d",
+      "battery": "worn",
+      "match": [
+        "\\bbattery\\b[^.\\n]{0,60}\\b(?:drain\\w*|dies?|died|dying|falls?|falling|drops?|dropping|empty|fast|quick\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,8}(?:last|hold|charg)\\w*|poor|bad|terrible|short|worse|worn|swollen|only lasts?)\\b",
+        "\\b(?:drain\\w*|poor|bad|terrible|short|worse|low|replace|swollen)\\b[^.\\n]{0,20}\\bbattery\\b",
+        "\\bakku\\w*\\b[^.\\n]{0,60}\\b(?:leer|schnell|schlecht|hält|kurz|entlädt|verschlissen|aufgebläht|tauschen|austauschen|wechseln)\\b",
+        "\\b(?:akkulaufzeit|akkuverbrauch)\\b"
+      ],
+      "unless": [
+        "\\b(?:mouse|keyboard|trackpad|airpods?|headphones?|iphone|ipad|watch|ups|cmos|pram|bios|maus|tastatur)(?:['’]?s)?\\b[^.\\n]{0,20}\\b(?:batter(?:y|ies)|akku)",
+        "\\bdead battery event\\b",
+        "\\bat \\d+ ?% battery\\b"
+      ],
+      "title": {
+        "en": "Your battery should be replaced",
+        "de": "Dein Akku sollte getauscht werden"
+      },
+      "en": [
+        "{why}",
+        "",
+        "Apple, a repair shop or you can replace it. Many MacBooks since 2012 have a **glued-in** battery. If you've never done this, let a shop do it, because a damaged battery can catch fire.",
+        "",
+        "**If you do it yourself**",
+        "",
+        "1. Find \"Battery Replacement\" for your exact model on [iFixit](https://www.ifixit.com/Device/Mac). Get a battery for that model from a known seller, and a kit with adhesive remover if yours is glued.",
+        "2. **If the battery is swollen, stop and take it to a repair shop.** Don't press on it or pierce it.",
+        "3. Back up your files. Use the Mac until the battery is **below 25%**, then shut down and unplug it.",
+        "4. Take off the bottom and **disconnect the battery connector first**, with a plastic tool.",
+        "5. **Screwed in:** remove the screws and lift the battery out. **Glued in:** put a few drops of adhesive remover under each cell, wait 2 to 3 minutes, and slide a plastic card underneath. Wear safety glasses, air the room and keep flames away. Never use metal, and don't bend the cells.",
+        "6. Clean off the old glue, let everything dry, put the new battery in and connect it last.",
+        "7. Close the Mac, charge it to 100% and leave it plugged in for 2 more hours. Then use it normally until it's nearly empty.",
+        "8. Take the old battery to a battery collection point. Don't put it in the household waste."
+      ],
+      "de": [
+        "{why}",
+        "",
+        "Apple, eine Werkstatt oder du selbst können ihn tauschen. Bei vielen MacBooks seit 2012 ist der Akku **eingeklebt**. Überlass das einer Werkstatt, wenn du es noch nie gemacht hast, denn ein beschädigter Akku kann in Brand geraten.",
+        "",
+        "**Wenn du es selbst machst**",
+        "",
+        "1. Such auf [iFixit](https://www.ifixit.com/Device/Mac) „Battery Replacement“ für dein genaues Modell. Kaufe einen Akku für dieses Modell bei einem bekannten Händler und, falls er eingeklebt ist, ein Set mit Kleberentferner.",
+        "2. **Falls der Akku aufgebläht ist, hör auf und bring ihn in eine Werkstatt.** Drücke nicht darauf und stich nicht hinein.",
+        "3. Sichere deine Dateien. Nutze den Mac, bis der Akku **unter 25 %** ist, schalte ihn dann aus und ziehe das Netzteil ab.",
+        "4. Nimm den Boden ab und **trenne zuerst den Akkustecker**, mit einem Werkzeug aus Kunststoff.",
+        "5. **Verschraubt:** Löse die Schrauben und hebe den Akku heraus. **Eingeklebt:** Gib ein paar Tropfen Kleberentferner unter jede Zelle, warte 2 bis 3 Minuten und schiebe eine Kunststoffkarte darunter. Trage eine Schutzbrille, lüfte und halte Flammen fern. Nimm nie Metall und biege die Zellen nicht.",
+        "6. Entferne den alten Kleber, lass alles trocknen, setze den neuen Akku ein und schließe ihn zuletzt an.",
+        "7. Schließe den Mac, lade ihn auf 100 % und lass ihn noch 2 Stunden am Netzteil. Nutze ihn dann normal, bis er fast leer ist.",
+        "8. Bring den alten Akku zu einer Sammelstelle für Batterien. Er gehört nicht in den Hausmüll."
+      ]
+    },
+    {
+      "id": "battery-ok",
+      "url": {
+        "en": "https://support.apple.com/102888",
+        "de": "https://support.apple.com/102888"
+      },
+      "models": "MacBook\\w*\\d+,\\d",
+      "battery": "ok",
+      "match": [
+        "\\bbattery\\b[^.\\n]{0,60}\\b(?:drain\\w*|dies?|died|dying|falls?|falling|drops?|dropping|empty|fast|quick\\w*|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,8}(?:last|hold|charg)\\w*|poor|bad|terrible|short|worse|worn|swollen|only lasts?)\\b",
+        "\\b(?:drain\\w*|poor|bad|terrible|short|worse|low|replace|swollen)\\b[^.\\n]{0,20}\\bbattery\\b",
+        "\\bakku\\w*\\b[^.\\n]{0,60}\\b(?:leer|schnell|schlecht|hält|kurz|entlädt|verschlissen|aufgebläht|tauschen|austauschen|wechseln)\\b",
+        "\\b(?:akkulaufzeit|akkuverbrauch)\\b"
+      ],
+      "unless": [
+        "\\b(?:mouse|keyboard|trackpad|airpods?|headphones?|iphone|ipad|watch|ups|cmos|pram|bios|maus|tastatur)(?:['’]?s)?\\b[^.\\n]{0,20}\\b(?:batter(?:y|ies)|akku)",
+        "\\bdead battery event\\b",
+        "\\bat \\d+ ?% battery\\b"
+      ],
+      "title": {
+        "en": "Your battery isn't worn out by its cycle count",
+        "de": "Dein Akku ist nach den Ladezyklen nicht verschlissen"
+      },
+      "en": [
+        "{why}",
+        "",
+        "So it doesn't need to be replaced because of that. Check what empties it:",
+        "",
+        "- **You installed or updated macOS recently:** Spotlight and Photos work in the background for a day or two. Leave your Mac plugged in overnight.",
+        "- **Something uses the processor:** open **Activity Monitor → Energy** and quit what's at the top.",
+        "- **No root patches:** without graphics drivers, the processor works much harder. Check **macOS Configuration → Root Patching**. T2 Macs don't need them.",
+        "- **Your Mac is always warm:** clean the fans.",
+        "- Turn the display brightness down, and turn off **Wake for network access** in the battery settings.",
+        "",
+        "Batteries also age without being used. If **Condition** in **System Information → Power** doesn't say \"Normal\", or your Mac switches off with charge left, have it replaced anyway."
+      ],
+      "de": [
+        "{why}",
+        "",
+        "Deshalb muss er also nicht getauscht werden. Prüfe, was ihn leert:",
+        "",
+        "- **Du hast macOS vor Kurzem installiert oder aktualisiert:** Spotlight und Fotos arbeiten ein bis zwei Tage im Hintergrund. Lass deinen Mac über Nacht am Netzteil.",
+        "- **Etwas beansprucht den Prozessor:** Öffne **Aktivitätsanzeige → Energie** und beende, was ganz oben steht.",
+        "- **Keine Root-Patches:** Ohne Grafiktreiber muss der Prozessor viel mehr arbeiten. Prüfe **macOS Configuration → Root Patching**. T2-Macs brauchen sie nicht.",
+        "- **Dein Mac ist ständig warm:** Reinige die Lüfter.",
+        "- Stelle die Displayhelligkeit niedriger und schalte in den Batterie-Einstellungen **Ruhezustand bei Netzwerkzugriff beenden** aus.",
+        "",
+        "Akkus altern auch, ohne benutzt zu werden. Falls unter **Systeminformationen → Stromversorgung** beim **Zustand** nicht „Normal“ steht oder dein Mac sich trotz Restladung ausschaltet, lass ihn trotzdem tauschen."
+      ]
+    },
+    {
+      "id": "speakers",
+      "match": [
+        "\\b(?:built[ -]?in |internal |mac(?:book)?['’]?s? )?(?:speakers?)\\b[^.\\n]{0,60}\\b(?:crackl\\w*|crack\\w*|distort\\w*|buzz\\w*|rattl\\w*|pop(?:s|ping)|static|blown|broken|damaged|dead|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}work\\w*|muffled|scratch\\w*|no sound|silent|quiet)\\b",
+        "\\b(?:crackl\\w*|distort\\w*|buzz\\w*|rattl\\w*|popping|blown|broken|dead|replace|no (?:sound|audio)|damaged)\\b[^.\\n]{0,40}\\bspeakers?\\b",
+        "\\b(?:no|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:have|get|hear)[^.\\n]{0,8}) (?:sound|audio)\\b(?! (?:card|interface|issue|problem))",
+        "\\b(?:sound|audio)\\b (?:is |does |has )?(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|gone|missing|crackl\\w*|distort\\w*|broken)\\b",
+        "\\blautsprecher\\b[^.\\n]{0,60}\\b(?:knist\\w*|knack\\w*|kratz\\w*|brumm\\w*|verzerr\\w*|kaputt|defekt|kein ton|geh\\w* nicht|funktionier\\w* nicht|tauschen|austauschen|wechseln)\\b",
+        "\\bkein(?:en)? ton\\b"
+      ],
+      "unless": [
+        "\\b(?:bluetooth|external|usb|hdmi|displayport|airplay|homepod|externe\\w*) (?:speakers?|lautsprecher|audio|sound)\\b|\\b(?:over|through|via|über) (?:hdmi|bluetooth|displayport|airplay|usb)\\b|\\bboot ?camp|\\bwindows 1[01]"
+      ],
+      "title": {
+        "en": "Problems with the speakers",
+        "de": "Probleme mit den Lautsprechern"
+      },
+      "en": [
+        "**1. Check that it's really the speakers**",
+        "",
+        "- **No sound at all:** open **System Settings → Sound → Output** and choose the built-in speakers. On Tahoe, many Macs without a T2 chip also need the root patches for sound. Install them again after every macOS update (**macOS Configuration → Root Patching**).",
+        "- **Sound is fine with headphones but crackles, buzzes or is missing on one side from the speakers, at any volume and in every app:** a speaker is probably broken. You can also run [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), but it doesn't always notice this.",
+        "- **Headphones crackle too:** it's software or the audio chip, and new speakers don't help. Quit audio apps, update BridgePatcher, and [reset NVRAM](https://support.apple.com/102603).",
+        "- **A red light in the headphone jack or \"Headphones\" as the output with nothing plugged in:** plug headphones in and out a few times.",
+        "",
+        "**2. Clean them**",
+        "",
+        "Brush the speaker grilles with a soft, dry brush. Don't use liquids or strong compressed air. Keep the volume low, because loud sound damages a torn speaker further.",
+        "",
+        "**3. Replace them**",
+        "",
+        "If you don't want to open your Mac, use external speakers. Otherwise:",
+        "",
+        "1. Find \"Speaker Replacement\" for your exact model on [iFixit](https://www.ifixit.com/Device/Mac). In some MacBooks, you have to take out the battery or the logic board to reach them. Then a repair shop is the better choice.",
+        "2. Get speakers for that model. Replace both sides if you can, so that they sound the same.",
+        "3. Shut down, unplug everything, open the Mac and **disconnect the battery** first. Stop if it's swollen.",
+        "4. Lift the speaker connector with a plastic tool, remove the screws and take the speaker out. If it's glued, loosen it slowly with a plastic card and keep away from the battery.",
+        "5. Move the rubber mounts over, put the new speaker in and connect it. A missing mount makes it buzz.",
+        "6. Connect the battery and test the sound **before** you screw everything shut.",
+        "",
+        "**iMac:** leave this to a repair shop. From 2012, the display is glued on, and the power supply can give you a dangerous shock even when it's unplugged."
+      ],
+      "de": [
+        "**1. Prüfe, ob es wirklich an den Lautsprechern liegt**",
+        "",
+        "- **Gar kein Ton:** Öffne **Systemeinstellungen → Ton → Ausgabe** und wähle die eingebauten Lautsprecher. Unter Tahoe brauchen viele Macs ohne T2-Chip für den Ton auch die Root-Patches. Installiere sie nach jedem macOS-Update noch einmal (**macOS Configuration → Root Patching**).",
+        "- **Mit Kopfhörern ist der Ton in Ordnung, aber die Lautsprecher knistern, brummen oder eine Seite fehlt, bei jeder Lautstärke und in jeder App:** Wahrscheinlich ist ein Lautsprecher defekt. Du kannst auch die [Apple-Diagnose](https://support.apple.com/102550) starten (beim Einschalten <kbd>D</kbd> halten), aber sie erkennt das nicht immer.",
+        "- **Kopfhörer knistern auch:** Es liegt an der Software oder am Audiochip, und neue Lautsprecher helfen nicht. Beende Audio-Apps, aktualisiere BridgePatcher und [setze den NVRAM zurück](https://support.apple.com/102603).",
+        "- **Rotes Licht in der Kopfhörerbuchse oder „Kopfhörer“ als Ausgabe, obwohl nichts eingesteckt ist:** Stecke Kopfhörer ein paarmal ein und aus.",
+        "",
+        "**2. Reinige sie**",
+        "",
+        "Bürste die Lautsprechergitter mit einer weichen, trockenen Bürste ab. Nimm keine Flüssigkeit und keine starke Druckluft. Halte die Lautstärke niedrig, denn lauter Ton beschädigt einen gerissenen Lautsprecher weiter.",
+        "",
+        "**3. Tausche sie**",
+        "",
+        "Falls du deinen Mac nicht öffnen möchtest, nimm externe Lautsprecher. Sonst:",
+        "",
+        "1. Such auf [iFixit](https://www.ifixit.com/Device/Mac) „Speaker Replacement“ für dein genaues Modell. Bei manchen MacBooks musst du dafür den Akku oder das Logic Board ausbauen. Dann ist eine Werkstatt die bessere Wahl.",
+        "2. Besorge Lautsprecher für dieses Modell. Tausche möglichst beide Seiten, damit sie gleich klingen.",
+        "3. Schalte den Mac aus, ziehe alle Kabel ab, öffne ihn und **trenne zuerst den Akku**. Hör auf, falls er aufgebläht ist.",
+        "4. Hebe den Stecker des Lautsprechers mit einem Kunststoffwerkzeug ab, löse die Schrauben und nimm den Lautsprecher heraus. Falls er geklebt ist, löse ihn langsam mit einer Kunststoffkarte und bleib vom Akku weg.",
+        "5. Setze die Gummilager um, baue den neuen Lautsprecher ein und schließe ihn an. Ohne ein Lager brummt er.",
+        "6. Schließe den Akku an und teste den Ton, **bevor** du alles zuschraubst.",
+        "",
+        "**iMac:** Überlass das einer Werkstatt. Ab 2012 ist das Display verklebt, und das Netzteil kann dir auch ohne Stecker einen gefährlichen Stromschlag geben."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "en": [
+            "**1. Check that it's really the speakers**",
+            "",
+            "- **No sound at all:** open **System Settings → Sound → Output** and choose the built-in speakers. Then update BridgePatcher, install OpenCore again and restart.",
+            "- **Sound is fine with headphones but crackles, buzzes or is missing on one side from the speakers, at any volume and in every app:** a speaker is probably broken. You can also run [Apple Diagnostics](https://support.apple.com/102550) (hold <kbd>D</kbd> at power-on), but it doesn't always notice this.",
+            "- **Headphones crackle too:** it's software or the audio chip, and new speakers don't help. Quit audio apps, update BridgePatcher, and [reset NVRAM](https://support.apple.com/102603).",
+            "- **A red light in the headphone jack or \"Headphones\" as the output with nothing plugged in:** plug headphones in and out a few times.",
+            "",
+            "**2. Clean them**",
+            "",
+            "Brush the speaker grilles with a soft, dry brush. Don't use liquids or strong compressed air. Keep the volume low, because loud sound damages a torn speaker further.",
+            "",
+            "**3. Replace them**",
+            "",
+            "If you don't want to open your Mac, use external speakers. Otherwise:",
+            "",
+            "1. Find \"Speaker Replacement\" for your exact model on [iFixit](https://www.ifixit.com/Device/Mac). In some MacBooks, you have to take out the battery or the logic board to reach them. Then a repair shop is the better choice.",
+            "2. Get speakers for that model. Replace both sides if you can, so that they sound the same.",
+            "3. Shut down, unplug everything, open the Mac and **disconnect the battery** first. Stop if it's swollen.",
+            "4. Lift the speaker connector with a plastic tool, remove the screws and take the speaker out. If it's glued, loosen it slowly with a plastic card and keep away from the battery.",
+            "5. Move the rubber mounts over, put the new speaker in and connect it. A missing mount makes it buzz.",
+            "6. Connect the battery and test the sound **before** you screw everything shut.",
+            "",
+            "**iMac:** leave this to a repair shop. From 2012, the display is glued on, and the power supply can give you a dangerous shock even when it's unplugged."
+          ],
+          "de": [
+            "**1. Prüfe, ob es wirklich an den Lautsprechern liegt**",
+            "",
+            "- **Gar kein Ton:** Öffne **Systemeinstellungen → Ton → Ausgabe** und wähle die eingebauten Lautsprecher. Aktualisiere dann BridgePatcher, installiere OpenCore noch einmal und starte neu.",
+            "- **Mit Kopfhörern ist der Ton in Ordnung, aber die Lautsprecher knistern, brummen oder eine Seite fehlt, bei jeder Lautstärke und in jeder App:** Wahrscheinlich ist ein Lautsprecher defekt. Du kannst auch die [Apple-Diagnose](https://support.apple.com/102550) starten (beim Einschalten <kbd>D</kbd> halten), aber sie erkennt das nicht immer.",
+            "- **Kopfhörer knistern auch:** Es liegt an der Software oder am Audiochip, und neue Lautsprecher helfen nicht. Beende Audio-Apps, aktualisiere BridgePatcher und [setze den NVRAM zurück](https://support.apple.com/102603).",
+            "- **Rotes Licht in der Kopfhörerbuchse oder „Kopfhörer“ als Ausgabe, obwohl nichts eingesteckt ist:** Stecke Kopfhörer ein paarmal ein und aus.",
+            "",
+            "**2. Reinige sie**",
+            "",
+            "Bürste die Lautsprechergitter mit einer weichen, trockenen Bürste ab. Nimm keine Flüssigkeit und keine starke Druckluft. Halte die Lautstärke niedrig, denn lauter Ton beschädigt einen gerissenen Lautsprecher weiter.",
+            "",
+            "**3. Tausche sie**",
+            "",
+            "Falls du deinen Mac nicht öffnen möchtest, nimm externe Lautsprecher. Sonst:",
+            "",
+            "1. Such auf [iFixit](https://www.ifixit.com/Device/Mac) „Speaker Replacement“ für dein genaues Modell. Bei manchen MacBooks musst du dafür den Akku oder das Logic Board ausbauen. Dann ist eine Werkstatt die bessere Wahl.",
+            "2. Besorge Lautsprecher für dieses Modell. Tausche möglichst beide Seiten, damit sie gleich klingen.",
+            "3. Schalte den Mac aus, ziehe alle Kabel ab, öffne ihn und **trenne zuerst den Akku**. Hör auf, falls er aufgebläht ist.",
+            "4. Hebe den Stecker des Lautsprechers mit einem Kunststoffwerkzeug ab, löse die Schrauben und nimm den Lautsprecher heraus. Falls er geklebt ist, löse ihn langsam mit einer Kunststoffkarte und bleib vom Akku weg.",
+            "5. Setze die Gummilager um, baue den neuen Lautsprecher ein und schließe ihn an. Ohne ein Lager brummt er.",
+            "6. Schließe den Akku an und teste den Ton, **bevor** du alles zuschraubst.",
+            "",
+            "**iMac:** Überlass das einer Werkstatt. Ab 2012 ist das Display verklebt, und das Netzteil kann dir auch ohne Stecker einen gefährlichen Stromschlag geben."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "app-requirements",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#application-requirements",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#anforderungen-der-app"
+      },
+      "faq": true,
+      "match": [
+        "\\b(?:what|which|minimum|requirements?)\\b[^.\\n?]{0,40}\\b(?:run|open|use|require\\w*)\\b[^.\\n?]{0,25}\\bbridgepatcher\\b(?! (?:on|to))",
+        "\\bbridgepatcher\\b[^.\\n?]{0,30}\\brequirements?\\b",
+        "\\b(?:which|what) macos\\b[^.\\n?]{0,30}\\b(?:need|required)\\b[^.\\n?]{0,30}\\b(?:app|bridgepatcher)\\b",
+        "\\banforderungen\\b[^.\\n?]{0,30}\\b(?:app|bridgepatcher)\\b"
+      ],
+      "title": {
+        "en": "What the app needs",
+        "de": "Was die App braucht"
+      },
+      "en": [
+        "BridgePatcher runs on **OS X 10.13.6 and newer**. To create a Tahoe installer, you need **Catalina (10.15)** or newer."
+      ],
+      "de": [
+        "BridgePatcher läuft ab **macOS 10.13.6**. Um ein Tahoe-Installationsprogramm zu erstellen, brauchst du **Catalina (10.15)** oder neuer."
+      ]
+    },
+    {
+      "id": "up-to-date",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#how-do-i-make-sure-i-m-all-up-to-date",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#wie-stelle-ich-sicher-dass-alles-auf-dem-neuesten-stand-ist"
+      },
+      "faq": true,
+      "match": [
+        "\\bhow\\b[^.\\n?]{0,30}\\b(?:update|upgrade)\\b[^.\\n?]{0,15}\\b(?:bridgepatcher|the patcher|opencore|the app)\\b",
+        "\\bwie\\b[^.\\n?]{0,30}\\b(?:bridgepatcher|opencore|den patcher|die app)\\b[^.\\n?]{0,20}\\b(?:aktualisier\\w*|update\\w*)\\b",
+        "\\b(?:rebuild|reinstall|install) opencore\\b[^.\\n?]{0,40}\\bafter\\b[^.\\n?]{0,20}\\bupdat\\w*"
+      ],
+      "title": {
+        "en": "Keep BridgePatcher up to date",
+        "de": "BridgePatcher aktuell halten"
+      },
+      "en": [
+        "1. Install the [latest version](https://github.com/bridgepatcher/BridgePatcher/releases/latest) of the app.",
+        "2. Click **OpenCore → Install OpenCore** and choose your internal disk.",
+        "3. Install the root patches again under **macOS Configuration → Root Patching**, if your Mac needs them.",
+        "4. Restart."
+      ],
+      "de": [
+        "1. Installiere die [neueste Version](https://github.com/bridgepatcher/BridgePatcher/releases/latest) der App.",
+        "2. Klicke auf **OpenCore → Install OpenCore** und wähle dein internes Laufwerk.",
+        "3. Installiere die Root-Patches unter **macOS Configuration → Root Patching** noch einmal, falls dein Mac sie braucht.",
+        "4. Starte neu."
+      ]
+    },
+    {
+      "id": "settings-file",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#where-are-the-gui-settings-saved",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#wo-werden-die-einstellungen-der-oberflache-gespeichert"
+      },
+      "faq": true,
+      "match": [
+        "\\bwhere\\b[^.\\n?]{0,30}\\bsettings\\b[^.\\n?]{0,20}\\b(?:saved|stored|kept|file)\\b",
+        "\\b(?:reset|delete|clear)\\b[^.\\n?]{0,20}\\bbridgepatcher['’]?s? (?:settings|preferences)\\b",
+        "\\bwo\\b[^.\\n?]{0,30}\\beinstellungen\\b[^.\\n?]{0,20}\\bgespeichert\\b"
+      ],
+      "title": {
+        "en": "Where BridgePatcher saves its settings",
+        "de": "Wo BridgePatcher die Einstellungen speichert"
+      },
+      "en": [
+        "They're in `/Users/Shared/.com.bridgepatcher.bridgepatcher.plist`. Quit the app and delete this file to reset them.",
+        "",
+        "Changed OpenCore settings only take effect after you click **Install OpenCore** and restart."
+      ],
+      "de": [
+        "Sie liegen in `/Users/Shared/.com.bridgepatcher.bridgepatcher.plist`. Beende die App und lösche diese Datei, um sie zurückzusetzen.",
+        "",
+        "Geänderte OpenCore-Einstellungen wirken erst, wenn du auf **Install OpenCore** klickst und neu startest."
+      ]
+    },
+    {
+      "id": "usb-other-mac",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#can-i-use-the-same-usb-install-media-as-a-universal-installer",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#kann-ich-denselben-usb-installationsstick-als-universellen-installer-verwenden"
+      },
+      "faq": true,
+      "match": [
+        "\\b(?:same|one) (?:usb|installer|stick|flash drive)\\b[^.\\n?]{0,50}\\b(?:other|another|multiple|different|several|two|both)\\b[^.\\n?]{0,10}\\bmacs?\\b",
+        "\\b(?:for|on) (?:another|a different|my other) mac\\b",
+        "\\b(?:für|auf) (?:einen? )?anderen? mac\\b"
+      ],
+      "title": {
+        "en": "Use the USB drive for another Mac",
+        "de": "Den USB-Stick für einen anderen Mac nutzen"
+      },
+      "en": [
+        "The macOS installer on it works for every supported Mac, but **OpenCore is made for one model**.",
+        "",
+        "1. In BridgePatcher's main window, choose the other Mac under **Model**.",
+        "2. Click **Install OpenCore** and choose the USB drive.",
+        "3. After installing macOS, open BridgePatcher on that Mac and install OpenCore again there, so it fits its hardware."
+      ],
+      "de": [
+        "Das macOS-Installationsprogramm darauf geht für jeden unterstützten Mac, aber **OpenCore wird für ein bestimmtes Modell gebaut**.",
+        "",
+        "1. Wähle im Hauptfenster von BridgePatcher unter **Model** den anderen Mac.",
+        "2. Klicke auf **Install OpenCore** und wähle den USB-Stick.",
+        "3. Öffne nach der Installation BridgePatcher auf diesem Mac und installiere OpenCore dort noch einmal, damit es zu seiner Hardware passt."
+      ]
+    },
+    {
+      "id": "ota-updates",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#can-i-use-ota-updates",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#kann-ich-ota-updates-nutzen"
+      },
+      "faq": true,
+      "match": [
+        "\\b(?:can|should|is|does|do|safe|kann|soll|geht|gehen)\\b[^.\\n?]{0,40}\\bota\\b",
+        "\\b(?:can i|safe to|should i|is it (?:ok|okay|safe))\\b[^.\\n?]{0,30}\\b(?:update|install)\\b[^.\\n?]{0,40}\\b(?:software update|system settings|over the air|normally)\\b",
+        "\\bkann ich\\b[^.\\n?]{0,40}\\b(?:softwareupdate|systemeinstellungen)\\b[^.\\n?]{0,30}\\b(?:aktualisier\\w*|update\\w*|installier\\w*)\\b"
+      ],
+      "title": {
+        "en": "Updating through Software Update",
+        "de": "Über Softwareupdate aktualisieren"
+      },
+      "en": [
+        "Yes, for normal updates. It's good to wait a few days, in case an update breaks the patches. For a new major version, use a USB installer.",
+        "",
+        "Your Mac needs the root patches again after every update, unless it's a T2 Mac. If you can, use Ethernet, because Wi-Fi may be missing until then."
+      ],
+      "de": [
+        "Ja, bei normalen Updates. Warte am besten ein paar Tage, falls ein Update die Patches kaputt macht. Für eine neue Hauptversion nimm einen USB-Installer.",
+        "",
+        "Nach jedem Update braucht dein Mac die Root-Patches noch einmal, außer es ist ein T2-Mac. Nimm möglichst Ethernet, denn WLAN fehlt bis dahin vielleicht."
+      ]
+    },
+    {
+      "id": "automatic-updates",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#can-i-use-automatic-updates",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#kann-ich-automatische-updates-nutzen"
+      },
+      "faq": true,
+      "match": [
+        "\\bautomatic (?:macos )?updates?\\b",
+        "\\b(?:turn off|disable|stop)\\b[^.\\n?]{0,20}\\b(?:macos )?(?:auto[ -]?)?updates\\b",
+        "\\bautomatische(?:n)? updates?\\b"
+      ],
+      "title": {
+        "en": "Automatic updates",
+        "de": "Automatische Updates"
+      },
+      "en": [
+        "Turn them off, including the download. macOS already changes your system while it downloads, and that can break it.",
+        "",
+        "**Ventura and newer:** **System Settings → General → Software Update → ⓘ**, and turn off **Download new updates when available**.",
+        "",
+        "**Big Sur and Monterey:** **System Preferences → Software Update → Advanced**.",
+        "",
+        "Sequoia and newer can turn them on again after an update, so check it each time. You can still install updates yourself."
+      ],
+      "de": [
+        "Schalte sie aus, auch das Laden. macOS verändert dein System schon beim Laden, und das kann es kaputt machen.",
+        "",
+        "**Ab Ventura:** **Systemeinstellungen → Allgemein → Softwareupdate → ⓘ**, dann **Neue Updates laden, wenn verfügbar** ausschalten.",
+        "",
+        "**Big Sur und Monterey:** **Systemeinstellungen → Softwareupdate → Weitere Optionen**.",
+        "",
+        "Ab Sequoia können sie nach einem Update wieder eingeschaltet sein. Prüfe das jedes Mal. Du kannst Updates weiterhin selbst installieren."
+      ]
+    },
+    {
+      "id": "large-updates",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#why-are-macos-updates-so-large",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#warum-sind-macos-updates-so-gro%C3%9F"
+      },
+      "faq": true,
+      "match": [
+        "\\bupdates?\\b[^.\\n?]{0,30}\\b(?:so|very|that) (?:large|big|huge)\\b",
+        "\\b(?:1\\d|[89]) ?gb\\b[^.\\n?]{0,20}\\bupdate\\b",
+        "\\bupdates?\\b[^.\\n?]{0,30}\\bso groß\\b"
+      ],
+      "title": {
+        "en": "Why updates are so large",
+        "de": "Warum Updates so groß sind"
+      },
+      "en": [
+        "Root patches change the system volume, so macOS thinks it's damaged and downloads the **whole system** for every update. That's normal. It also removes the root patches, so you have to install them again."
+      ],
+      "de": [
+        "Root-Patches verändern das Systemvolume. macOS hält es deshalb für beschädigt und lädt bei jedem Update das **ganze System**. Das ist normal. Dabei verschwinden auch die Root-Patches, du musst sie also neu installieren."
+      ]
+    },
+    {
+      "id": "betas",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#can-i-update-to-macos-betas",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#kann-ich-auf-macos-betas-aktualisieren"
+      },
+      "faq": true,
+      "match": [
+        "\\b(?:macos|tahoe|developer|public) (?:\\d[\\d.]* )?betas?\\b[^.\\n?]{0,40}\\b(?:support\\w*|work\\w*|install|safe|ok|unterstütz\\w*|installier\\w*)\\b",
+        "\\b(?:can i|kann ich|should i|safe to)\\b[^.\\n?]{0,40}\\b(?:macos|tahoe|developer|public) (?:\\d[\\d.]* )?betas?\\b"
+      ],
+      "title": {
+        "en": "macOS betas",
+        "de": "macOS-Betas"
+      },
+      "en": [
+        "BridgePatcher doesn't support macOS betas, and we don't help with problems on them. The patches are made while a beta is out, so older versions of the app can break your system.",
+        "",
+        "Only install one if you can erase the Mac and start again."
+      ],
+      "de": [
+        "BridgePatcher unterstützt keine macOS-Betas, und bei Problemen damit helfen wir nicht. Die Patches entstehen erst während einer Beta, und ältere Versionen der App können dein System kaputt machen.",
+        "",
+        "Installiere eine nur, wenn du den Mac notfalls löschen und neu anfangen kannst."
+      ]
+    },
+    {
+      "id": "slow",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#why-is-my-system-slow",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#warum-ist-mein-system-langsam"
+      },
+      "match": [
+        "\\b(?:mac\\w*|macbook\\w*(?: (?:pro|air))?|imac|mac ?mini|system|computer|tahoe|sequoia|sonoma|ventura|monterey|macos|everything|it)\\b(?: \\w+)? (?:is|are|runs?|running|feels|got|became|has become|getting) (?:\\w+ )?(?:slow|slower|laggy|sluggish)\\b",
+        "\\b(?:very|really|extremely|so|super) (?:slow|laggy|sluggish)\\b",
+        "\\b(?:mac\\w*|imac|system|rechner|tahoe|sequoia|sonoma|macos|alles)\\b[^.\\n]{0,20}\\b(?:langsam|ruckelt|träge)\\b",
+        "\\bno (?:graphics|gpu|metal) acceleration\\b",
+        "\\bkeine (?:grafik|gpu)-?beschleunigung\\b"
+      ],
+      "unless": [
+        "\\b(?:download\\w*|internet|wi-?fi|wlan|usb|boot\\w* (?:is|very)|website|connection)\\b[^.\\n]{0,20}\\b(?:slow|langsam)\\b"
+      ],
+      "title": {
+        "en": "Your Mac is slow",
+        "de": "Dein Mac ist langsam"
+      },
+      "en": [
+        "- **No transparency in the Dock and menu bar:** the graphics drivers are missing. Install the root patches under **macOS Configuration → Root Patching** and restart. You have to do that after every macOS update.",
+        "- **You just installed macOS:** Spotlight is indexing your disk. Leave the Mac on for a few hours. In **Activity Monitor**, it shows up as `mds_stores`.",
+        "- **`kernel_task` uses a lot of the processor:** your Mac is too hot, or a MacBook's battery is worn or missing.",
+        "- **Your Mac has a hard drive (HDD) or Fusion Drive:** newer macOS versions need an SSD to be fast. **System Information → Storage → Medium Type** says **Rotational** for a hard drive. Replacing it helps the most."
+      ],
+      "de": [
+        "- **Keine Transparenz im Dock und in der Menüleiste:** Die Grafiktreiber fehlen. Installiere die Root-Patches unter **macOS Configuration → Root Patching** und starte neu. Das ist nach jedem macOS-Update nötig.",
+        "- **Du hast macOS gerade installiert:** Spotlight indiziert dein Laufwerk. Lass den Mac ein paar Stunden an. In der **Aktivitätsanzeige** siehst du es als `mds_stores`.",
+        "- **`kernel_task` beansprucht den Prozessor stark:** Dein Mac ist zu heiß, oder der Akku eines MacBooks ist verschlissen oder fehlt.",
+        "- **Dein Mac hat eine Festplatte (HDD) oder ein Fusion Drive:** Neuere macOS-Versionen brauchen für gutes Tempo eine SSD. Unter **Systeminformationen → Speicher → Medientyp** steht bei einer Festplatte **Rotierend**. Sie zu tauschen hilft am meisten."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "en": [
+            "- **It was fast before, or the Dock has no transparency:** update BridgePatcher, install OpenCore again and restart. T2 Macs don't get root patches.",
+            "- **You just installed macOS:** Spotlight is indexing your disk. Leave the Mac on for a few hours. In **Activity Monitor**, it shows up as `mds_stores`.",
+            "- **`kernel_task` uses a lot of the processor:** your Mac is too hot, or a MacBook's battery is worn or missing."
+          ],
+          "de": [
+            "- **Vorher war er schnell, oder dem Dock fehlt die Transparenz:** Aktualisiere BridgePatcher, installiere OpenCore noch einmal und starte neu. T2-Macs bekommen keine Root-Patches.",
+            "- **Du hast macOS gerade installiert:** Spotlight indiziert dein Laufwerk. Lass den Mac ein paar Stunden an. In der **Aktivitätsanzeige** siehst du es als `mds_stores`.",
+            "- **`kernel_task` beansprucht den Prozessor stark:** Dein Mac ist zu heiß, oder der Akku eines MacBooks ist verschlissen oder fehlt."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "illegal-instruction",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#applications-crashing-with-illegal-instruction",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#apps-sturzen-mit-%E2%80%9Eillegal-instruction-ab"
+      },
+      "match": [
+        "\\billegal[ _-]?instruction\\b",
+        "\\bEXC_BAD_INSTRUCTION\\b",
+        "\\bSIGILL\\b"
+      ],
+      "title": {
+        "en": "Apps crash with \"illegal instruction\"",
+        "de": "Apps stürzen mit „illegal instruction“ ab"
+      },
+      "en": [
+        "The app needs processor instructions that your Mac doesn't have, usually **AVX** (missing before 2011) or **AVX2** (missing before about 2013). BridgePatcher can't add them.",
+        "",
+        "Use an older version of the app, or another one."
+      ],
+      "de": [
+        "Die App braucht Prozessorbefehle, die dein Mac nicht hat, meistens **AVX** (fehlt vor 2011) oder **AVX2** (fehlt etwa vor 2013). BridgePatcher kann sie nicht nachrüsten.",
+        "",
+        "Nimm eine ältere Version der App oder eine andere."
+      ]
+    },
+    {
+      "id": "metal",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#what-is-metal-and-non-metal",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#was-bedeutet-metal-und-nicht-metal"
+      },
+      "faq": true,
+      "match": [
+        "\\bwhat(?:['’]?s| is| are| does)\\b[^.\\n?]{0,25}\\b(?:non-?)?metal\\b",
+        "\\b(?:does|is) my mac\\b[^.\\n?]{0,25}\\bmetal\\b",
+        "\\bwas (?:ist|bedeutet|heißt)\\b[^.\\n?]{0,25}\\bmetal\\b"
+      ],
+      "title": {
+        "en": "Metal and non-Metal",
+        "de": "Metal und Nicht-Metal"
+      },
+      "en": [
+        "Metal is Apple's graphics technology, and macOS needs it since Mojave. Macs with a graphics chip that doesn't support it, mostly those from **before 2012**, are called non-Metal. BridgePatcher gets them running with older drivers, but some things look wrong or don't work, for example Maps and newer versions of iMovie and Pages."
+      ],
+      "de": [
+        "Metal ist Apples Grafiktechnik, und macOS braucht sie seit Mojave. Macs, deren Grafikchip das nicht unterstützt, meist die von **vor 2012**, heißen Nicht-Metal. BridgePatcher bringt sie mit älteren Treibern zum Laufen, aber manches sieht falsch aus oder geht nicht, zum Beispiel Karten und neuere Versionen von iMovie und Pages."
+      ]
+    },
+    {
+      "id": "featureunlock",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#what-are-featureunlock-and-mediaanalysisd",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#was-sind-featureunlock-und-mediaanalysisd"
+      },
+      "faq": true,
+      "match": [
+        "\\bwhat\\b[^.\\n?]{0,25}\\b(?:featureunlock|mediaanalysisd)\\b",
+        "\\bwas (?:ist|sind|macht)\\b[^.\\n?]{0,25}\\b(?:featureunlock|mediaanalysisd)\\b",
+        "\\bhow\\b[^.\\n?]{0,30}\\bfeatureunlock\\b"
+      ],
+      "title": {
+        "en": "FeatureUnlock and mediaanalysisd",
+        "de": "FeatureUnlock und mediaanalysisd"
+      },
+      "en": [
+        "- **FeatureUnlock** turns on features that Apple blocks on older Macs, such as Sidecar and AirPlay to Mac. You find it under **OpenCore → Advanced**. If your Mac isn't stable, turn it off. It doesn't work on T2 Macs.",
+        "- **mediaanalysisd** looks for faces and text in your photos. On some older graphics chips it can make the Mac crash, so you can turn it off under **OpenCore → Extras**.",
+        "",
+        "Click **Install OpenCore** and restart after changing them."
+      ],
+      "de": [
+        "- **FeatureUnlock** schaltet Funktionen frei, die Apple auf älteren Macs sperrt, zum Beispiel Sidecar und AirPlay zum Mac. Du findest es unter **OpenCore → Advanced**. Falls dein Mac nicht stabil läuft, schalte es aus. Auf T2-Macs geht es nicht.",
+        "- **mediaanalysisd** sucht nach Gesichtern und Text in deinen Fotos. Bei manchen älteren Grafikchips kann der Mac dadurch abstürzen. Du kannst es unter **OpenCore → Extras** ausschalten.",
+        "",
+        "Klicke nach einer Änderung auf **Install OpenCore** und starte neu."
+      ]
+    },
+    {
+      "id": "iphone-mirroring",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#why-isn-t-iphone-mirroring-working",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#warum-funktioniert-iphone-synchronisierung-nicht"
+      },
+      "match": [
+        "\\biphone[ -]?mirroring\\b",
+        "\\biphone[ -]?(?:synchronisierung|mirroring|spiegel\\w*)\\b"
+      ],
+      "title": {
+        "en": "iPhone Mirroring",
+        "de": "iPhone-Synchronisierung"
+      },
+      "en": [
+        "It needs a **T2 chip or Apple silicon**, because the Mac has to prove to the iPhone that it's genuine. It can't work on Macs without one, and BridgePatcher can't change that. On T2 Macs that Apple doesn't support anymore, we haven't tested it."
+      ],
+      "de": [
+        "Dafür braucht der Mac einen **T2-Chip oder Apple-Chips**, weil er dem iPhone beweisen muss, dass er echt ist. Auf Macs ohne einen davon geht es nicht, und BridgePatcher kann das nicht ändern. Auf T2-Macs, die Apple nicht mehr unterstützt, haben wir es nicht getestet."
+      ]
+    },
+    {
+      "id": "apple-intelligence",
+      "url": {
+        "en": "https://bridgepatcher.github.io/FAQ.html#where-is-apple-intelligence",
+        "de": "https://bridgepatcher.github.io/de/FAQ.html#wo-ist-apple-intelligence"
+      },
+      "faq": true,
+      "match": [
+        "\\bapple intelligence\\b"
+      ],
+      "title": {
+        "en": "Apple Intelligence",
+        "de": "Apple Intelligence"
+      },
+      "en": [
+        "It only works on Macs with **Apple silicon**, because it needs their Neural Engine. No Intel Mac has it, not even supported ones."
+      ],
+      "de": [
+        "Das geht nur auf Macs mit **Apple-Chips**, weil es deren Neural Engine braucht. Kein Intel-Mac hat es, auch kein unterstützter."
+      ]
+    }
+  ]
+}
