@@ -301,9 +301,10 @@ module.exports = {
     const helpWithWindows = async () => {
       const entry = info.printer && info.printer.model && lookUp(info.printer.brand, info.printer.model);
       if ((entry && entry.no_firmware) || !messages.some(m => NO_WINDOWS_RE.test(lib.ownWords(m)))) return;
-      if (await thread.findMarker(windowsGuide.marker(login), { botOnly: true })) return;
-      const guide = windowsGuide.guide(windows, { version: 'printer', cpu: windowsGuide.cpu(windows, messages.join('\n')), lang });
-      if (await thread.postOnce(windowsGuide.marker(login), [windowsGuide.marker(login), TEXT[lang].install(login), '', ...guide].join('\n'), { botOnly: true })) {
+      const options = { version: 'printer', cpu: windowsGuide.cpu(windows, messages.join('\n')), lang };
+      const windowsMarker = windowsGuide.marker(login, options);
+      const lines = [windowsMarker, TEXT[lang].install(login), '', ...windowsGuide.guide(windows, options)];
+      if (await thread.postOnce(windowsMarker, lines.join('\n'), { botOnly: true })) {
         core.info('Explained how to install Windows');
       }
     };

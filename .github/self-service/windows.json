@@ -4,6 +4,14 @@
     "names": "macbook (?:air|pro)\\b[^\\n]{0,40}\\b20(?:18|19|20)|mac ?mini\\b[^\\n]{0,20}\\b2018|imac\\b(?! ?pro)[^\\n]{0,40}\\b20(?:19|20)|\\bT2\\b",
     "not": "iMac ?Pro(?:1,1)?\\b|(?<!book ?)Mac ?Pro(?:\\d,\\d)?\\b"
   },
+  "no_sse42": {
+    "models": "iMac(?:[4-9]|10),\\d|MacBook[1-7],\\d|MacBookAir[1-3],\\d|MacBookPro(?:[1-5],\\d|7,1)|Macmini[1-4],1|MacPro[1-3],1|Xserve[12],1",
+    "names": "\\bcore ?(?:2|two|duo|solo)\\b|\\b(?:macbook|imac|mac ?mini|mac ?pro|xserve)\\b[^\\n]{0,40}\\b200[6-8]\\b|\\b(?:macbook|mac ?mini)\\b[^\\n]{0,40}\\b2009\\b|\\b(?:macbook(?! ?pro)|mac ?mini)\\b[^\\n]{0,40}\\b2010\\b|\\bmacbook ?pro\\b[^\\n]{0,15}\\b13\\b[^\\n]{0,25}\\b2010\\b|\\bmacbook ?pro\\b[^\\n]{0,20}\\b2010\\b[^\\n]{0,15}\\b13\\b"
+  },
+  "no_boot_camp": {
+    "models": "iMac1[12],\\d|MacBookAir4,\\d|MacBookPro[68],\\d|Macmini5,\\d|MacPro[45],1|Xserve3,1",
+    "names": "\\b(?:macbook|imac|mac ?mini|mac ?pro|xserve)\\b[^\\n]{0,40}\\b20(?:09|10|11)\\b|(?<!book ?)\\bmac ?pro\\b[^\\n]{0,20}\\b2012\\b"
+  },
   "start": {
     "en": [
       "Connect the printer to your Mac with a USB cable. On a MacBook, plug in the charger.",
@@ -23,40 +31,36 @@
   "boot_camp": {
     "en": [
       "Back up your Mac, for example with Time Machine. Installing Windows changes the partitions of your internal disk. If you can, also make a USB drive with OpenCore, so you can still start macOS if something goes wrong.",
-      "{space}",
-      "{iso}",
-      "Open **Boot Camp Assistant** in **Applications → Utilities**, choose the ISO and the size for Windows, and click **Install**. Some older Macs also need an empty USB drive with at least 16 GB, which gets erased. [Apple's instructions](https://support.apple.com/102622) say which ones.",
+      "Make sure that at least 128 GB are free for Windows, because the upgrade to Windows 11 needs more space than Windows 10 alone.",
+      "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO). It's only the first step to Windows 11: Boot Camp is made for Windows 10, and the Windows 11 installer doesn't have the drivers for the keyboard and trackpad of MacBooks.",
+      "Open **Boot Camp Assistant** in **Applications → Utilities**, choose the ISO and the size for Windows, and click **Install**. Some Macs also need an empty USB drive with at least 16 GB, which gets erased. [Apple's instructions](https://support.apple.com/102622) say which ones.",
       "Your Mac restarts into the Windows installer. If it asks where to install Windows, choose only the partition named **BOOTCAMP**. Any other choice can delete macOS.",
       "When Windows has started, the Boot Camp installer opens. Let it finish, because it installs the drivers for your Mac."
     ],
     "de": [
       "Sichere deinen Mac, zum Beispiel mit Time Machine. Die Installation von Windows ändert die Partitionen der internen Festplatte. Installiere OpenCore am besten auch auf einem USB-Stick, damit du macOS noch starten kannst, falls etwas schiefgeht.",
-      "{space}",
-      "{iso}",
-      "Öffne den **Boot Camp-Assistenten** unter **Programme → Dienstprogramme**, wähle das ISO und die Größe für Windows und klicke auf **Installieren**. Manche ältere Macs brauchen zusätzlich einen leeren USB-Stick mit mindestens 16 GB, der dabei gelöscht wird. Welche das sind, steht in [Apples Anleitung](https://support.apple.com/102622).",
+      "Achte darauf, dass mindestens 128 GB für Windows frei sind, denn das Upgrade auf Windows 11 braucht mehr Platz als Windows 10 allein.",
+      "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter. Es ist nur der erste Schritt zu Windows 11: Boot Camp ist für Windows 10 gemacht, und dem Installationsprogramm von Windows 11 fehlen die Treiber für Tastatur und Trackpad von MacBooks.",
+      "Öffne den **Boot Camp-Assistenten** unter **Programme → Dienstprogramme**, wähle das ISO und die Größe für Windows und klicke auf **Installieren**. Manche Macs brauchen zusätzlich einen leeren USB-Stick mit mindestens 16 GB, der dabei gelöscht wird. Welche das sind, steht in [Apples Anleitung](https://support.apple.com/102622).",
       "Der Mac startet das Windows-Installationsprogramm. Falls es fragt, wo Windows installiert werden soll, wähle nur die Partition mit dem Namen **BOOTCAMP**. Jede andere Auswahl kann macOS löschen.",
       "Sobald Windows gestartet ist, öffnet sich das Boot Camp-Installationsprogramm. Lass es durchlaufen, denn es installiert die Treiber für deinen Mac."
     ]
   },
-  "space": {
-    "10": {
-      "en": "Make sure that at least 64 GB are free for Windows. Apple recommends 128 GB.",
-      "de": "Achte darauf, dass mindestens 64 GB für Windows frei sind. Apple empfiehlt 128 GB."
-    },
-    "11": {
-      "en": "Make sure that at least 128 GB are free for Windows, because the upgrade to Windows 11 needs more space than Windows 10 alone.",
-      "de": "Achte darauf, dass mindestens 128 GB für Windows frei sind, denn das Upgrade auf Windows 11 braucht mehr Platz als Windows 10 allein."
-    }
-  },
-  "iso": {
-    "10": {
-      "en": "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO).",
-      "de": "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter."
-    },
-    "11": {
-      "en": "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO). It's only the first step to Windows 11: Boot Camp is made for Windows 10, and the Windows 11 installer doesn't have the drivers for the keyboard and trackpad of MacBooks.",
-      "de": "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter. Es ist nur der erste Schritt zu Windows 11: Boot Camp ist für Windows 10 gemacht, und dem Installationsprogramm von Windows 11 fehlen die Treiber für Tastatur und Trackpad von MacBooks."
-    }
+  "dvd": {
+    "en": [
+      "Back up your Mac, for example with Time Machine. Then use an **empty internal drive of its own** for Windows, and disconnect the drive with macOS until Windows is installed. Putting Windows next to macOS on the same drive is risky on these Macs, and it can delete macOS and OpenCore.",
+      "On any computer, download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO) and burn it to a **dual-layer DVD** (8.5 GB). It doesn't fit on a normal DVD, and these Macs can't start the Windows installer from a USB drive in the mode it needs. If the DVD drive of your Mac is missing or broken, use an external USB one.",
+      "Insert the DVD, restart, and hold <kbd>Option</kbd>. Choose the DVD called **Windows**, not **EFI Boot**.",
+      "Choose **Custom** and the empty drive. If the installer says that it can't use the drive because of its partition style, delete all partitions on it and click **Next**. This erases that drive, so check first that it's the right one.",
+      "When Windows has started, connect to your home network and let **Windows Update** install the drivers. If something is still missing, try Apple's Boot Camp drivers for your model. They were made for older Windows versions, so some of them may refuse to install."
+    ],
+    "de": [
+      "Sichere deinen Mac, zum Beispiel mit Time Machine. Nimm dann eine **eigene leere interne Festplatte** für Windows und trenne die Festplatte mit macOS, bis Windows installiert ist. Windows neben macOS auf derselben Festplatte ist auf diesen Macs riskant und kann macOS und OpenCore löschen.",
+      "Lade auf einem beliebigen Computer das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter und brenne es auf eine **Dual-Layer-DVD** (8,5 GB). Auf eine normale DVD passt es nicht, und diese Macs können das Installationsprogramm in dem nötigen Modus nicht von einem USB-Stick starten. Falls das DVD-Laufwerk fehlt oder defekt ist, nimm ein externes USB-Laufwerk.",
+      "Lege die DVD ein, starte neu und halte <kbd>Option</kbd> gedrückt. Wähle die DVD mit dem Namen **Windows**, nicht **EFI Boot**.",
+      "Wähle **Benutzerdefiniert** und die leere Festplatte. Falls das Installationsprogramm sie wegen des Partitionsstils nicht verwenden kann, lösche alle Partitionen darauf und klicke auf **Weiter**. Das löscht diese Festplatte, prüfe also vorher, ob es die richtige ist.",
+      "Wenn Windows gestartet ist, verbinde dich mit deinem Heimnetzwerk und lass **Windows Update** die Treiber installieren. Falls danach noch etwas fehlt, probiere Apples Boot Camp-Treiber für dein Modell. Sie sind für ältere Windows-Versionen gemacht, manche lassen sich also vielleicht nicht installieren."
+    ]
   },
   "flextpm": {
     "en": [
@@ -124,6 +128,16 @@
       "Ziehe das Netzwerkkabel ab und verbinde Windows 10 nicht mit dem WLAN. Falls das Installationsprogramm nach einem Netzwerk fragt, wähle **Ich habe kein Internet** und dann **Mit eingeschränkter Einrichtung fortfahren**.",
       "Kopiere das ISO in Windows 10 vom USB-Stick auf den Desktop, öffne es mit einem Doppelklick und führe denselben Befehl `setup.exe /product server` wie oben aus. Falls das Installationsprogramm Updates herunterladen will, klicke auf **Ändern, wie Setup Updates herunterlädt** und wähle **Nicht jetzt**.",
       "Verbinde dich mit dem Internet, sobald Windows 11 läuft. FlexTPM kannst du erst dann installieren, weil es Internet braucht."
+    ]
+  },
+  "windows10_updates": {
+    "en": [
+      "**Extended Security Updates (ESU), for home users:** sign up right after the installation under **Settings → Update & Security → Windows Update**. You need a Microsoft account, and depending on your country and settings it's free or costs a fee. The updates end on October 12, 2027.",
+      "**LTSC, only with a proper license:** **Windows 10 IoT Enterprise LTSC 2021** gets updates until January 13, 2032, and **Enterprise LTSC 2019** until January 9, 2029. Don't use **Enterprise LTSC 2021**, because its updates end on January 12, 2027. Microsoft licenses LTSC to companies and device makers, the IoT version only for devices with a fixed purpose, and doesn't sell it to home users. Cheap keys from online shops usually aren't legitimate."
+    ],
+    "de": [
+      "**Erweiterte Sicherheitsupdates (ESU), für Privatnutzer:** Melde dich direkt nach der Installation unter **Einstellungen → Update und Sicherheit → Windows Update** an. Du brauchst ein Microsoft-Konto, und je nach Land und Einstellungen ist es kostenlos oder kostet eine Gebühr. Die Updates enden am 12. Oktober 2027.",
+      "**LTSC, nur mit richtiger Lizenz:** **Windows 10 IoT Enterprise LTSC 2021** bekommt bis zum 13. Januar 2032 Updates, **Enterprise LTSC 2019** bis zum 9. Januar 2029. Nimm nicht **Enterprise LTSC 2021**, denn dort enden die Updates am 12. Januar 2027. Microsoft lizenziert LTSC an Firmen und Gerätehersteller, die IoT-Version nur für Geräte mit festem Zweck, und verkauft es nicht an Privatnutzer. Billige Schlüssel aus Onlineshops sind meistens nicht legitim."
     ]
   }
 }
