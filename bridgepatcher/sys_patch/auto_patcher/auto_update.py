@@ -56,6 +56,11 @@ Flow (bridgepatcher/BridgePatcher#570, with the review's points addressed):
   updated too. If installing it fails afterwards, no restart is offered and the restart
   deadline is removed until OpenCore is installed (tried again at every login).
 
+Separate from both: dropped-Wi-Fi T2 Macs get no root patches, but need Apple's older
+Wi-Fi firmware in /usr/local (support/t2_wifi_firmware.py). If it's missing or damaged,
+update_t2_wifi_firmware() stages it at login, unless turned off in Settings > Software
+updates ("Turn Off Auto Wi-Fi Firmware Updates").
+
 The state file lives in a root-only directory, never in the user-writable settings
 file, because it steers what a root process does at boot.
 
@@ -91,6 +96,7 @@ from ...support  import (
     network_handler,
     notifications,
     system_lock,
+    t2_wifi_firmware,
 )
 from ..patchsets import (
     HardwarePatchsetDetection,
@@ -104,6 +110,13 @@ from .install import InstallAutomaticPatchingServices
 # Global settings keys (Settings > App). Missing means "on": both are opt-out.
 AUTO_ROOT_PATCH_UPDATES_KEY: str = "AutoRootPatchUpdates"
 AUTO_OPENCORE_UPDATES_KEY:   str = "AutoOpenCoreUpdates"
+
+# Same for the Wi-Fi firmware of dropped-Wi-Fi T2 Macs (Settings > Software updates)
+AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY: str = "AutoT2WiFiFirmwareUpdates"
+
+# Remembers for which build the user was already told why the Wi-Fi firmware could
+# not be staged automatically
+AUTO_T2_WIFI_FIRMWARE_SKIP_NOTICE_KEY: str = "AutoT2WiFiFirmwareUpdateSkipNotice"
 
 # Remembers which build last installed OpenCore automatically, so a login before
 # the restart that boots it does not build and install the same OpenCore again
@@ -205,6 +218,13 @@ def auto_opencore_updates_enabled() -> bool:
     Whether OpenCore is updated automatically (Settings > App)
     """
     return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_UPDATES_KEY) is not False
+
+
+def auto_t2_wifi_firmware_updates_enabled() -> bool:
+    """
+    Whether missing T2 Wi-Fi firmware is staged automatically (Settings > Software updates)
+    """
+    return global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
 
 
 def _strip_v(value) -> str:
@@ -797,6 +817,69 @@ class AutomaticUpdates:
 
 
     # ------------------------------------------------------------------
+    # T2 Wi-Fi firmware
+    # ------------------------------------------------------------------
+
+    def update_t2_wifi_firmware(self) -> bool:
+        """
+        Stage Apple's older Wi-Fi firmware on dropped-Wi-Fi T2 Macs if it's missing or damaged
+
+        Prefers a local copy, and only downloads it from Apple (~60 MB) if there is none.
+        stage_firmware() checks every file's SHA-256 before anything is installed.
+
+        Returns:
+            bool: True if the firmware was staged, and is used from the next restart
+        """
+        spec = t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer)
+        if spec is None or self.constants.detected_os < os_data.os_data.tahoe:
+            return False
+        if not auto_t2_wifi_firmware_updates_enabled():
+            logging.info("- Automatic Wi-Fi firmware updates are turned off")
+            return False
+
+        model = spec[0]
+        if t2_wifi_firmware.is_firmware_staged(model):
+            return False
+
+        # Never ask for the password out of nowhere at login. Only checks that the
+        # helper works, with a harmless command from its allowlist.
+        helper = subprocess_wrapper.run_as_root_without_prompt(["/bin/ls", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if helper is None or helper.returncode != 0:
+            self._wifi_firmware_notice("BridgePatcher's privileged helper is not available.")
+            return False
+
+        online = network_handler.NetworkUtilities().verify_network_connection()
+        with system_lock.hold("Automatic Wi-Fi firmware update") as locked:
+            if not locked:
+                return False
+            logging.info("- Wi-Fi firmware is missing or damaged, staging it automatically")
+            try:
+                staged, message = t2_wifi_firmware.stage_firmware(model, self.constants.computer, allow_apple_download=online)
+            except Exception as e:
+                # The auto patcher has more to do after this
+                logging.exception("Stack Trace:")
+                staged, message = False, str(e)
+
+        if staged:
+            logging.info(f"- {message}")
+            return True
+        logging.error(f"- Wi-Fi firmware was not staged: {message}")
+        if online:
+            self._wifi_firmware_notice(message)
+        # Offline: tried again at the next login, so no notice for this
+        return False
+
+
+    def _wifi_firmware_notice(self, reason: str) -> None:
+        self._notice_once(
+            AUTO_T2_WIFI_FIRMWARE_SKIP_NOTICE_KEY,
+            "Wi-Fi Firmware Not Updated",
+            f"BridgePatcher could not install the Wi-Fi firmware for your Mac automatically:\n\n{reason}\n\n"
+            "You can install it with \"Stage T2 Wi-Fi Firmware\" in BridgePatcher.",
+        )
+
+
+    # ------------------------------------------------------------------
     # Root patches: before the first restart
     # ------------------------------------------------------------------
 
@@ -1133,15 +1216,23 @@ class AutomaticUpdates:
             logging.error(f"- Failed to restart: {e}")
 
 
+    def _notice_once(self, key: str, title: str, message: str) -> None:
+        """
+        Show a notice once per build, 'key' remembers for which one
+        """
+        settings = global_settings.GlobalEnviromentSettings()
+        if settings.read_property(key) == self.constants.patcher_version:
+            return
+        settings.write_property(key, self.constants.patcher_version)
+        self._notify(title, message)
+
+
     def _skip_notice(self, reason: str) -> None:
         """
         Tell the user once per build why the root patches were not updated
         """
-        settings = global_settings.GlobalEnviromentSettings()
-        if settings.read_property(AUTO_ROOT_PATCH_SKIP_NOTICE_KEY) == self.constants.patcher_version:
-            return
-        settings.write_property(AUTO_ROOT_PATCH_SKIP_NOTICE_KEY, self.constants.patcher_version)
-        self._notify(
+        self._notice_once(
+            AUTO_ROOT_PATCH_SKIP_NOTICE_KEY,
             "Root Patches Not Updated",
             f"BridgePatcher could not update your root patches automatically:\n\n{reason}\n\n"
             "Your Mac keeps its current root patches. You can update them from BridgePatcher's root patching menu.",
