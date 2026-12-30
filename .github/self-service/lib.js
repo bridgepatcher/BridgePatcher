@@ -105,10 +105,15 @@ function isOlder(a, b) {
 // each language; umlauts and ß count for German.
 const DE_WORDS = /\b(ich|wie|wo|nicht|und|der|die|das|den|dem|ist|mein|meine|meinen|kann|welche|welcher|taste|ein|eine|einen|mit|auf|für|zum|zur|man|bitte|danke|geht|funktioniert|starten|zurücksetzen|aktiviere|finde|komme|bekomme|schalte|wird|habe|hat)\b/gi;
 const EN_WORDS = /\b(i|how|where|the|is|my|and|can|which|key|to|do|does|not|with|on|for|it|please|thanks|works?|start|reset|enable|find|get|turn|have|has)\b/gi;
-function language(text) {
+function wordCounts(text) {
   const t = text || '';
-  const de = (t.match(DE_WORDS) || []).length + 2 * (t.match(/[äöüß]/gi) || []).length;
-  const en = (t.match(EN_WORDS) || []).length;
+  return {
+    de: (t.match(DE_WORDS) || []).length + 2 * (t.match(/[äöüß]/gi) || []).length,
+    en: (t.match(EN_WORDS) || []).length,
+  };
+}
+function language(text) {
+  const { de, en } = wordCounts(text);
   return de >= 2 && de > en ? 'de' : 'en';
 }
 
@@ -154,8 +159,12 @@ function makeThread({ github, context, core }) {
     return (await comments()).find(c => (!botOnly || (c.user && c.user.type === 'Bot')) && (c.body || '').includes(marker));
   }
 
-  async function post(body) {
+  // In the language of the person it answers (see translate.js)
+  const localized = body => require('./translate.js').reply(body, p.reply_language, core);
+
+  async function post(english) {
     await comments();
+    const body = await localized(english);
     if (isDiscussion) {
       const r = await github.graphql(`mutation($id: ID!, $body: String!) {
         addDiscussionComment(input: { discussionId: $id, body: $body }) { comment { id } } }`, { id: discussionId, body });
@@ -177,7 +186,8 @@ function makeThread({ github, context, core }) {
   async function upsert(marker, body) {
     const existing = await findMarker(marker, { botOnly: true });
     if (!existing) return post(body);
-    if (existing.body !== body) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+    if (existing.body === body || existing.body.includes(require('./translate.js').sourceMarker(body))) return;
+    await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: await localized(body) });
   }
 
   async function remove(marker) {
@@ -253,6 +263,39 @@ async function authorText(thread) {
   return (await thread.comments()).filter(c => c.user && c.user.login === login).map(c => c.body || '').join('\n');
 }
 
+// The person's own words: no quotes of others, form headings or comments, and no
+// code unless keepCode is set
+function ownWords(text, { keepCode = false } = {}) {
+  let own = (text || '').replace(/<!--[\s\S]*?-->/g, '');
+  if (!keepCode) own = own.replace(/```[\s\S]*?(?:```|$)/g, '');
+  return own.split('\n').filter(l => !/^\s*(?:>|###\s)/.test(l)).join('\n');
+}
+
+// Everything the person who triggered this wrote in the thread, oldest first, or
+// null when the rules that look at each person on their own (panic log, printer)
+// don't apply to them
+async function personsMessages(thread, core) {
+  const { actor, comment, data } = thread;
+  if (thread.isPullRequest || !actor || actor.type === 'Bot' || thread.actorIsMaintainer) return null;
+  // Contributors commenting on someone else's issue are helping, not reporting (#1113)
+  if (comment && !thread.commentByAuthor && thread.actorAssociation === 'CONTRIBUTOR') { core.info('Skipped: contributor helping'); return null; }
+  if (data.state && data.state !== 'open') { core.info('Skipped: closed'); return null; }
+
+  const labels = thread.labelNames().map(l => l.toLowerCase());
+  const SKIP_LABELS = ['bot-ignore', 'security', 'vulnerability', 'enhancement', 'feature request', 'documentation', 'announcement'];
+  if (labels.some(l => SKIP_LABELS.includes(l))) { core.info('Skipped: skip label'); return null; }
+  if (isStatusSummary(comment ? (comment.body || '') : `${thread.title}\n${thread.body}`)) return null;
+  const report = classifyReport(thread.title, thread.body);
+  if (report.isSecurity || (report.usedForm && report.isSuggestion)) { core.info('Skipped: not a problem report'); return null; }
+
+  const all = await thread.comments();
+  const messages = all.filter(c => c.user && c.user.login === actor.login).map(c => c.body || '');
+  if (data.user && data.user.login === actor.login) messages.unshift(`${thread.title}\n${thread.body}`);
+  // Replies in discussions aren't in the list
+  if (comment && !messages.includes(comment.body || '')) messages.push(comment.body || '');
+  return messages;
+}
+
 // Asks for the missing details, or removes an earlier request once nothing is missing
 async function askOrCleanUp(thread, core, { marker, label, lines, reason }) {
   if (!lines) {
@@ -266,7 +309,7 @@ async function askOrCleanUp(thread, core, { marker, label, lines, reason }) {
 }
 
 module.exports = {
-  askEligible, authorText, askOrCleanUp, language, isStatusSummary,
+  askEligible, authorText, ownWords, personsMessages, askOrCleanUp, language, wordCounts, isStatusSummary,
   MAINTAINER, section, classifyReport, versionsIn, preferredVersion, isOlder, escapeText, makeThread,
   SECURITY_RE, HACKINTOSH_RE, PROBLEM_RE,
 };

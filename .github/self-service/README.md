@@ -14,6 +14,7 @@ run instead of one per notice.
 | `issue-title.js` | Asks for a descriptive title |
 | `ask-for-versions.js`, `ask-for-mac-model.js`, `ask-for-hackintosh-specs.js` | Ask for missing details and remove the request once they're added |
 | `ask-for-panic-log.js` | Asks anyone who reports a kernel panic (in comments too) for the panic log, unless there's a log, a file, a video, or a photo that shows the cause. Photos are read with OCR (`.github/scripts/panic_images.py`). The request is removed once it's answered |
+| `printer.js` | Asks anyone who can't print for what's missing of the printer's brand, model, firmware version, driver version and connection, then answers from [`printers.json`](printers.json): whether that printer or version is known not to work on Tahoe, what to do, and how to update the firmware |
 | `old-alpha.js` | Asks people on alpha 18 or older to update first |
 | `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
 | `where.js` | Answers `/where <something>`, "where can I find ...?" and "how do I turn on ...?" questions with step-by-step instructions |
@@ -94,11 +95,40 @@ Placeholders in `reply`: `{login}` (who triggered it), `{author}` (thread author
 `{version}`, `{version_text}`, `{releases}`, `{latest}`, `{repo}`, `{number}` (issue, PR or
 discussion number).
 
+## Adding a printer
+
+`printers.json` holds what `printer.js` knows, so a new printer needs no code. Only
+add what the manufacturer says or what a tester confirmed, and put the page it comes
+from into `source`. For anything that isn't listed the bot says that it doesn't know.
+
+Each brand has `names` and `series` (regular expressions that recognise it), its steps
+(`driver`, `firmware`) in English and German, an optional `unlisted` note for models
+that aren't listed, and `models`, where the first match counts:
+
+| Field | Meaning |
+| --- | --- |
+| `match` | Model names without spaces and dashes (`"L210"`), letters after them are ignored (`L210W`) unless the list has them too |
+| `regex` | Instead of `match`, for a whole family |
+| `status` | `unsupported`, `driver` (needs the manufacturer's driver) or `airprint` |
+| `driver_below`, `firmware_below` | Oldest version for Tahoe; anyone with an older one is told to update |
+| `note` | Extra line for these models |
+| `no_firmware` | Replaces the firmware steps, when there's no normal update |
+| `source` | Link to the page this comes from |
+
 ## Language
 
 Questions in German get German answers: the `/where` and how-to answers, and
 known-issues entries that have a `reply_de`. Names of windows, tabs, settings
 and buttons stay in English, because that's what the app shows.
+
+Every other language goes through [`translate.js`](translate.js): the post is
+translated to English before the rules see it, and their reply is translated back,
+with the English original folded in below. German replies that a rule doesn't have
+are translated too. Rules don't have to do anything for this; just write them in
+English. It uses the Gemini free tier (secret `GEMINI_API_KEY`). Without the key, or when Gemini
+fails, the rules see the original text and answer in English. Translated lines that
+changed a link, code, a mention or HTML are replaced by the English line. The job
+`panic-backlog` doesn't translate.
 
 ## `/where` and how-to questions
 
