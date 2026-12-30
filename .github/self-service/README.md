@@ -17,7 +17,7 @@ run instead of one per notice.
 | `ask-for-panic-log.js` | Asks anyone who reports a kernel panic (in comments too) for the panic log, unless there's a log, a file, a video, or a photo that shows the cause. Photos are read with OCR (`.github/scripts/panic_images.py`). The request is removed once it's answered |
 | `printer.js` | Asks anyone who can't print for what's missing of the printer's brand, model, firmware version, driver version and connection, then answers from [`printers.json`](printers.json): whether that printer or version is known not to work on Tahoe, what to do, and how to update the firmware. If the printer isn't supported on Tahoe, or the steps didn't help, it recommends printing from Windows 11 or Linux, or a new printer with AirPrint. If someone replies that they don't have Windows, it explains how to install Windows 11 with Boot Camp |
 | `macos-support.js` | Answers "can I install macOS Sierra ... Tahoe on my unsupported Mac?" for the Mac named, from the patcher's own model data: with BridgePatcher (Monterey and newer), without a patcher, with another tool (Big Sur and older), or not at all. Which versions BridgePatcher supports follows the main README |
-| `troubleshoot.js` | Answers the problems on the website's troubleshooting pages, the FAQ, how to install a newer macOS with BridgePatcher, how to restore a Time Machine backup (T2 Macs get their own steps), and hardware problems: heat, a worn battery, broken speakers, noisy or broken fans, failing graphics and slow Macs with a hard drive (how to replace it with an SSD) or less than 8 GB of memory (whether and how it can be upgraded). Everything is in [`troubleshooting.json`](troubleshooting.json). For a noise that could be a fan, a speaker or a hard drive, it explains how to tell them apart and gives the repair steps once the person replies (it doesn't listen to videos). For batteries it asks for the cycle count first, and for failing graphics, hard drives and memory it asks for the model if it isn't known. Maintainers only get FAQ answers |
+| `troubleshoot.js` | Answers the problems on the website's troubleshooting pages, the FAQ, how to install a newer macOS with BridgePatcher, how to restore a Time Machine backup (T2 Macs get their own steps), and hardware problems: heat, a worn battery, broken speakers, noisy or broken fans, failing graphics and slow Macs with a hard drive (how to replace it with an SSD) or less than 8 GB of memory (whether and how it can be upgraded). Everything is in [`troubleshooting.json`](troubleshooting.json). For a noise that could be a fan, a speaker or a hard drive, it explains how to tell them apart and gives the repair steps once the person replies. If there's a video of the noise, its sound is checked first (see [Videos of a noise](#videos-of-a-noise)). For batteries it asks for the cycle count first, and for failing graphics, hard drives and memory it asks for the model if it isn't known. Maintainers only get FAQ answers |
 | `windows.js` | Answers "how do I install Windows 10 / 11?" with the steps in [`windows.json`](windows.json), which the printer answers use too. Windows 10 is only a step to Windows 11, except on Macs without SSE4.2 (Core 2 and older), which can't run Windows 11 and get ESU or LTSC for updates. Macs from before 2012 install from a DVD, because Boot Camp doesn't support Windows 10 there. If that fails, they get the last Windows version Apple supported on their model first (8.1 or 7). Macs whose processor is on Microsoft's list get FlexTPM first and are advised against skipping the TPM check, because Windows stops getting updates over time then. Others can only skip it, and get the same warning. Upgrading offline is an option |
 | `old-alpha.js` | Asks people on alpha 18 or older to update first |
 | `applekeystore-timeout.js`, `safari-cryptex-panic.js` | Notices for the AppleKeyStore timeout and the Safari 27.2 panic (checks in `.github/scripts`) |
@@ -140,8 +140,22 @@ website changes, change its entry too.
 | `variants` | Other answers for T2 Macs (`"mac": "t2"`) or for `models`; the first that fits is used |
 | `ask_model` | The general answer asks for the model, and a reply with it gets the variant |
 | `between` | A question that finds out which of these topics it is. Left out when only one of them matches |
+| `causes`, `heard` | For the question about a noise: what a video of it can show, except on Macs without that part (`not_on`: models, `not_t2`), and what the answer says about it |
 | `reply_to`, `reply` | Also matches these expressions once the person got that question |
 | `battery` | `ask`, `worn` or `ok`: chosen by the cycle count and condition, limits are in `battery` at the top |
+
+## Videos of a noise
+
+When someone reports a noise and it isn't clear where it comes from, up to 3 attached videos per
+person are listened to. [`noise_video.py`](../scripts/noise_video.py) downloads them (GitHub
+attachments only) and takes out the first 30 seconds of sound, and [`listen.js`](listen.js) asks
+Gemini (secret `GEMINI_API_KEY`) whether it's a fan, a speaker or a hard drive. The picture isn't
+sent. Parts that the Mac doesn't have are left out (`causes`), if the model is known. The answer says
+what it sounds like, but the repair steps only follow after the test: in tests Gemini was sure
+of a hard drive and of a fan for the same video. Without the key, or when something fails, people get the test alone.
+
+To try a video: **Actions → Self-service → Run workflow** with its link. The result is in the job
+summary, nothing is posted.
 
 ## Language
 

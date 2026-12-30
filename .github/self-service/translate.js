@@ -51,11 +51,12 @@ function isOther(text) {
 const wait = seconds => new Promise(done => setTimeout(done, seconds * 1000));
 let unavailable = false;   // after a failure, don't try (and wait) again for every reply
 
-async function gemini(system, input, core) {
+// input: an object, sent as JSON, or a list of message parts (listen.js)
+async function gemini(system, input, core, models = MODELS) {
   const key = process.env.GEMINI_API_KEY;
   if (!key || unavailable) return null;
   try {
-    for (const model of MODELS) {
+    for (const model of models) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const r = await fetch(URL, {
           method: 'POST',
@@ -63,9 +64,10 @@ async function gemini(system, input, core) {
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model, temperature: 0, response_format: { type: 'json_object' },
-            messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }],
+            messages: [{ role: 'system', content: system }, { role: 'user', content: Array.isArray(input) ? input : JSON.stringify(input) }],
           }),
-        });
+        }).catch(e => { if (e.name !== 'TimeoutError') throw e; });
+        if (!r) { core.info(`${model} took too long`); break; }   // the next model
         if (r.ok) return JSON.parse((await r.json()).choices[0].message.content);
         if (r.status === 404) break;   // the next model
         if (![429, 500, 502, 503].includes(r.status)) throw new Error(`Gemini error ${r.status}`);
@@ -75,7 +77,7 @@ async function gemini(system, input, core) {
     throw new Error('Gemini: no usable response');
   } catch (e) {
     unavailable = true;
-    core.warning(`Not translated, answering in English: ${e.message}`);
+    core.warning(`Gemini can't be used, answering in English and without it: ${e.message}`);
     return null;
   }
 }
@@ -192,4 +194,4 @@ async function reply(body, language, core) {
   return [translated, '', '<details><summary>Translated automatically. Show the English original</summary>', '', english, '', '</details>', sourceMarker(body)].join('\n');
 }
 
-module.exports = { read, apply, reply, sourceMarker, isOther };
+module.exports = { read, apply, reply, sourceMarker, isOther, gemini };

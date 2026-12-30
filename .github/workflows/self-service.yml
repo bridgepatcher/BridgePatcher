@@ -24,6 +24,10 @@ name: Self-service
 # Gemini free tier, secret GEMINI_API_KEY). Manual runs only run this job,
 # or only "panic-backlog" when that box is ticked.
 #
+# Videos of a noise the Mac makes: ffmpeg takes the sound out, Gemini is asked
+# whether it's a fan, a speaker or a hard drive (.github/self-service/listen.js).
+# Job "noise-test" does this for one video, by hand.
+#
 # Job "panic-backlog" runs the rule ask-for-panic-log.js on the issues that are
 # already open, since "reply" only sees new posts and edits. It runs when the
 # rule changes and by hand, and never asks anyone twice.
@@ -54,6 +58,15 @@ on:
         type: boolean
         required: false
         default: false
+      noise_video:
+        description: "Test: link to a video attached on GitHub, to check what is heard in it (goes to the job summary, nothing is posted)"
+        required: false
+        default: ""
+      noise_causes:
+        description: "Test: what the noise can be on that Mac (T2 Macs have no hard drive)"
+        type: choice
+        options: ["fan speaker drive", "fan speaker"]
+        default: "fan speaker drive"
       question:
         description: "T2 status bot test question (answer goes to the job summary, nothing is posted)"
         required: false
@@ -220,6 +233,51 @@ jobs:
         run: |
           python -I .github/scripts/panic_images.py --urls "$DIR/panic-photos.json" --json "$DIR/panic-images.json"
 
+      # Someone reports a noise and attached a video. If this fails, the answer has only the test
+      - name: Look for videos of a noise
+        id: noise
+        continue-on-error: true   # never stops the other answers
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const bot = `${process.env.GITHUB_WORKSPACE}/.github/self-service`;
+            const dir = `${process.env.RUNNER_TEMP}/self-service`;
+            const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (fs.existsSync(`${dir}/translation.json`)) require(`${bot}/translate.js`).apply(context, json(`${dir}/translation.json`));
+            const facts = { troubleshooting: json(`${bot}/troubleshooting.json`), index: json(`${dir}/index.json`) };
+            const videos = await require(`${bot}/rules/troubleshoot.js`).videos({ github, context, core, facts });
+            fs.writeFileSync(`${dir}/noise-urls.json`, JSON.stringify(videos));   // { url: [what it can be] }
+            core.setOutput('videos', String(Object.keys(videos).length > 0));
+
+      - name: Take the sound out of the videos
+        id: sound
+        if: steps.noise.outputs.videos == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          DIR: ${{ steps.collect.outputs.dir }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          python3 -I .github/scripts/noise_video.py --urls "$DIR/noise-urls.json" --dir "$DIR" --json "$DIR/noise-files.json"
+
+      - name: Listen to the videos
+        if: steps.sound.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 4
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        with:
+          script: |
+            const fs = require('fs');
+            const dir = `${process.env.RUNNER_TEMP}/self-service`;
+            const { listen } = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/listen.js`);
+            const json = file => JSON.parse(fs.readFileSync(`${dir}/${file}`, 'utf8'));
+            const heard = await listen(json('noise-files.json'), json('noise-urls.json'), core);
+            fs.writeFileSync(`${dir}/noise-videos.json`, JSON.stringify(heard));
+
       - name: Answer
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
@@ -228,6 +286,43 @@ jobs:
           script: |
             const run = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/run.js`);
             await run({ github, context, core });
+
+  noise-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.noise_video != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/self-service
+
+      - name: Take the sound out of the video
+        env:
+          DIR: ${{ runner.temp }}
+          VIDEO: ${{ inputs.noise_video }}
+          CAUSES: ${{ inputs.noise_causes }}
+        run: |
+          jq -n '{(env.VIDEO): (env.CAUSES | split(" "))}' > "$DIR/noise-urls.json"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          python3 -I .github/scripts/noise_video.py --urls "$DIR/noise-urls.json" --dir "$DIR" --json "$DIR/noise-files.json"
+
+      - name: Listen to the video
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        with:
+          script: |
+            const { listen } = require(`${process.env.GITHUB_WORKSPACE}/.github/self-service/listen.js`);
+            const json = file => JSON.parse(require('fs').readFileSync(`${process.env.RUNNER_TEMP}/${file}`, 'utf8'));
+            const heard = await listen(json('noise-files.json'), json('noise-urls.json'), core);
+            await core.summary.addCodeBlock(JSON.stringify(heard, null, 2), 'json').write();
+            if (Object.values(heard).includes(null)) core.setFailed("The video couldn't be listened to");
 
   panic-backlog:
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.panic_backlog)
@@ -288,7 +383,7 @@ jobs:
   t2-status:
     if: >-
       !endsWith(github.actor, '[bot]') &&
-      ((github.event_name == 'workflow_dispatch' && !inputs.panic_backlog) ||
+      ((github.event_name == 'workflow_dispatch' && !inputs.panic_backlog && inputs.noise_video == '') ||
        (github.event_name == 'issues' && github.event.action == 'opened') ||
        (github.event_name == 'issue_comment' && github.event.action == 'created') ||
        (github.event_name == 'discussion' && github.event.action == 'created') ||

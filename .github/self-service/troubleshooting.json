@@ -2441,7 +2441,7 @@
         "de": "Dein Mac macht Geräusche"
       },
       "en": [
-        "I can't listen to videos, so please find out where the noise comes from. It takes about two minutes:",
+        "Please find out where the noise comes from. It takes about two minutes:",
         "",
         "1. Turn the sound off with the mute key and quit all apps that play something.",
         "2. Listen again. If the noise is still there, open a few heavy apps or a 4K video (still muted) and check whether it changes when the fan speeds up.",
@@ -2455,10 +2455,12 @@
         "- **B:** it's there when muted too, and changes with the fan speed. That's usually a **fan**.",
         "- **C:** it's there when muted too, it clicks or grinds, and your Mac has a **hard drive** (HDD). The drive may be failing, so **back up your files now**, before you try anything else.",
         "",
-        "You then get the steps to repair or replace that part. The 12-inch MacBook has no fan and no hard drive, so there it's usually a speaker."
+        "You then get the steps to repair or replace that part. The 12-inch MacBook has no fan and no hard drive, so there it's usually a speaker.",
+        "",
+        "You can also reply with a short video in which the noise can be heard. Its sound is then checked with Google Gemini, so please don't talk in it."
       ],
       "de": [
-        "Ich kann mir keine Videos anhören. Finde deshalb bitte heraus, woher das Geräusch kommt. Das dauert etwa zwei Minuten:",
+        "Finde bitte heraus, woher das Geräusch kommt. Das dauert etwa zwei Minuten:",
         "",
         "1. Schalte den Ton mit der Stummtaste aus und beende alle Apps, die etwas abspielen.",
         "2. Hör noch einmal hin. Falls das Geräusch noch da ist, öffne ein paar anspruchsvolle Apps oder ein 4K-Video (weiter stumm) und achte darauf, ob es sich ändert, wenn der Lüfter schneller wird.",
@@ -2472,8 +2474,36 @@
         "- **B:** Es ist auch stumm da und ändert sich mit der Lüfterdrehzahl. Das ist meistens ein **Lüfter**.",
         "- **C:** Es ist auch stumm da, klickt oder schleift, und dein Mac hat eine **Festplatte** (HDD). Sie fällt vielleicht bald aus. **Sichere deshalb jetzt deine Daten**, bevor du etwas anderes versuchst.",
         "",
-        "Danach bekommst du die Schritte, um das Teil zu reparieren oder zu tauschen. Das 12-Zoll-MacBook hat weder Lüfter noch Festplatte, dort ist es also meistens ein Lautsprecher."
-      ]
+        "Danach bekommst du die Schritte, um das Teil zu reparieren oder zu tauschen. Das 12-Zoll-MacBook hat weder Lüfter noch Festplatte, dort ist es also meistens ein Lautsprecher.",
+        "",
+        "Du kannst auch mit einem kurzen Video antworten, in dem man das Geräusch hört. Der Ton wird dann mit Google Gemini geprüft, sprich also bitte nicht dabei."
+      ],
+      "causes": {
+        "fan": {
+          "not_on": "MacBook(?:8|9|10),1"
+        },
+        "speaker": {},
+        "drive": {
+          "not_on": "MacBook(?:8|9|10),1|MacBookAir\\d+,\\d|MacBookPro1[0-6],\\d|MacPro[67],1",
+          "not_t2": true
+        }
+      },
+      "heard": {
+        "en": {
+          "fan": "I listened to the sound of your video automatically (with Google Gemini). It sounds most like **a fan**, but I can be wrong. Do the test before you open your Mac or buy anything.",
+          "speaker": "I listened to the sound of your video automatically (with Google Gemini). It sounds most like **a speaker or a sound glitch**, but I can be wrong. Do the test before you open your Mac or buy anything.",
+          "drive": "I listened to the sound of your video automatically (with Google Gemini). It sounds most like **a hard drive**, but I can be wrong. Do the test before you open your Mac or buy anything. If your Mac has a hard drive, **back up your files now**.",
+          "unclear": "I listened to the sound of your video automatically (with Google Gemini). There is a noise, but I can't tell what makes it. The test shows it.",
+          "none": "I listened to the sound of your video automatically (with Google Gemini). I can't hear the noise in it. If it's quiet, hold your phone closer to your Mac and record it again."
+        },
+        "de": {
+          "fan": "Ich habe den Ton deines Videos automatisch angehört (mit Google Gemini). Es klingt am ehesten nach **einem Lüfter**, aber ich kann mich irren. Mach den Test, bevor du deinen Mac öffnest oder etwas kaufst.",
+          "speaker": "Ich habe den Ton deines Videos automatisch angehört (mit Google Gemini). Es klingt am ehesten nach **einem Lautsprecher oder einer Tonstörung**, aber ich kann mich irren. Mach den Test, bevor du deinen Mac öffnest oder etwas kaufst.",
+          "drive": "Ich habe den Ton deines Videos automatisch angehört (mit Google Gemini). Es klingt am ehesten nach **einer Festplatte**, aber ich kann mich irren. Mach den Test, bevor du deinen Mac öffnest oder etwas kaufst. Falls dein Mac eine Festplatte hat, **sichere jetzt deine Daten**.",
+          "unclear": "Ich habe den Ton deines Videos automatisch angehört (mit Google Gemini). Man hört ein Geräusch, aber ich kann nicht erkennen, woher es kommt. Der Test zeigt es.",
+          "none": "Ich habe den Ton deines Videos automatisch angehört (mit Google Gemini). Ich höre das Geräusch darin nicht. Falls es leise ist, halte dein Handy näher an den Mac und nimm es noch einmal auf."
+        }
+      }
     },
     {
       "id": "app-requirements",

@@ -66,6 +66,7 @@ module.exports = async ({ github, context, core }) => {
     safari: readJson(`${tmp}/self-service/safari.json`),
     unsupportedMac: readJson(`${tmp}/self-service/unsupported-mac.json`),
     panicImages: readJson(`${tmp}/self-service/panic-images.json`),
+    noiseVideos: readJson(`${tmp}/self-service/noise-videos.json`),
     index: readJson(`${tmp}/self-service/index.json`),
     knownIssues: readJson(path.join(__dirname, 'known-issues.json')),
     printers: readJson(path.join(__dirname, 'printers.json')),

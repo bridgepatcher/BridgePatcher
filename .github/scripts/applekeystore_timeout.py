@@ -141,15 +141,15 @@ def _is_attachment_url(url: str) -> bool:
     return parsed.scheme == "https" and (parsed.hostname or "").lower() in IMAGE_HOSTS
 
 
-def download_image(url: str) -> bytes:
+def download_attachment(url: str, accept: str, max_size: int) -> bytes:
     if not _is_attachment_url(url):
         raise ValueError(f"Not a GitHub attachment URL: {url}")
     opener = urllib.request.build_opener(_AttachmentRedirects)
-    request = urllib.request.Request(url, headers={"Accept": "image/*"})
+    request = urllib.request.Request(url, headers={"Accept": accept})
     with opener.open(request, timeout=IMAGE_TIMEOUT) as response:  # nosec B310 - https and host checked above
-        data = response.read(MAX_IMAGE_SIZE + 1)
-    if len(data) > MAX_IMAGE_SIZE:
-        raise ValueError(f"Image larger than {MAX_IMAGE_SIZE} bytes: {url}")
+        data = response.read(max_size + 1)
+    if len(data) > max_size:
+        raise ValueError(f"Attachment larger than {max_size} bytes: {url}")
     return data
 
 
@@ -169,7 +169,7 @@ def ocr_images(urls: list) -> tuple:
     texts, failed = [], []
     for url in urls:
         try:
-            for lines in ocr_lines(download_image(url)):
+            for lines in ocr_lines(download_attachment(url, "image/*", MAX_IMAGE_SIZE)):
                 texts.append("\n".join(lines))
         except unreadable as e:
             print(f"Couldn't read {url}: {e}", file=sys.stderr)
