@@ -17,11 +17,7 @@ def set_smbios_model_spoof(model):
     try:
         smbios_data.smbios_dictionary[model]["Screen Size"]
         # Found mobile SMBIOS
-        if model.startswith("MacBookAir") or model.startswith("MacBook"):
-            # FIX: No Intel MacBook Airs or MacBooks are supported in Tahoe.
-            # Route them to the 13" Intel MacBookPro16,2 which is still native.
-            return "MacBookPro16,2"
-        elif model.startswith("MacBookPro"):
+        if model.startswith("MacBookPro"):
             screen_size = smbios_data.smbios_dictionary[model]["Screen Size"]
             if screen_size == 13:
                 # MacBookPro16,2 is the 4-Thunderbolt 2020 Intel model supported in Tahoe
@@ -31,6 +27,10 @@ def set_smbios_model_spoof(model):
                 return "MacBookPro16,1"
             else:
                 raise Exception(f"Unknown SMBIOS for spoofing: {model}")
+        elif model.startswith("MacBookAir") or model.startswith("MacBook"):
+            # FIX: No Intel MacBook Airs or MacBooks are supported in Tahoe.
+            # Route them to the 13" Intel MacBookPro16,2 which is still native.
+            return "MacBookPro16,2"
         else:
             raise Exception(f"Unknown SMBIOS for spoofing: {model}")
     except KeyError:
@@ -118,6 +118,7 @@ def check_firewire(model):
     elif model.startswith("MacBookAir"):
         if smbios_data.smbios_dictionary[model]["CPU Generation"] < cpu_data.CPUGen.sandy_bridge.value:
             return False
+        return True
     elif model.startswith("MacBook"):
         return False
     else:

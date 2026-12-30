@@ -460,7 +460,7 @@ class BuildFrame(wx.Frame):
         logging.info("=========================================")
         logging.info(f"Target Model: {target_model}")
 
-        if target_model in ["MacBookPro14,1", "MacBookPro14,2", "MacBookPro14,3"]:
+        if target_model in ["MacBookPro13,2", "MacBookPro13,3", "MacBookPro14,2", "MacBookPro14,3"]:
             t1_status = "DETECTED" if getattr(self.constants.computer, 't1_chip', False) else f"ENABLED ({target_model})"
             wifi_status = f"{self.constants.computer.wifi.vendor_id:04X}:{self.constants.computer.wifi.device_id:04X}" if getattr(self.constants.computer, 'wifi', None) else "14E4:43BA"
             logging.info(f"T1 Security:  {t1_status}")
