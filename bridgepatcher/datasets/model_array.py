@@ -432,6 +432,14 @@ Missing_USB_Map_Ventura = [
     "iMac17,1",
 ]
 
+# Macs with Apple T1 Security Chip (used for OpenCore build / DataHub routing)
+T1Macs = [
+    "MacBookPro13,2",
+    "MacBookPro13,3",
+    "MacBookPro14,2",
+    "MacBookPro14,3",
+]
+
 # Macs with Apple T2 Security Chip (used for OpenCore build / patch routing)
 T2Macs = [
     "MacBookAir8,1",
