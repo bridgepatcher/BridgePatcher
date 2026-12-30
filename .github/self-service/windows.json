@@ -60,14 +60,16 @@
   },
   "flextpm": {
     "en": [
-      "Buy a **Personal** license on [flextpm.com](https://flextpm.com/pricing) ($39.99 once, as of December 2026). It only works on the Mac where you activate it, and it isn't refundable.",
+      "Buy a **Personal** license on [flextpm.com](https://flextpm.com/pricing) ($39.99 once, as of December 2026). It only works on the Mac where you activate it, and it isn't refundable, even if it doesn't work for you.",
+      "The license key comes by email. If it doesn't arrive, check your spam folder, and then click **Resend license key** on [flextpm.com/downloads](https://flextpm.com/downloads). Don't buy it a second time. If that doesn't help either, contact [FlexTPM's support](https://flextpm.com/support/).",
       "In Windows 10, download the installer from [flextpm.com/downloads](https://flextpm.com/downloads) with your key, run it and restart Windows. There's nothing to configure.",
       "Press <kbd>Windows</kbd>+<kbd>R</kbd> (<kbd>Command</kbd> is the Windows key on Mac keyboards), type `tpm.msc` and press Enter. It has to say that the TPM is ready, with version 2.0. If it doesn't, ask FlexTPM's support before you go on.",
       "Download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11), double-click it and open `setup.exe`. Choose to keep your files and apps.",
       "Don't turn on BitLocker for the Windows drive. With FlexTPM, Windows would ask for the recovery key at every start."
     ],
     "de": [
-      "Kaufe eine **Personal**-Lizenz auf [flextpm.com](https://flextpm.com/pricing) (einmalig 39,99 $, Stand Dezember 2026). Sie gilt nur für den Mac, auf dem du sie aktivierst, und wird nicht erstattet.",
+      "Kaufe eine **Personal**-Lizenz auf [flextpm.com](https://flextpm.com/pricing) (einmalig 39,99 $, Stand Dezember 2026). Sie gilt nur für den Mac, auf dem du sie aktivierst, und wird nicht erstattet, auch wenn es bei dir nicht funktioniert.",
+      "Der Lizenzschlüssel kommt per E-Mail. Falls er nicht ankommt, sieh im Spam-Ordner nach und klicke dann auf [flextpm.com/downloads](https://flextpm.com/downloads) auf **Resend license key**. Kaufe die Lizenz nicht noch einmal. Falls auch das nicht hilft, wende dich an den [Support von FlexTPM](https://flextpm.com/support/).",
       "Lade in Windows 10 das Installationsprogramm mit deinem Schlüssel von [flextpm.com/downloads](https://flextpm.com/downloads) herunter, führe es aus und starte Windows neu. Einstellen musst du nichts.",
       "Drücke <kbd>Windows</kbd>+<kbd>R</kbd> (auf Mac-Tastaturen ist <kbd>Command</kbd> die Windows-Taste), gib `tpm.msc` ein und drücke die Eingabetaste. Dort muss stehen, dass das TPM bereit ist, mit Version 2.0. Falls nicht, frage den Support von FlexTPM, bevor du weitermachst.",
       "Lade das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter, öffne es mit einem Doppelklick und starte `setup.exe`. Wähle, dass deine Dateien und Apps behalten werden.",
