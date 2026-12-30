@@ -4,6 +4,14 @@
     "names": "macbook (?:air|pro)\\b[^\\n]{0,40}\\b20(?:18|19|20)|mac ?mini\\b[^\\n]{0,20}\\b2018|imac\\b(?! ?pro)[^\\n]{0,40}\\b20(?:19|20)|\\bT2\\b",
     "not": "iMac ?Pro(?:1,1)?\\b|(?<!book ?)Mac ?Pro(?:\\d,\\d)?\\b"
   },
+  "no_sse42": {
+    "models": "iMac(?:[4-9]|10),\\d|MacBook[1-7],\\d|MacBookAir[1-3],\\d|MacBookPro(?:[1-5],\\d|7,1)|Macmini[1-4],1|MacPro[1-3],1|Xserve[12],1",
+    "names": "\\bcore ?(?:2|two|duo|solo)\\b|\\b(?:macbook|imac|mac ?mini|mac ?pro|xserve)\\b[^\\n]{0,40}\\b200[6-8]\\b|\\b(?:macbook|mac ?mini)\\b[^\\n]{0,40}\\b2009\\b|\\b(?:macbook(?! ?pro)|mac ?mini)\\b[^\\n]{0,40}\\b2010\\b|\\bmacbook ?pro\\b[^\\n]{0,15}\\b13\\b[^\\n]{0,25}\\b2010\\b|\\bmacbook ?pro\\b[^\\n]{0,20}\\b2010\\b[^\\n]{0,15}\\b13\\b"
+  },
+  "no_boot_camp": {
+    "models": "iMac1[12],\\d|MacBookAir4,\\d|MacBookPro[68],\\d|Macmini5,\\d|MacPro[45],1|Xserve3,1",
+    "names": "\\b(?:macbook|imac|mac ?mini|mac ?pro|xserve)\\b[^\\n]{0,40}\\b20(?:09|10|11)\\b|(?<!book ?)\\bmac ?pro\\b[^\\n]{0,20}\\b2012\\b"
+  },
   "start": {
     "en": [
       "Connect the printer to your Mac with a USB cable. On a MacBook, plug in the charger.",
@@ -23,56 +31,52 @@
   "boot_camp": {
     "en": [
       "Back up your Mac, for example with Time Machine. Installing Windows changes the partitions of your internal disk. If you can, also make a USB drive with OpenCore, so you can still start macOS if something goes wrong.",
-      "{space}",
-      "{iso}",
-      "{usb}",
-      "Open **Boot Camp Assistant** in **Applications → Utilities**, choose the ISO and the size for Windows, and click **Install**. Some older Macs also need an empty USB drive with at least 16 GB, which gets erased. [Apple's instructions](https://support.apple.com/102622) say which ones.",
-      "Your Mac restarts into the Windows installer. If it asks where to install Windows, choose only the partition named **BOOTCAMP**. Any other choice can delete macOS. **Keep Windows 10 offline:** unplug the network cable and don't connect to Wi-Fi. If it asks for a network, choose **I don't have internet**, and then **Continue with limited setup**.",
-      "When Windows has started, the Boot Camp installer opens. Let it finish, because it installs the drivers for your Mac. It works without internet, because Boot Camp Assistant has already downloaded the drivers."
+      "Make sure that at least 128 GB are free for Windows, because the upgrade to Windows 11 needs more space than Windows 10 alone.",
+      "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO). It's only the first step to Windows 11: Boot Camp is made for Windows 10, and the Windows 11 installer doesn't have the drivers for the keyboard and trackpad of MacBooks.",
+      "Open **Boot Camp Assistant** in **Applications → Utilities**, choose the ISO and the size for Windows, and click **Install**. Some Macs also need an empty USB drive with at least 16 GB, which gets erased. [Apple's instructions](https://support.apple.com/102622) say which ones.",
+      "Your Mac restarts into the Windows installer. If it asks where to install Windows, choose only the partition named **BOOTCAMP**. Any other choice can delete macOS.",
+      "When Windows has started, the Boot Camp installer opens. Let it finish, because it installs the drivers for your Mac."
     ],
     "de": [
       "Sichere deinen Mac, zum Beispiel mit Time Machine. Die Installation von Windows ändert die Partitionen der internen Festplatte. Installiere OpenCore am besten auch auf einem USB-Stick, damit du macOS noch starten kannst, falls etwas schiefgeht.",
-      "{space}",
-      "{iso}",
-      "{usb}",
-      "Öffne den **Boot Camp-Assistenten** unter **Programme → Dienstprogramme**, wähle das ISO und die Größe für Windows und klicke auf **Installieren**. Manche ältere Macs brauchen zusätzlich einen leeren USB-Stick mit mindestens 16 GB, der dabei gelöscht wird. Welche das sind, steht in [Apples Anleitung](https://support.apple.com/102622).",
-      "Der Mac startet das Windows-Installationsprogramm. Falls es fragt, wo Windows installiert werden soll, wähle nur die Partition mit dem Namen **BOOTCAMP**. Jede andere Auswahl kann macOS löschen. **Lass Windows 10 offline:** Ziehe das Netzwerkkabel ab und verbinde dich nicht mit dem WLAN. Falls es nach einem Netzwerk fragt, wähle **Ich habe kein Internet** und dann **Mit eingeschränkter Einrichtung fortfahren**.",
-      "Sobald Windows gestartet ist, öffnet sich das Boot Camp-Installationsprogramm. Lass es durchlaufen, denn es installiert die Treiber für deinen Mac. Das geht ohne Internet, weil der Boot Camp-Assistent die Treiber schon heruntergeladen hat."
+      "Achte darauf, dass mindestens 128 GB für Windows frei sind, denn das Upgrade auf Windows 11 braucht mehr Platz als Windows 10 allein.",
+      "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter. Es ist nur der erste Schritt zu Windows 11: Boot Camp ist für Windows 10 gemacht, und dem Installationsprogramm von Windows 11 fehlen die Treiber für Tastatur und Trackpad von MacBooks.",
+      "Öffne den **Boot Camp-Assistenten** unter **Programme → Dienstprogramme**, wähle das ISO und die Größe für Windows und klicke auf **Installieren**. Manche Macs brauchen zusätzlich einen leeren USB-Stick mit mindestens 16 GB, der dabei gelöscht wird. Welche das sind, steht in [Apples Anleitung](https://support.apple.com/102622).",
+      "Der Mac startet das Windows-Installationsprogramm. Falls es fragt, wo Windows installiert werden soll, wähle nur die Partition mit dem Namen **BOOTCAMP**. Jede andere Auswahl kann macOS löschen.",
+      "Sobald Windows gestartet ist, öffnet sich das Boot Camp-Installationsprogramm. Lass es durchlaufen, denn es installiert die Treiber für deinen Mac."
     ]
   },
-  "space": {
-    "10": {
-      "en": "Make sure that at least 64 GB are free for Windows. Apple recommends 128 GB.",
-      "de": "Achte darauf, dass mindestens 64 GB für Windows frei sind. Apple empfiehlt 128 GB."
-    },
-    "11": {
-      "en": "Make sure that at least 128 GB are free for Windows, because the upgrade to Windows 11 needs more space than Windows 10 alone.",
-      "de": "Achte darauf, dass mindestens 128 GB für Windows frei sind, denn das Upgrade auf Windows 11 braucht mehr Platz als Windows 10 allein."
-    }
-  },
-  "iso": {
-    "10": {
-      "en": "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO).",
-      "de": "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter."
-    },
-    "11": {
-      "en": "Download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO). It's only the first step to Windows 11: Boot Camp is made for Windows 10, and the Windows 11 installer doesn't have the drivers for the keyboard and trackpad of MacBooks.",
-      "de": "Lade das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter. Es ist nur der erste Schritt zu Windows 11: Boot Camp ist für Windows 10 gemacht, und dem Installationsprogramm von Windows 11 fehlen die Treiber für Tastatur und Trackpad von MacBooks."
-    }
+  "dvd": {
+    "en": [
+      "Back up your Mac, for example with Time Machine. Then use an **empty internal drive of its own** for Windows, and disconnect the drive with macOS until Windows is installed. Putting Windows next to macOS on the same drive is risky on these Macs, and it can delete macOS and OpenCore.",
+      "On any computer, download the **64-bit Windows 10 ISO** from [Microsoft](https://www.microsoft.com/software-download/windows10ISO) and burn it to a **dual-layer DVD** (8.5 GB). It doesn't fit on a normal DVD, and these Macs can't start the Windows installer from a USB drive in the mode it needs. If the DVD drive of your Mac is missing or broken, use an external USB one.",
+      "Insert the DVD, restart, and hold <kbd>Option</kbd>. Choose the DVD called **Windows**, not **EFI Boot**.",
+      "Choose **Custom** and the empty drive. If the installer says that it can't use the drive because of its partition style, delete all partitions on it and click **Next**. This erases that drive, so check first that it's the right one.",
+      "When Windows has started, connect to your home network and let **Windows Update** install the drivers. If something is still missing, try Apple's Boot Camp drivers for your model. They were made for older Windows versions, so some of them may refuse to install."
+    ],
+    "de": [
+      "Sichere deinen Mac, zum Beispiel mit Time Machine. Nimm dann eine **eigene leere interne Festplatte** für Windows und trenne die Festplatte mit macOS, bis Windows installiert ist. Windows neben macOS auf derselben Festplatte ist auf diesen Macs riskant und kann macOS und OpenCore löschen.",
+      "Lade auf einem beliebigen Computer das **64-Bit-ISO von Windows 10** von [Microsoft](https://www.microsoft.com/software-download/windows10ISO) herunter und brenne es auf eine **Dual-Layer-DVD** (8,5 GB). Auf eine normale DVD passt es nicht, und diese Macs können das Installationsprogramm in dem nötigen Modus nicht von einem USB-Stick starten. Falls das DVD-Laufwerk fehlt oder defekt ist, nimm ein externes USB-Laufwerk.",
+      "Lege die DVD ein, starte neu und halte <kbd>Option</kbd> gedrückt. Wähle die DVD mit dem Namen **Windows**, nicht **EFI Boot**.",
+      "Wähle **Benutzerdefiniert** und die leere Festplatte. Falls das Installationsprogramm sie wegen des Partitionsstils nicht verwenden kann, lösche alle Partitionen darauf und klicke auf **Weiter**. Das löscht diese Festplatte, prüfe also vorher, ob es die richtige ist.",
+      "Wenn Windows gestartet ist, verbinde dich mit deinem Heimnetzwerk und lass **Windows Update** die Treiber installieren. Falls danach noch etwas fehlt, probiere Apples Boot Camp-Treiber für dein Modell. Sie sind für ältere Windows-Versionen gemacht, manche lassen sich also vielleicht nicht installieren."
+    ]
   },
   "flextpm": {
     "en": [
       "Buy a **Personal** license on [flextpm.com](https://flextpm.com/pricing) ($39.99 once, as of December 2026). It only works on the Mac where you activate it, and it isn't refundable, even if it doesn't work for you.",
       "The license key comes by email. If it doesn't arrive, check your spam folder, and then click **Resend license key** on [flextpm.com/downloads](https://flextpm.com/downloads). Don't buy it a second time. If that doesn't help either, contact [FlexTPM's support](https://flextpm.com/support/).",
-      "In Windows 11, download the installer from [flextpm.com/downloads](https://flextpm.com/downloads) with your key, run it and restart Windows. There's nothing to configure.",
-      "Press <kbd>Windows</kbd>+<kbd>R</kbd>, type `tpm.msc` and press Enter. It has to say that the TPM is ready, with version 2.0. If it doesn't, ask FlexTPM's support.",
+      "In Windows 10, download the installer from [flextpm.com/downloads](https://flextpm.com/downloads) with your key, run it and restart Windows. There's nothing to configure.",
+      "Press <kbd>Windows</kbd>+<kbd>R</kbd> (<kbd>Command</kbd> is the Windows key on Mac keyboards), type `tpm.msc` and press Enter. It has to say that the TPM is ready, with version 2.0. If it doesn't, ask FlexTPM's support before you go on.",
+      "Download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11), double-click it and open `setup.exe`. Choose to keep your files and apps. If Setup says that this PC doesn't meet the requirements, close it and use the way without FlexTPM below. FlexTPM stays installed.",
       "Don't turn on BitLocker for the Windows drive. With FlexTPM, Windows would ask for the recovery key at every start."
     ],
     "de": [
       "Kaufe eine **Personal**-Lizenz auf [flextpm.com](https://flextpm.com/pricing) (einmalig 39,99 $, Stand Dezember 2026). Sie gilt nur für den Mac, auf dem du sie aktivierst, und wird nicht erstattet, auch wenn es bei dir nicht funktioniert.",
       "Der Lizenzschlüssel kommt per E-Mail. Falls er nicht ankommt, sieh im Spam-Ordner nach und klicke dann auf [flextpm.com/downloads](https://flextpm.com/downloads) auf **Resend license key**. Kaufe die Lizenz nicht noch einmal. Falls auch das nicht hilft, wende dich an den [Support von FlexTPM](https://flextpm.com/support/).",
-      "Lade in Windows 11 das Installationsprogramm mit deinem Schlüssel von [flextpm.com/downloads](https://flextpm.com/downloads) herunter, führe es aus und starte Windows neu. Einstellen musst du nichts.",
-      "Drücke <kbd>Windows</kbd>+<kbd>R</kbd>, gib `tpm.msc` ein und drücke die Eingabetaste. Dort muss stehen, dass das TPM bereit ist, mit Version 2.0. Falls nicht, frage den Support von FlexTPM.",
+      "Lade in Windows 10 das Installationsprogramm mit deinem Schlüssel von [flextpm.com/downloads](https://flextpm.com/downloads) herunter, führe es aus und starte Windows neu. Einstellen musst du nichts.",
+      "Drücke <kbd>Windows</kbd>+<kbd>R</kbd> (auf Mac-Tastaturen ist <kbd>Command</kbd> die Windows-Taste), gib `tpm.msc` ein und drücke die Eingabetaste. Dort muss stehen, dass das TPM bereit ist, mit Version 2.0. Falls nicht, frage den Support von FlexTPM, bevor du weitermachst.",
+      "Lade das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter, öffne es mit einem Doppelklick und starte `setup.exe`. Wähle, dass deine Dateien und Apps behalten werden. Falls dort steht, dass der PC die Anforderungen nicht erfüllt, schließe es und nimm den Weg ohne FlexTPM unten. FlexTPM bleibt installiert.",
       "Schalte BitLocker für das Windows-Laufwerk nicht ein. Mit FlexTPM würde Windows bei jedem Start nach dem Wiederherstellungsschlüssel fragen."
     ]
   },
@@ -90,24 +94,50 @@
       "Falls du Windows nicht mehr brauchst, entferne es mit dem **Boot Camp-Assistenten**, nicht mit dem Festplattendienstprogramm."
     ]
   },
-  "usb": {
-    "en": "In macOS, get Windows 11 ready, so Windows 10 never needs the internet. Erase a USB drive with at least 16 GB as **ExFAT** in Disk Utility. Download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11) and copy it to the drive. Then eject the drive and unplug it until you need it.",
-    "de": "Bereite in macOS Windows 11 vor, damit Windows 10 nie ins Internet muss. Lösche einen USB-Stick mit mindestens 16 GB im Festplattendienstprogramm als **ExFAT**. Lade das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter und kopiere es auf den Stick. Wirf ihn dann aus und ziehe ihn ab, bis du ihn brauchst."
-  },
-  "upgrade": {
+  "skip_check": {
     "en": [
-      "Keep Windows 10 offline. Plug in the USB drive with the Windows 11 ISO, copy the ISO to the desktop and double-click it. Note the letter of the drive that appears, for example `D:`.",
+      "In Windows 10, download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11) and double-click it. Note the letter of the drive that appears, for example `D:`.",
       "Right-click the Start button, open **Windows PowerShell (Admin)** or **Terminal (Admin)**, and run `D:\\setup.exe /product server` with your drive letter. This skips the check for a TPM 2.0 chip, which Intel Macs don't have. Setup may say \"Windows Server\", but it installs the normal Windows 11.",
-      "If Setup wants to download updates, click **Change how Setup downloads updates** and choose **Not right now**. Choose to keep your files and apps, and let it finish.",
-      "Windows restarts several times during the upgrade. If your Mac starts macOS in between, hold <kbd>Option</kbd> and choose **Windows** again. If the keyboard, trackpad or Wi-Fi don't work afterwards, run the Boot Camp installer again and choose **Repair**.",
-      "Press <kbd>Windows</kbd>+<kbd>R</kbd> (<kbd>Command</kbd> is the Windows key on Mac keyboards), type `winver` and press Enter. Connect to the internet only when it says **Windows 11**, and then install all updates in **Settings → Windows Update**."
+      "Choose to keep your files and apps, and let it finish."
     ],
     "de": [
-      "Lass Windows 10 offline. Schließe den USB-Stick mit dem Windows-11-ISO an, kopiere das ISO auf den Desktop und öffne es mit einem Doppelklick. Merke dir den Buchstaben des neuen Laufwerks, zum Beispiel `D:`.",
+      "Lade in Windows 10 das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter und öffne es mit einem Doppelklick. Merke dir den Buchstaben des neuen Laufwerks, zum Beispiel `D:`.",
       "Klicke mit der rechten Maustaste auf den Startknopf, öffne **Windows PowerShell (Administrator)** oder **Terminal (Administrator)** und führe `D:\\setup.exe /product server` mit deinem Laufwerksbuchstaben aus. Das überspringt die Prüfung auf einen TPM-2.0-Chip, den Intel-Macs nicht haben. Dort steht vielleicht „Windows Server“, installiert wird aber das normale Windows 11.",
-      "Falls das Installationsprogramm Updates herunterladen will, klicke auf **Ändern, wie Setup Updates herunterlädt** und wähle **Nicht jetzt**. Wähle, dass deine Dateien und Apps behalten werden, und lass es durchlaufen.",
+      "Wähle, dass deine Dateien und Apps behalten werden, und lass es durchlaufen."
+    ]
+  },
+  "finish": {
+    "en": [
+      "Windows restarts several times during the upgrade. If your Mac starts macOS in between, hold <kbd>Option</kbd> and choose **Windows** again. If the keyboard, trackpad or Wi-Fi don't work afterwards, run the Boot Camp installer again and choose **Repair**.",
+      "Press <kbd>Windows</kbd>+<kbd>R</kbd> (<kbd>Command</kbd> is the Windows key on Mac keyboards), type `winver` and press Enter. It has to say **Windows 11**. Then install all updates in **Settings → Windows Update**."
+    ],
+    "de": [
       "Während des Upgrades startet Windows mehrmals neu. Falls zwischendurch macOS startet, halte <kbd>Option</kbd> gedrückt und wähle wieder **Windows**. Falls danach Tastatur, Trackpad oder WLAN nicht gehen, starte das Boot Camp-Installationsprogramm noch einmal und wähle **Reparieren**.",
-      "Drücke <kbd>Windows</kbd>+<kbd>R</kbd> (auf Mac-Tastaturen ist <kbd>Command</kbd> die Windows-Taste), gib `winver` ein und drücke die Eingabetaste. Verbinde dich erst mit dem Internet, wenn dort **Windows 11** steht, und installiere dann alle Updates unter **Einstellungen → Windows Update**."
+      "Drücke <kbd>Windows</kbd>+<kbd>R</kbd> (auf Mac-Tastaturen ist <kbd>Command</kbd> die Windows-Taste), gib `winver` ein und drücke die Eingabetaste. Dort muss **Windows 11** stehen. Installiere dann alle Updates unter **Einstellungen → Windows Update**."
+    ]
+  },
+  "offline": {
+    "en": [
+      "In macOS, erase a USB drive with at least 16 GB as **ExFAT** in Disk Utility. Download the **Windows 11 ISO for x64 devices** from [Microsoft](https://www.microsoft.com/software-download/windows11) and copy it to the drive. Eject and unplug it until Windows 10 is installed.",
+      "Unplug the network cable and don't connect Windows 10 to Wi-Fi. If its installer asks for a network, choose **I don't have internet**, and then **Continue with limited setup**.",
+      "In Windows 10, copy the ISO from the USB drive to the desktop, double-click it and run the same `setup.exe /product server` command as above. If Setup wants to download updates, click **Change how Setup downloads updates** and choose **Not right now**.",
+      "Connect to the internet when Windows 11 is running. You can only install FlexTPM then, because it needs the internet."
+    ],
+    "de": [
+      "Lösche in macOS einen USB-Stick mit mindestens 16 GB im Festplattendienstprogramm als **ExFAT**. Lade das **Windows-11-ISO für x64-Geräte** von [Microsoft](https://www.microsoft.com/software-download/windows11) herunter und kopiere es auf den Stick. Wirf ihn aus und ziehe ihn ab, bis Windows 10 installiert ist.",
+      "Ziehe das Netzwerkkabel ab und verbinde Windows 10 nicht mit dem WLAN. Falls das Installationsprogramm nach einem Netzwerk fragt, wähle **Ich habe kein Internet** und dann **Mit eingeschränkter Einrichtung fortfahren**.",
+      "Kopiere das ISO in Windows 10 vom USB-Stick auf den Desktop, öffne es mit einem Doppelklick und führe denselben Befehl `setup.exe /product server` wie oben aus. Falls das Installationsprogramm Updates herunterladen will, klicke auf **Ändern, wie Setup Updates herunterlädt** und wähle **Nicht jetzt**.",
+      "Verbinde dich mit dem Internet, sobald Windows 11 läuft. FlexTPM kannst du erst dann installieren, weil es Internet braucht."
+    ]
+  },
+  "windows10_updates": {
+    "en": [
+      "**Extended Security Updates (ESU), for home users:** sign up right after the installation under **Settings → Update & Security → Windows Update**. You need a Microsoft account, and depending on your country and settings it's free or costs a fee. The updates end on October 12, 2027.",
+      "**LTSC, only with a proper license:** **Windows 10 IoT Enterprise LTSC 2021** gets updates until January 13, 2032, and **Enterprise LTSC 2019** until January 9, 2029. Don't use **Enterprise LTSC 2021**, because its updates end on January 12, 2027. Microsoft licenses LTSC to companies and device makers, the IoT version only for devices with a fixed purpose, and doesn't sell it to home users. Cheap keys from online shops usually aren't legitimate."
+    ],
+    "de": [
+      "**Erweiterte Sicherheitsupdates (ESU), für Privatnutzer:** Melde dich direkt nach der Installation unter **Einstellungen → Update und Sicherheit → Windows Update** an. Du brauchst ein Microsoft-Konto, und je nach Land und Einstellungen ist es kostenlos oder kostet eine Gebühr. Die Updates enden am 12. Oktober 2027.",
+      "**LTSC, nur mit richtiger Lizenz:** **Windows 10 IoT Enterprise LTSC 2021** bekommt bis zum 13. Januar 2032 Updates, **Enterprise LTSC 2019** bis zum 9. Januar 2029. Nimm nicht **Enterprise LTSC 2021**, denn dort enden die Updates am 12. Januar 2027. Microsoft lizenziert LTSC an Firmen und Gerätehersteller, die IoT-Version nur für Geräte mit festem Zweck, und verkauft es nicht an Privatnutzer. Billige Schlüssel aus Onlineshops sind meistens nicht legitim."
     ]
   }
 }

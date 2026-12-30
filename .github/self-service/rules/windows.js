@@ -2,12 +2,16 @@
 // windows.json. The printer rule uses the same steps for firmware updates that
 // only run on Windows.
 //
-// Windows 10 doesn't get security updates anymore, so it stays offline: Windows 11
-// is downloaded in macOS and installed over it from a USB drive. That needs the
-// command that skips the check for a TPM 2.0. Macs whose processor is on
-// Microsoft's list only lack the TPM, so they're told to add one with FlexTPM (a
-// paid driver) afterwards. It needs the internet, so not before the upgrade. The
-// others, also the iMac Pro and the 2019 Mac Pro, can't meet the requirements.
+// Windows 10 is only a step to Windows 11, because it doesn't get security updates
+// anymore. Going online briefly at home to upgrade is fine; how to do it offline is
+// there for public networks. Macs whose processor is on Microsoft's list only lack
+// the TPM 2.0, so they get FlexTPM (a paid driver) first and skipping the check as
+// the alternative. The others, also the iMac Pro and the 2019 Mac Pro, only get the
+// alternative.
+//
+// Windows 10 itself is only explained for Macs without SSE4.2 (Core 2 and older),
+// because Windows 11 doesn't start there. Boot Camp doesn't support Windows 10 on
+// them, nor on other Macs from before 2012, so these get the steps with a DVD.
 
 // "install Windows 11", but not "install Windows drivers / updates"
 const INSTALL_EN = String.raw`install\w*\s+(?:(?:a|the|native|microsoft|real|both|either)\s+){0,3}windows(?!\s*(?:7|8|xp|vista|server)\b)(?!(?:\s*1[01])?\s*(?:drivers?|updates?|apps?|software|support|fonts?|tools?)\b)`;
@@ -28,53 +32,81 @@ function version(text) {
   return /windows 10\b/i.test(text) && !/\b11\b/.test(text) ? '10' : '11';
 }
 
-// Is the processor on Microsoft's Windows 11 list? 'yes', 'no', or 'unknown' when no Mac is named
+const MODEL_ID = /\b(?:MacBook(?:Air|Pro)?|Macmini|iMac(?:Pro)?|MacPro|Xserve)\d{1,2},\d\b/gi;
+
+// What the named Mac can run: 'core2' (no SSE4.2, so no Windows 11), 'pre2012' (Windows 11,
+// but not with Boot Camp), 'yes' (processor on Microsoft's Windows 11 list), 'no' (not on
+// it), or 'unknown' when no Mac is named. A model identifier counts more than a name.
 function cpu(windows, text) {
-  const { models, names, not } = windows.supported_cpu;
-  if (new RegExp(not, 'i').test(text)) return 'no';
-  if (new RegExp(`\\b(?:${models})\\b|${names}`, 'i').test(text)) return 'yes';
-  return /\b(?:MacBook(?:Air|Pro)?|Macmini|iMac)\d{1,2},\d\b|\b(?:macbook|imac|mac ?mini)\b[^\n]{0,40}\b20(?:0\d|1\d)\b/i.test(text) ? 'no' : 'unknown';
+  const { supported_cpu: supported, no_sse42: core2, no_boot_camp: pre2012 } = windows;
+  const ids = text.match(MODEL_ID) || [];
+  const is = group => (ids.length
+    ? ids.some(id => new RegExp(`^(?:${group.models})$`, 'i').test(id))
+    : new RegExp(group.names, 'i').test(text));
+  if (is(core2)) return 'core2';
+  if (is(pre2012)) return 'pre2012';
+  if (new RegExp(supported.not, 'i').test(text)) return 'no';
+  if (is(supported)) return 'yes';
+  return ids.length || /\b(?:macbook|imac|mac ?mini)\b[^\n]{0,40}\b20(?:0\d|1\d)\b/i.test(text) ? 'no' : 'unknown';
 }
 
 const TEXT = {
   en: {
-    hi: login => `Hi @${login}, here's how to install Windows on an Intel Mac. This doesn't work on Macs with Apple silicon, because they don't have Boot Camp.`,
-    bootCamp: v => (v === '10' ? '**Install Windows 10 with Boot Camp**' : '**1. Install Windows 10 with Boot Camp**'),
+    hi: login => `Hi @${login}, here's how to install Windows on an Intel Mac. This doesn't work on Macs with Apple silicon, because Windows for Intel processors doesn't run there.`,
+    hiCore2: login => `Hi @${login}, here's what works for Windows on your Mac.`,
+    bootCamp: '**1. Install Windows 10 with Boot Camp**',
+    dvd: '**1. Install Windows 10 from a DVD**',
+    dvdNote: 'Boot Camp only supports Windows 10 on Macs from 2012 and newer (Mac Pro: 2013), so yours needs a DVD. Apple doesn\'t support this, and we haven\'t tested it on Macs with BridgePatcher.',
+    not10: '**We recommend Windows 11 instead of Windows 10.** Your Mac can run it, and Windows 10 doesn\'t get normal security updates anymore. These steps start with Windows 10 only to upgrade it.',
+    maybeCore2: '**Exception:** Macs with a Core 2 Duo or an older processor (most Macs up to 2009, and some from 2010) can\'t run Windows 11. If you have one, ask "How do I install Windows 10?" again and add your Mac model.',
+    core2: 'Your Mac can\'t run Windows 11. Since version 24H2, Windows 11 needs a processor with **SSE4.2**, and yours doesn\'t have it. This can\'t be skipped with a setting or command, so Windows 10 is the newest version for your Mac.',
+    core2Install: '**Install Windows 10 from a DVD**',
+    core2Updates: '**Keep getting security updates**',
+    core2Risk: 'Without one of these, Windows 10 doesn\'t get security updates and is a security risk. Then don\'t use it on the internet.',
+    core2Once: 'If you only need Windows for the printer, try to borrow a PC, because installing Windows on your Mac is a lot of work.',
     upgrade: v => (v === 'upgrade' ? '**Upgrade to Windows 11**' : '**2. Upgrade to Windows 11**'),
     why: {
-      yes: 'The processor of your Mac is on Microsoft\'s Windows 11 list. Only the TPM 2.0 is missing. The command below skips the check for it, and you can add a TPM afterwards.',
-      no: 'Windows 11 checks for a TPM 2.0 and a processor on Microsoft\'s list. Your Mac has neither, so the command below skips the check.',
-      unknown: 'Windows 11 checks for a TPM 2.0, which Intel Macs don\'t have, and for a processor on Microsoft\'s list. The Mac mini 2018, the MacBook Air and MacBook Pro from 2018 to 2020, and the iMac 2019 and 2020 have such a processor. The command below skips the check on all Intel Macs.',
+      yes: 'The processor of your Mac is on Microsoft\'s Windows 11 list. Only the TPM 2.0 is missing, which Windows 11 checks for.',
+      no: 'Windows 11 checks for a TPM 2.0 and a processor on Microsoft\'s list. Your Mac has neither, so the check has to be skipped:',
+      unknown: 'Windows 11 checks for a TPM 2.0, which Intel Macs don\'t have, and for a processor on Microsoft\'s list. The Mac mini 2018, the MacBook Air and MacBook Pro from 2018 to 2020, and the iMac 2019 and 2020 have such a processor.',
     },
-    flextpm: '**Recommended: add the missing TPM 2.0 with FlexTPM**',
+    flextpm: '**Recommended: with FlexTPM**',
     flextpmFor: 'This only makes sense on Macs with a processor on Microsoft\'s list (see above), so not on older Macs, the iMac Pro or the Mac Pro.',
-    flextpmNote: 'FlexTPM is a paid Windows driver from another company that has nothing to do with BridgePatcher. It works in software and doesn\'t add a real chip. It sends your license key and a hardware ID to the developer\'s server to check the license, so install it only when Windows 11 is running.',
-    bypass: 'If you don\'t want to buy FlexTPM, you can leave it out. Windows 11 also runs without a TPM.',
+    flextpmNote: 'FlexTPM is a paid Windows driver from another company that has nothing to do with BridgePatcher. It works in software and doesn\'t add a real chip. It sends your license key and a hardware ID to the developer\'s server to check the license. According to its developer, the check for Windows 11 passes with it.',
+    bypass: '**Without FlexTPM: skip the check (free)**',
     after: '**When Windows is installed**',
-    note10: '**We recommend Windows 11 instead.** Windows 10 has only got security updates through Microsoft\'s Extended Security Updates (ESU) since October 2025, and for home users these end in October 2027. Without them, Windows 10 is a security risk. If you still want it, sign up for ESU under **Settings → Update & Security → Windows Update** right after the installation. That needs the internet, so Windows 10 is unprotected for a short time, which you can avoid with Windows 11. If you want Windows 11, reply "How do I upgrade to Windows 11?".',
-    offline: '**Don\'t connect Windows 10 to the internet anymore.** It doesn\'t get security updates without Extended Security Updates, so even a short time online is a risk.',
-    soon: '**Do this right after installing Windows 10, and don\'t connect it to the internet before.** Windows 10 doesn\'t get security updates anymore, so even a short time online is a risk.',
+    offline: '**Even safer, or if you only have public Wi-Fi: upgrade without internet**',
+    soon: '**Don\'t stay on Windows 10**, because it doesn\'t get normal security updates anymore. Going online with it for the upgrade is fine if you use your home network, only open the pages linked here, and upgrade right away. Don\'t use it for browsing, email or passwords.',
     note11: flex => `Neither Apple nor Microsoft officially supports Windows 11 on these Macs${flex ? ', not even with FlexTPM' : ''}. Microsoft doesn't guarantee updates for Macs that don't meet the requirements.`,
     once: 'If you only need Windows for the printer, you don\'t have to buy anything: Windows 11 without FlexTPM is enough. Don\'t stay on Windows 10, because it\'s a security risk without security updates. Remove Windows again when the printer is updated.',
     error: 'If Boot Camp Assistant shows an error, please post a screenshot of it here before you try anything else.',
   },
   de: {
-    hi: login => `Hallo @${login}, so installierst du Windows auf einem Intel-Mac. Auf Macs mit Apple-Chip geht das nicht, weil es dort kein Boot Camp gibt.`,
-    bootCamp: v => (v === '10' ? '**Windows 10 mit Boot Camp installieren**' : '**1. Windows 10 mit Boot Camp installieren**'),
+    hi: login => `Hallo @${login}, so installierst du Windows auf einem Intel-Mac. Auf Macs mit Apple-Chip geht das nicht, weil Windows für Intel-Prozessoren dort nicht läuft.`,
+    hiCore2: login => `Hallo @${login}, das geht mit Windows auf deinem Mac.`,
+    bootCamp: '**1. Windows 10 mit Boot Camp installieren**',
+    dvd: '**1. Windows 10 von einer DVD installieren**',
+    dvdNote: 'Boot Camp unterstützt Windows 10 nur auf Macs ab 2012 (Mac Pro: ab 2013), deshalb braucht deiner eine DVD. Apple unterstützt das nicht, und wir haben es auf Macs mit BridgePatcher nicht getestet.',
+    not10: '**Wir empfehlen Windows 11 statt Windows 10.** Dein Mac kann es ausführen, und Windows 10 bekommt keine normalen Sicherheitsupdates mehr. Diese Schritte beginnen nur mit Windows 10, um es dann zu upgraden.',
+    maybeCore2: '**Ausnahme:** Macs mit einem Core 2 Duo oder einem älteren Prozessor (die meisten Macs bis 2009 und einige von 2010) können Windows 11 nicht ausführen. Falls du so einen hast, frage noch einmal „Wie installiere ich Windows 10?“ und nenne dein Mac-Modell.',
+    core2: 'Dein Mac kann Windows 11 nicht ausführen. Seit Version 24H2 braucht Windows 11 einen Prozessor mit **SSE4.2**, und deiner hat das nicht. Das lässt sich nicht mit einer Einstellung oder einem Befehl überspringen, also ist Windows 10 die neueste Version für deinen Mac.',
+    core2Install: '**Windows 10 von einer DVD installieren**',
+    core2Updates: '**Weiter Sicherheitsupdates bekommen**',
+    core2Risk: 'Ohne eines davon bekommt Windows 10 keine Sicherheitsupdates und ist ein Sicherheitsrisiko. Nutze es dann nicht im Internet.',
+    core2Once: 'Falls du Windows nur für den Drucker brauchst, leih dir möglichst einen PC, denn die Installation auf deinem Mac ist viel Arbeit.',
     upgrade: v => (v === 'upgrade' ? '**Upgrade auf Windows 11**' : '**2. Upgrade auf Windows 11**'),
     why: {
-      yes: 'Der Prozessor deines Macs steht auf der Windows-11-Liste von Microsoft. Es fehlt nur das TPM 2.0. Der Befehl unten überspringt die Prüfung dafür, und du kannst danach ein TPM ergänzen.',
-      no: 'Windows 11 prüft, ob es ein TPM 2.0 und einen Prozessor von Microsofts Liste gibt. Dein Mac hat beides nicht, deshalb überspringt der Befehl unten die Prüfung.',
-      unknown: 'Windows 11 prüft, ob es ein TPM 2.0 gibt, das Intel-Macs nicht haben, und ob der Prozessor auf Microsofts Liste steht. Beim Mac mini 2018, beim MacBook Air und MacBook Pro von 2018 bis 2020 und beim iMac 2019 und 2020 steht er darauf. Der Befehl unten überspringt die Prüfung auf allen Intel-Macs.',
+      yes: 'Der Prozessor deines Macs steht auf der Windows-11-Liste von Microsoft. Es fehlt nur das TPM 2.0, das Windows 11 voraussetzt.',
+      no: 'Windows 11 prüft, ob es ein TPM 2.0 und einen Prozessor von Microsofts Liste gibt. Dein Mac hat beides nicht, deshalb muss die Prüfung übersprungen werden:',
+      unknown: 'Windows 11 prüft, ob es ein TPM 2.0 gibt, das Intel-Macs nicht haben, und ob der Prozessor auf Microsofts Liste steht. Beim Mac mini 2018, beim MacBook Air und MacBook Pro von 2018 bis 2020 und beim iMac 2019 und 2020 steht er darauf.',
     },
-    flextpm: '**Empfohlen: das fehlende TPM 2.0 mit FlexTPM ergänzen**',
+    flextpm: '**Empfohlen: mit FlexTPM**',
     flextpmFor: 'Das ist nur bei Macs sinnvoll, deren Prozessor auf Microsofts Liste steht (siehe oben), also nicht bei älteren Macs, beim iMac Pro oder beim Mac Pro.',
-    flextpmNote: 'FlexTPM ist ein kostenpflichtiger Windows-Treiber einer anderen Firma, die nichts mit BridgePatcher zu tun hat. Er arbeitet rein in Software und ergänzt keinen echten Chip. Er sendet deinen Lizenzschlüssel und eine Hardware-ID an den Server des Entwicklers, um die Lizenz zu prüfen. Installiere ihn deshalb erst, wenn Windows 11 läuft.',
-    bypass: 'Falls du FlexTPM nicht kaufen willst, kannst du es weglassen. Windows 11 läuft auch ohne TPM.',
+    flextpmNote: 'FlexTPM ist ein kostenpflichtiger Windows-Treiber einer anderen Firma, die nichts mit BridgePatcher zu tun hat. Er arbeitet rein in Software und ergänzt keinen echten Chip. Er sendet deinen Lizenzschlüssel und eine Hardware-ID an den Server des Entwicklers, um die Lizenz zu prüfen. Laut Entwickler wird die Prüfung für Windows 11 damit bestanden.',
+    bypass: '**Ohne FlexTPM: Prüfung überspringen (kostenlos)**',
     after: '**Wenn Windows installiert ist**',
-    note10: '**Wir empfehlen stattdessen Windows 11.** Windows 10 bekommt seit Oktober 2025 nur noch über Microsofts erweiterte Sicherheitsupdates (ESU) Sicherheitsupdates, und für Privatnutzer enden sie im Oktober 2027. Ohne sie ist Windows 10 ein Sicherheitsrisiko. Falls du es trotzdem willst, melde dich direkt nach der Installation unter **Einstellungen → Update und Sicherheit → Windows Update** für ESU an. Das geht nur mit Internet, Windows 10 ist also kurze Zeit ungeschützt. Mit Windows 11 vermeidest du das. Falls du Windows 11 willst, antworte „Wie kann ich auf Windows 11 upgraden?“.',
-    offline: '**Verbinde Windows 10 nicht mehr mit dem Internet.** Ohne erweiterte Sicherheitsupdates bekommt es keine Sicherheitsupdates, deshalb ist auch eine kurze Zeit online ein Risiko.',
-    soon: '**Mach das direkt nach der Installation von Windows 10 und verbinde es vorher nicht mit dem Internet.** Windows 10 bekommt keine Sicherheitsupdates mehr, deshalb ist auch eine kurze Zeit online ein Risiko.',
+    offline: '**Noch sicherer, oder falls du nur öffentliches WLAN hast: Upgrade ohne Internet**',
+    soon: '**Bleib nicht bei Windows 10**, denn es bekommt keine normalen Sicherheitsupdates mehr. Für das Upgrade damit online zu gehen, ist in Ordnung, wenn du dein Heimnetzwerk benutzt, nur die hier verlinkten Seiten öffnest und sofort upgradest. Nutze es nicht zum Surfen, für E-Mails oder Passwörter.',
     note11: flex => `Weder Apple noch Microsoft unterstützen Windows 11 auf diesen Macs offiziell${flex ? ', auch nicht mit FlexTPM' : ''}. Für Macs, die die Voraussetzungen nicht erfüllen, garantiert Microsoft keine Updates.`,
     once: 'Falls du Windows nur für den Drucker brauchst, musst du nichts kaufen: Windows 11 ohne FlexTPM reicht. Bleib nicht bei Windows 10, denn ohne Sicherheitsupdates ist es ein Sicherheitsrisiko. Entferne Windows wieder, sobald der Drucker aktualisiert ist.',
     error: 'Falls der Boot Camp-Assistent einen Fehler zeigt, poste hier bitte einen Screenshot davon, bevor du etwas anderes versuchst.',
@@ -83,32 +115,48 @@ const TEXT = {
 
 const numbered = steps => steps.map((s, i) => `${i + 1}. ${s}`);
 
-// The steps without greeting. version: '10', '11', 'upgrade' or 'printer' (Windows 11 for a firmware update)
-function guide(windows, { version: v, cpu: processor, lang }) {
+// Windows 10 for Macs without SSE4.2: how to install it, and how it keeps getting updates
+function guideCore2(windows, { version: v, lang }) {
   const t = TEXT[lang];
-  const base = v === '10' ? '10' : '11';
-  const flex = processor !== 'no';
+  return [
+    ...(v === 'printer' ? [t.core2Once, ''] : []),
+    t.core2, '',
+    ...(v === 'upgrade' ? [] : [t.core2Install, '', t.dvdNote, '', ...numbered(windows.dvd[lang]), '']),
+    t.core2Updates, '', ...windows.windows10_updates[lang].map(s => `- ${s}`), '', t.core2Risk,
+    ...(v === 'printer' ? ['', windows.firmware[lang]] : []),
+  ];
+}
+
+// The steps without greeting. version: '10', '11', 'upgrade' or 'printer' (Windows 11 for a
+// firmware update). '10' gets Windows 11 too, unless the Mac can't run it.
+function guide(windows, { version: v, cpu: processor, lang }) {
+  if (processor === 'core2') return guideCore2(windows, { version: v, lang });
+  const t = TEXT[lang];
+  const dvd = processor === 'pre2012';
+  const flex = processor === 'yes' || processor === 'unknown';
   const lines = [];
   if (v === 'printer') lines.push(t.once, '');
-  if (v === '10') lines.push(t.note10, '');
+  if (v === '10') lines.push(t.not10, '');
+  if (processor === 'unknown') lines.push(t.maybeCore2, '');
   if (v !== 'upgrade') {
-    const steps = windows.boot_camp[lang].map(s => (s === '{space}' ? windows.space[base][lang] : s === '{iso}' ? windows.iso[base][lang] : s === '{usb}' ? (base === '11' ? windows.usb[lang] : null) : s)).filter(Boolean);
-    lines.push(t.bootCamp(v), '', ...numbered(steps), '');
+    lines.push(...(dvd ? [t.dvd, '', t.dvdNote] : [t.bootCamp]), '', ...numbered(windows[dvd ? 'dvd' : 'boot_camp'][lang]), '');
   }
-  if (base === '11') {
-    lines.push(t.upgrade(v), '', ...(v === 'upgrade' ? [t.offline, ''] : [t.soon, '']), t.why[processor], '');
-    // Upgrading an existing Windows 10: the ISO still has to come from macOS
-    lines.push(...numbered([...(v === 'upgrade' ? [windows.usb[lang]] : []), ...windows.upgrade[lang]]), '');
-    if (flex) lines.push(t.flextpm, '', ...(processor === 'unknown' ? [t.flextpmFor, ''] : []), t.flextpmNote, '', ...numbered(windows.flextpm[lang]), '', t.bypass, '');
-  }
-  lines.push(t.after, '', ...(v === 'printer' ? [windows.firmware[lang], ...windows.after[lang]] : windows.after[lang]).map(s => `- ${s}`), '');
-  if (base === '11') lines.push(t.note11(flex), '');
-  if (v !== 'upgrade') lines.push(t.error);
+  lines.push(t.upgrade(v), '', t.soon, '', t.why[dvd ? 'no' : processor], '');
+  if (flex) lines.push(t.flextpm, '', ...(processor === 'unknown' ? [t.flextpmFor, ''] : []), t.flextpmNote, '', ...numbered(windows.flextpm[lang]), '', t.bypass, '');
+  lines.push(...numbered(windows.skip_check[lang]), '', ...windows.finish[lang].flatMap(p => [p, '']));
+  lines.push(t.offline, '', ...numbered(windows.offline[lang].slice(0, flex ? undefined : -1)), '');
+  const after = windows.after[lang].slice(0, dvd ? 1 : undefined);   // the rest is about Boot Camp Assistant
+  lines.push(t.after, '', ...(v === 'printer' ? [windows.firmware[lang], ...after] : after).map(s => `- ${s}`), '');
+  lines.push(t.note11(flex));
+  if (v !== 'upgrade' && !dvd) lines.push('', t.error);
   return lines;
 }
 
-// Someone who got the steps for Windows 10 can still ask for the upgrade
-const marker = (login, v = '11') => `<!-- install-windows:${login.toLowerCase()}${v === '10' || v === 'upgrade' ? `:${v}` : ''} -->`;
+// Someone who got the general steps can still ask about the upgrade or an old Mac
+const marker = (login, { version: v, cpu: processor } = {}) => {
+  const kind = processor === 'core2' ? ':core2' : v === 'upgrade' ? ':upgrade' : '';
+  return `<!-- install-windows:${login.toLowerCase()}${kind} -->`;
+};
 
 module.exports = {
   name: 'How to install Windows',
@@ -129,10 +177,10 @@ module.exports = {
     // The Mac named in the post is only theirs if it's their post
     const own = thread.commentByAuthor ? `${text}\n${post}` : text;
     const question = text.split('\n').filter(asks).join('\n') || text;
-    const v = version(question);
-    const lines = [TEXT[lang].hi(login), '', ...guide(facts.windows, { version: v, cpu: cpu(facts.windows, own), lang })];
+    const options = { version: version(question), cpu: cpu(facts.windows, own), lang };
+    const lines = [options.cpu === 'core2' ? TEXT[lang].hiCore2(login) : TEXT[lang].hi(login), '', ...guide(facts.windows, options)];
     state.answered = true;
-    if (await thread.postOnce(marker(login, v), [marker(login, v), ...lines].join('\n'), { botOnly: true })) core.info('Explained how to install Windows');
+    if (await thread.postOnce(marker(login, options), [marker(login, options), ...lines].join('\n'), { botOnly: true })) core.info('Explained how to install Windows');
   },
   asks, version, cpu, guide, marker,
 };

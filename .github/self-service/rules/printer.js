@@ -212,7 +212,7 @@ const TEXT = {
     firmware: '**If it still doesn\'t print: update the printer\'s firmware from macOS**',
     firmwareFirst: '**Update the printer\'s firmware from macOS**',
     windows: '**If there\'s no update for macOS: use Windows**',
-    windowsWhere: 'Any Windows PC will do, also a borrowed one, because the new firmware stays in the printer. If Windows is installed on your Mac, use the steps below. If it\'s still Windows 10, don\'t connect it to the internet. Reply "How do I upgrade to Windows 11?" first, because Windows 10 without security updates is a risk.',
+    windowsWhere: 'Any Windows PC will do, also a borrowed one, because the new firmware stays in the printer. If Windows is installed on your Mac, use the steps below. If it\'s still Windows 10, upgrade it first, because it\'s a security risk without security updates. Reply "How do I upgrade to Windows 11?" for the steps.',
     noWindows: 'No Windows on your Mac, and no PC to borrow? Reply "I don\'t have Windows", and I\'ll explain how to install it.',
     install: login => `Hi @${login}, you only need Windows if the manufacturer doesn't offer the firmware update for the Mac or in the printer's own menu. If you can, **use someone else's Windows PC** for it. That's much easier, and you only have to do it once, because the new firmware stays in the printer.`,
     power: 'Don\'t turn off or unplug the printer or the computer during the update, because that can break the printer.',
@@ -235,7 +235,7 @@ const TEXT = {
     firmware: '**Falls er immer noch nicht druckt: Firmware des Druckers unter macOS aktualisieren**',
     firmwareFirst: '**Firmware des Druckers unter macOS aktualisieren**',
     windows: '**Falls es kein Update für macOS gibt: Windows verwenden**',
-    windowsWhere: 'Jeder Windows-PC reicht, auch ein geliehener, denn die neue Firmware bleibt im Drucker. Falls Windows auf deinem Mac installiert ist, nimm die Schritte unten. Falls es noch Windows 10 ist, verbinde es nicht mit dem Internet. Antworte zuerst „Wie kann ich auf Windows 11 upgraden?“, denn Windows 10 ohne Sicherheitsupdates ist ein Risiko.',
+    windowsWhere: 'Jeder Windows-PC reicht, auch ein geliehener, denn die neue Firmware bleibt im Drucker. Falls Windows auf deinem Mac installiert ist, nimm die Schritte unten. Falls es noch Windows 10 ist, mach zuerst das Upgrade, denn ohne Sicherheitsupdates ist es ein Sicherheitsrisiko. Antworte „Wie kann ich auf Windows 11 upgraden?“, dann bekommst du die Schritte.',
     noWindows: 'Kein Windows auf deinem Mac und kein PC zum Ausleihen? Antworte „Ich habe kein Windows“, dann erkläre ich dir, wie du es installierst.',
     install: login => `Hallo @${login}, du brauchst Windows nur, wenn der Hersteller das Firmware-Update weder für den Mac noch im Menü des Druckers anbietet. Falls möglich, **nimm dafür den Windows-PC von jemand anderem**. Das ist viel einfacher und nur einmal nötig, denn die neue Firmware bleibt im Drucker.`,
     power: 'Schalte den Drucker und den Computer während des Updates nicht aus und ziehe keine Kabel ab, denn das kann den Drucker unbrauchbar machen.',
@@ -301,9 +301,10 @@ module.exports = {
     const helpWithWindows = async () => {
       const entry = info.printer && info.printer.model && lookUp(info.printer.brand, info.printer.model);
       if ((entry && entry.no_firmware) || !messages.some(m => NO_WINDOWS_RE.test(lib.ownWords(m)))) return;
-      if (await thread.findMarker(windowsGuide.marker(login), { botOnly: true })) return;
-      const guide = windowsGuide.guide(windows, { version: 'printer', cpu: windowsGuide.cpu(windows, messages.join('\n')), lang });
-      if (await thread.postOnce(windowsGuide.marker(login), [windowsGuide.marker(login), TEXT[lang].install(login), '', ...guide].join('\n'), { botOnly: true })) {
+      const options = { version: 'printer', cpu: windowsGuide.cpu(windows, messages.join('\n')), lang };
+      const windowsMarker = windowsGuide.marker(login, options);
+      const lines = [windowsMarker, TEXT[lang].install(login), '', ...windowsGuide.guide(windows, options)];
+      if (await thread.postOnce(windowsMarker, lines.join('\n'), { botOnly: true })) {
         core.info('Explained how to install Windows');
       }
     };
