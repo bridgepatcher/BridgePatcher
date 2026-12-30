@@ -57,6 +57,8 @@ const TEXT = {
     bootCamp: '**1. Install Windows 10 with Boot Camp**',
     dvd: '**1. Install Windows 10 from a DVD**',
     dvdNote: 'Boot Camp only supports Windows 10 on Macs from 2012 and newer (Mac Pro: 2013), so yours needs a DVD. Apple doesn\'t support this, but many people have done it, and [this guide](https://github.com/nikey22/imac-win10-legacy-install) shows every step with pictures on an iMac from 2009 to 2011. We haven\'t tested it on Macs with BridgePatcher ourselves.',
+    olderFirst: '**If that doesn\'t work: install an older Windows first**',
+    olderFirstNote: 'Only try this if the steps above fail. It takes longer, but owners of Macs from 2010 and 2011 have reported that it worked. We haven\'t tested it ourselves.',
     not10: '**We recommend Windows 11 instead of Windows 10.** Your Mac can run it, and Windows 10 doesn\'t get normal security updates anymore. These steps start with Windows 10 only to upgrade it.',
     maybeCore2: '**Exception:** Macs with a Core 2 Duo or an older processor (most Macs up to 2009, and some from 2010) can\'t run Windows 11. If you have one, ask "How do I install Windows 10?" again and add your Mac model.',
     core2: 'Your Mac can\'t run Windows 11. Since version 24H2, Windows 11 needs a processor with **SSE4.2**, and yours doesn\'t have it. This can\'t be skipped with a setting or command, so Windows 10 is the newest version for your Mac.',
@@ -87,6 +89,8 @@ const TEXT = {
     bootCamp: '**1. Windows 10 mit Boot Camp installieren**',
     dvd: '**1. Windows 10 von einer DVD installieren**',
     dvdNote: 'Boot Camp unterstützt Windows 10 nur auf Macs ab 2012 (Mac Pro: ab 2013), deshalb braucht deiner eine DVD. Apple unterstützt das nicht, aber viele haben es schon gemacht, und [diese Anleitung](https://github.com/nikey22/imac-win10-legacy-install) (auf Englisch) zeigt jeden Schritt mit Bildern an einem iMac von 2009 bis 2011. Wir selbst haben es auf Macs mit BridgePatcher nicht getestet.',
+    olderFirst: '**Falls das nicht klappt: zuerst ein älteres Windows installieren**',
+    olderFirstNote: 'Versuch das nur, wenn die Schritte oben nicht funktionieren. Es dauert länger, aber Besitzer von Macs aus 2010 und 2011 haben berichtet, dass es geklappt hat. Wir selbst haben es nicht getestet.',
     not10: '**Wir empfehlen Windows 11 statt Windows 10.** Dein Mac kann es ausführen, und Windows 10 bekommt keine normalen Sicherheitsupdates mehr. Diese Schritte beginnen nur mit Windows 10, um es dann zu upgraden.',
     maybeCore2: '**Ausnahme:** Macs mit einem Core 2 Duo oder einem älteren Prozessor (die meisten Macs bis 2009 und einige von 2010) können Windows 11 nicht ausführen. Falls du so einen hast, frage noch einmal „Wie installiere ich Windows 10?“ und nenne dein Mac-Modell.',
     core2: 'Dein Mac kann Windows 11 nicht ausführen. Seit Version 24H2 braucht Windows 11 einen Prozessor mit **SSE4.2**, und deiner hat das nicht. Das lässt sich nicht mit einer Einstellung oder einem Befehl überspringen, also ist Windows 10 die neueste Version für deinen Mac.',
@@ -115,13 +119,19 @@ const TEXT = {
 
 const numbered = steps => steps.map((s, i) => `${i + 1}. ${s}`);
 
+// Windows 10 on Macs from before 2012: from a DVD, or else as an upgrade from Windows 7 or 8.1
+const dvdSteps = (windows, lang) => [
+  TEXT[lang].dvdNote, '', ...numbered(windows.dvd[lang]), '',
+  TEXT[lang].olderFirst, '', TEXT[lang].olderFirstNote, '', ...numbered(windows.older_first[lang]), '',
+];
+
 // Windows 10 for Macs without SSE4.2: how to install it, and how it keeps getting updates
 function guideCore2(windows, { version: v, lang }) {
   const t = TEXT[lang];
   return [
     ...(v === 'printer' ? [t.core2Once, ''] : []),
     t.core2, '',
-    ...(v === 'upgrade' ? [] : [t.core2Install, '', t.dvdNote, '', ...numbered(windows.dvd[lang]), '']),
+    ...(v === 'upgrade' ? [] : [t.core2Install, '', ...dvdSteps(windows, lang)]),
     t.core2Updates, '', ...windows.windows10_updates[lang].map(s => `- ${s}`), '', t.core2Risk,
     ...(v === 'printer' ? ['', windows.firmware[lang]] : []),
   ];
@@ -139,7 +149,7 @@ function guide(windows, { version: v, cpu: processor, lang }) {
   if (v === '10') lines.push(t.not10, '');
   if (processor === 'unknown') lines.push(t.maybeCore2, '');
   if (v !== 'upgrade') {
-    lines.push(...(dvd ? [t.dvd, '', t.dvdNote] : [t.bootCamp]), '', ...numbered(windows[dvd ? 'dvd' : 'boot_camp'][lang]), '');
+    lines.push(...(dvd ? [t.dvd, '', ...dvdSteps(windows, lang)] : [t.bootCamp, '', ...numbered(windows.boot_camp[lang]), '']));
   }
   lines.push(t.upgrade(v), '', t.soon, '', t.why[dvd ? 'no' : processor], '');
   if (flex) lines.push(t.flextpm, '', ...(processor === 'unknown' ? [t.flextpmFor, ''] : []), t.flextpmNote, '', ...numbered(windows.flextpm[lang]), '', t.bypass, '');

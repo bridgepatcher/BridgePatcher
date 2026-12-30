@@ -72,6 +72,26 @@
       "Starte Windows immer über Apples Bootmenü (<kbd>Option</kbd>), denn OpenCore kann ein so installiertes Windows nicht starten."
     ]
   },
+  "older_first": {
+    "en": [
+      "Look up the last Windows version that Apple supported on your Mac: [Windows 8.1](https://support.apple.com/101201) if it's on that list, otherwise [Windows 7](https://support.apple.com/100503). You need your own disc or ISO and a product key, because Microsoft doesn't offer downloads for these versions anymore. Don't use cracked or modified copies.",
+      "In macOS, get a USB drive ready with these files: the Boot Camp drivers for your Mac and that Windows version (for Windows 7, Apple's page above links them), and everything inside the [Windows 10 ISO](https://www.microsoft.com/software-download/windows10ISO), in its own folder. Choose the same language as your old Windows. For Windows 7, also add the updates [KB4490628](https://www.catalog.update.microsoft.com/Search.aspx?q=KB4490628) and [KB4474419](https://www.catalog.update.microsoft.com/Search.aspx?q=KB4474419). Format the USB drive as **ExFAT**, because some of the files can be too big for FAT.",
+      "Install the old Windows from its DVD on the same empty drive, like in steps 5 and 6 above, and then the Boot Camp drivers. If Apple only lists the **32-bit** version for your Mac, use the 32-bit Windows 7 and the 32-bit Windows 10 ISO, because an upgrade can't switch from 32-bit to 64-bit.",
+      "On Windows 7, install **Service Pack 1** if it's missing, then **KB4490628** and then **KB4474419**. Without them, Windows Update doesn't work.",
+      "**Install all Windows and driver updates before you upgrade to Windows 10.** Connect to your home network and install everything in **Windows Update**, including the drivers under the optional updates. Then open **Apple Software Update** from the Start menu, if it's there, and install the Boot Camp updates. Restart and check both again until nothing is left. Don't use this Windows for anything else, because it doesn't get security updates anymore.",
+      "When all updates are installed, check `MacHALDriver.sys` like in step 8 above. Then open `setup.exe` in the Windows 10 folder on the USB drive, and choose to **keep your files and apps**, so the drivers stay too.",
+      "In Windows 10, let **Windows Update** install the remaining updates. A Windows 7 or 8.1 key doesn't activate Windows 10 anymore, so you need a Windows 10 license, unless Windows 10 was already activated on this Mac before."
+    ],
+    "de": [
+      "Sieh nach, welche Windows-Version Apple auf deinem Mac zuletzt unterstützt hat: [Windows 8.1](https://support.apple.com/101201), falls er auf dieser Liste steht, sonst [Windows 7](https://support.apple.com/100503). Du brauchst eine eigene DVD oder ein eigenes ISO und einen Produktschlüssel, denn Microsoft bietet diese Versionen nicht mehr zum Download an. Nimm keine gecrackten oder veränderten Kopien.",
+      "Bereite in macOS einen USB-Stick mit diesen Dateien vor: die Boot Camp-Treiber für deinen Mac und diese Windows-Version (für Windows 7 sind sie auf der Apple-Seite oben verlinkt) und den ganzen Inhalt des [Windows-10-ISOs](https://www.microsoft.com/software-download/windows10ISO) in einem eigenen Ordner. Nimm dieselbe Sprache wie beim alten Windows. Bei Windows 7 kommen noch die Updates [KB4490628](https://www.catalog.update.microsoft.com/Search.aspx?q=KB4490628) und [KB4474419](https://www.catalog.update.microsoft.com/Search.aspx?q=KB4474419) dazu. Formatiere den USB-Stick als **ExFAT**, denn einige Dateien können für FAT zu groß sein.",
+      "Installiere das alte Windows von seiner DVD auf derselben leeren Festplatte, wie in den Schritten 5 und 6 oben, und danach die Boot Camp-Treiber. Falls Apple für deinen Mac nur die **32-Bit-Version** nennt, nimm Windows 7 und das Windows-10-ISO in 32 Bit, denn ein Upgrade kann nicht von 32 auf 64 Bit wechseln.",
+      "Installiere bei Windows 7 das **Service Pack 1**, falls es fehlt, dann **KB4490628** und danach **KB4474419**. Ohne sie funktioniert Windows Update nicht.",
+      "**Installiere alle Windows- und Treiber-Updates, bevor du auf Windows 10 upgradest.** Verbinde dich mit deinem Heimnetzwerk und installiere alles in **Windows Update**, auch die Treiber unter den optionalen Updates. Öffne danach **Apple Software Update** im Startmenü, falls es da ist, und installiere die Boot Camp-Updates. Starte neu und prüfe beides noch einmal, bis nichts mehr übrig ist. Nutze dieses Windows für nichts anderes, denn es bekommt keine Sicherheitsupdates mehr.",
+      "Wenn alle Updates installiert sind, prüfe `MacHALDriver.sys` wie in Schritt 8 oben. Öffne dann `setup.exe` im Windows-10-Ordner auf dem USB-Stick und wähle, dass **Dateien und Apps behalten** werden, damit auch die Treiber bleiben.",
+      "Lass in Windows 10 **Windows Update** die restlichen Updates installieren. Ein Schlüssel für Windows 7 oder 8.1 aktiviert Windows 10 nicht mehr. Du brauchst also eine Windows-10-Lizenz, außer Windows 10 war auf diesem Mac schon einmal aktiviert."
+    ]
+  },
   "flextpm": {
     "en": [
       "Buy a **Personal** license on [flextpm.com](https://flextpm.com/pricing) ($39.99 once, as of December 2026). It only works on the Mac where you activate it, and it isn't refundable, even if it doesn't work for you.",
