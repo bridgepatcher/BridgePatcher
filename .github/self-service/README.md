@@ -102,6 +102,9 @@ discussion number).
 add what the manufacturer says or what a tester confirmed, and put the page it comes
 from into `source`. For anything that isn't listed the bot says that it doesn't know.
 
+`firmware` describes the update from macOS or on the printer itself. The Windows steps come after it
+for brands with `windows`.
+
 Each brand has `names` and `series` (regular expressions that recognise it), its steps
 (`driver`, `firmware`) in English and German, an optional `unlisted` note for models
 that aren't listed, `windows` if some of its firmware updates only run on Windows, and `models`, where the first match counts:

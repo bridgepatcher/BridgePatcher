@@ -69,16 +69,16 @@
       },
       "firmware": {
         "en": [
-          "Use a computer that can still print to this printer, for example a Windows PC or a Mac with an older macOS. Brother says that the update can fail if you can't print. Install Brother's own driver there, because the update doesn't work with a generic driver.",
-          "Connect the printer to that computer directly with a USB cable, and turn it on.",
-          "On [Brother's support page](https://support.brother.com), choose your printer and the system of that computer, and download the **Firmware Update Tool**.",
-          "Open it, select your printer and follow the steps. It can take up to 15 minutes and can delete data that's stored in the printer, such as the fax log."
+          "Connect the printer directly to your Mac with a USB cable, and turn it on.",
+          "Open [Brother's support page](https://support.brother.com), choose your printer, then **Downloads → Mac → macOS 26.x**. If **Firmware Update Tool** is listed there, download it. If it isn't, Brother has no Mac version for your printer and macOS, so use Windows as described below, or a Mac with an older macOS that's listed.",
+          "Install Brother's own driver from the same page if there is one. According to Brother, the update doesn't work with a generic driver, and it can fail if you can't print.",
+          "Open the downloaded `.dmg` or `.pkg` file and follow the steps. If macOS asks for your password, enter your Mac password. The update can take up to 15 minutes and can delete data that's stored in the printer, such as the fax log."
         ],
         "de": [
-          "Nimm einen Computer, der mit diesem Drucker noch drucken kann, zum Beispiel einen Windows-PC oder einen Mac mit älterem macOS. Laut Brother kann das Update fehlschlagen, wenn das Drucken nicht geht. Installiere dort den Treiber von Brother, denn mit einem allgemeinen Treiber geht das Update nicht.",
-          "Verbinde den Drucker direkt per USB-Kabel mit diesem Computer und schalte ihn ein.",
-          "Wähle auf der [Brother-Support-Seite](https://support.brother.com) deinen Drucker und das System dieses Computers und lade das **Firmware Update Tool** herunter.",
-          "Öffne es, wähle deinen Drucker aus und folge den Schritten. Das kann bis zu 15 Minuten dauern und im Drucker gespeicherte Daten löschen, zum Beispiel das Faxprotokoll."
+          "Verbinde den Drucker direkt per USB-Kabel mit deinem Mac und schalte ihn ein.",
+          "Öffne die [Brother-Support-Seite](https://support.brother.com), wähle deinen Drucker, dann **Downloads → Mac → macOS 26.x**. Falls dort das **Firmware Update Tool** aufgelistet ist, lade es herunter. Falls nicht, hat Brother für deinen Drucker und dein macOS keine Mac-Version. Nimm dann Windows wie unten beschrieben oder einen Mac mit einem älteren macOS, das dort aufgelistet ist.",
+          "Installiere von derselben Seite den Treiber von Brother, falls es einen gibt. Laut Brother geht das Update nicht mit einem allgemeinen Treiber und kann fehlschlagen, wenn das Drucken nicht geht.",
+          "Öffne die heruntergeladene `.dmg`- oder `.pkg`-Datei und folge den Schritten. Falls macOS nach deinem Passwort fragt, gib das Passwort deines Macs ein. Das Update kann bis zu 15 Minuten dauern und im Drucker gespeicherte Daten löschen, zum Beispiel das Faxprotokoll."
         ]
       },
       "models": [
@@ -114,15 +114,15 @@
       },
       "firmware": {
         "en": [
-          "Connect the printer to the internet over Wi-Fi or Ethernet.",
-          "On the printer's screen, open **Setup → Device settings → Firmware update → Install update**, and confirm. The names differ a little between models.",
-          "If the printer has no screen, enter its IP address in a browser on the same network, and choose **Firmware update → Install update** there.",
+          "**PIXMA and MAXIFY:** you don't need a computer for these. Connect the printer to the internet, open **Setup → Device settings → Firmware update → Install update** on its screen, and confirm. The names differ a little between models.",
+          "**PIXMA and MAXIFY without a screen:** enter the printer's IP address in Safari on the same network, and choose **Firmware update → Install update** there.",
+          "**imageCLASS and i-SENSYS laser printers:** connect the printer over USB or your network. Download the firmware for macOS from the Canon support site for your country, and unzip it. On the printer, open **Update Firmware → Via PC**. Then open **User Support Tool** from the unzipped folder on your Mac, and follow the steps. Some models can also update themselves with **Update Firmware → Via Internet**.",
           "Wait until the printer has restarted by itself."
         ],
         "de": [
-          "Verbinde den Drucker über WLAN oder Ethernet mit dem Internet.",
-          "Öffne auf dem Bildschirm des Druckers **Einrichtung → Geräteeinstellungen → Firmware aktualisieren → Update installieren** und bestätige. Die Namen unterscheiden sich je nach Modell etwas.",
-          "Falls der Drucker keinen Bildschirm hat, gib seine IP-Adresse in einem Browser im selben Netzwerk ein und wähle dort **Firmware aktualisieren → Update installieren**.",
+          "**PIXMA und MAXIFY:** Dafür brauchst du keinen Computer. Verbinde den Drucker mit dem Internet, öffne auf seinem Bildschirm **Einrichtung → Geräteeinstellungen → Firmware aktualisieren → Update installieren** und bestätige. Die Namen unterscheiden sich je nach Modell etwas.",
+          "**PIXMA und MAXIFY ohne Bildschirm:** Gib die IP-Adresse des Druckers in Safari im selben Netzwerk ein und wähle dort **Firmware aktualisieren → Update installieren**.",
+          "**Laserdrucker imageCLASS und i-SENSYS:** Verbinde den Drucker über USB oder dein Netzwerk. Lade die Firmware für macOS von der Canon-Support-Seite für dein Land herunter und entpacke sie. Öffne am Drucker **Firmware aktualisieren → Über PC**. Öffne dann auf deinem Mac **User Support Tool** im entpackten Ordner und folge den Schritten. Manche Modelle können sich auch selbst aktualisieren: **Firmware aktualisieren → Über Internet**.",
           "Warte, bis der Drucker von selbst neu gestartet ist."
         ]
       },
@@ -162,13 +162,13 @@
         "en": [
           "**Connected to the internet:** on the printer's screen, open **Setup → Service** (or **Printer Maintenance**), then **LaserJet Update** or **Update the Printer**, and check for updates.",
           "**No such menu:** enter the printer's IP address in a browser on the same network, and look for **Tools → Printer Updates** or **Firmware Update**.",
-          "**Connected over USB:** download the firmware update for your model from [HP's support page](https://support.hp.com), and run it with the printer on and ready. If HP only has it for Windows, run it on a Windows PC ([HP's instructions](https://support.hp.com/us-en/document/ish_6044581-6044637-16)).",
+          "**With HP's updater for the Mac:** on [HP's support page](https://support.hp.com), search for your printer, choose macOS and look for **Firmware**. Download the `.dmg` file, open it and start the HP updater inside. Select your printer, click **Continue** and follow the steps, with the printer on and ready ([HP's instructions](https://support.hp.com/us-en/document/ish_6044581-6044637-16)). If there's no firmware for macOS, or the updater doesn't open on Tahoe, use Windows as described below.",
           "Some HP firmware blocks cartridges that don't have an HP chip. If you use such cartridges, check that before you update."
         ],
         "de": [
           "**Mit dem Internet verbunden:** Öffne auf dem Bildschirm des Druckers **Einrichten → Service** (oder **Druckerwartung**), dann **LaserJet Update** oder **Drucker aktualisieren**, und suche nach Updates.",
           "**Kein solches Menü:** Gib die IP-Adresse des Druckers in einem Browser im selben Netzwerk ein und suche dort nach **Tools → Printer Updates** oder **Firmware-Update**.",
-          "**Per USB verbunden:** Lade das Firmware-Update für dein Modell von der [HP-Support-Seite](https://support.hp.com) herunter und führe es aus, während der Drucker eingeschaltet und bereit ist. Falls HP es nur für Windows anbietet, führe es auf einem Windows-PC aus ([Anleitung von HP](https://support.hp.com/us-en/document/ish_6044581-6044637-16)).",
+          "**Mit dem HP-Updater für den Mac:** Suche auf der [HP-Support-Seite](https://support.hp.com) deinen Drucker, wähle macOS und sieh unter **Firmware** nach. Lade die `.dmg`-Datei herunter, öffne sie und starte den HP-Updater darin. Wähle deinen Drucker aus, klicke auf **Weiter** und folge den Schritten, während der Drucker eingeschaltet und bereit ist ([Anleitung von HP](https://support.hp.com/us-en/document/ish_6044581-6044637-16)). Falls es keine Firmware für macOS gibt oder sich der Updater unter Tahoe nicht öffnen lässt, nimm Windows wie unten beschrieben.",
           "Manche HP-Firmware blockiert Patronen ohne HP-Chip. Falls du solche Patronen verwendest, prüfe das vor dem Update."
         ]
       },
@@ -191,14 +191,14 @@
       },
       "firmware": {
         "en": [
-          "On the manufacturer's support page, open the page of your exact model and look for **Firmware**. If there's none, the printer can't be updated.",
-          "Compare the version there with yours. If it's newer, download it for the computer you want to update from, and read the instructions next to it.",
-          "Many printers only update over USB or from Windows, so use a Windows PC if there's no version for the Mac."
+          "On the manufacturer's support page, open the page of your exact model and look for **Firmware**. If there's none, the printer can't be updated. If the version there isn't newer than yours, you don't have to do anything.",
+          "**Printers on your network:** many of them, for example from Lexmark and Xerox, can be updated from your Mac without extra software. Enter the printer's IP address in Safari, and look for **Firmware Update**, **Update Firmware** or **Software Update**. Let it check for updates, or upload the firmware file you downloaded. You may have to sign in as the printer's administrator.",
+          "**Printers connected over USB:** choose macOS on the support page. If there's a firmware updater for it, download it, open it and follow the steps. If there's only one for Windows, use Windows as described below."
         ],
         "de": [
-          "Öffne auf der Support-Seite des Herstellers die Seite deines genauen Modells und suche nach **Firmware**. Falls es keine gibt, lässt sich der Drucker nicht aktualisieren.",
-          "Vergleiche die Version dort mit deiner. Falls sie neuer ist, lade sie für den Computer herunter, von dem aus du aktualisieren willst, und lies die Anleitung daneben.",
-          "Viele Drucker lassen sich nur über USB oder von Windows aus aktualisieren. Nimm deshalb einen Windows-PC, falls es keine Version für den Mac gibt."
+          "Öffne auf der Support-Seite des Herstellers die Seite deines genauen Modells und suche nach **Firmware**. Falls es keine gibt, lässt sich der Drucker nicht aktualisieren. Falls die Version dort nicht neuer ist als deine, musst du nichts tun.",
+          "**Drucker im Netzwerk:** Viele davon, zum Beispiel von Lexmark und Xerox, lassen sich vom Mac aus ohne zusätzliche Software aktualisieren. Gib die IP-Adresse des Druckers in Safari ein und suche nach **Firmware Update**, **Firmware aktualisieren** oder **Softwareaktualisierung**. Lass dort nach Updates suchen oder lade die heruntergeladene Firmware-Datei hoch. Eventuell musst du dich als Administrator des Druckers anmelden.",
+          "**Per USB verbundene Drucker:** Wähle auf der Support-Seite macOS. Falls es dafür ein Programm für das Firmware-Update gibt, lade es herunter, öffne es und folge den Schritten. Falls es nur eines für Windows gibt, nimm Windows wie unten beschrieben."
         ]
       },
       "models": [],
