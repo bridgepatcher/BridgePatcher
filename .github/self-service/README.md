@@ -11,6 +11,7 @@ run instead of one per notice.
 | `golden-gate.js` | Explains that macOS 27 and newer can't run on Intel/T2 Macs |
 | `pr-download.js` | Answers "how do I download / test this PR?" in pull requests, issues and discussions, and `/download [#PR]`, with a link to that PR's actual build |
 | `known-issues.js` | Answers everything listed in [`known-issues.json`](known-issues.json) |
+| `site-safety.js` | Answers "is this website / repository safe, official or fake?" for everything in the typosquat and lookalike warning issues. It reads those issues when someone asks, so the answer always matches the latest check, and there's no second list to maintain. Names that look like the project but aren't listed get told that this doesn't mean they're safe |
 | `issue-title.js` | Asks for a descriptive title |
 | `ask-for-versions.js`, `ask-for-mac-model.js`, `ask-for-hackintosh-specs.js` | Ask for missing details and remove the request once they're added |
 | `ask-for-panic-log.js` | Asks anyone who reports a kernel panic (in comments too) for the panic log, unless there's a log, a file, a video, or a photo that shows the cause. Photos are read with OCR (`.github/scripts/panic_images.py`). The request is removed once it's answered |

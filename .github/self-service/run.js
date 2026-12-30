@@ -15,6 +15,7 @@ const translate = require('./translate.js');
 const RULES = [
   'unsupported-mac',
   'golden-gate',
+  'site-safety',
   // Before pr-download: a how-to answer (e.g. building from source) keeps it quiet
   'known-issues',
   'pr-download',
