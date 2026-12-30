@@ -31,24 +31,8 @@ UNIVERSAL_BINARIES_ASSET = "Universal-Binaries.dmg"
 
 # Optional pinned overrides, see module docstring.
 UNIVERSAL_BINARIES_SHA256 = {
-    # cook0001/PatcherSupportPkg 0.0.6 (903819264 bytes), bundled with the app
-    "0.0.6": "f34b6fd4c4a132cfdb1d60ae9a90d9ac1579de352423063b9c98ea25b7904a6a",
-    # cook0001/PatcherSupportPkg 0.0.5 (903819776 bytes)
-    "0.0.5": "1fe71de4f5e3ecc512ec084ba50e4421f4d8d2b40bda77e53914f88a1c341b12",
-    # cook0001/PatcherSupportPkg 0.0.4 (903837184 bytes)
-    "0.0.4": "b1b05c84816c359299a3c0618ffda7fa84dc7724ffe8e978aa75e51dbed1a0e3",
-    # cook0001/PatcherSupportPkg 0.0.3 (903839744 bytes)
-    "0.0.3": "a6142178eb3b14d690bee2de69f2c82c71662604ee3a82998152c628596ffd07",
-    # dortania/PatcherSupportPkg 2.0.14 (903526912 bytes)
-    "2.0.14": "27e22873e97628a61b0eccf90bc60b7678df5dccfb46e0e101a90e04e17adbdd",
-    # dortania/PatcherSupportPkg 2.0.13 (903251456 bytes)
-    "2.0.13": "e34fa13dbf84e15b527a5df7e838cf194a70375b21651acee7b4185656116988",
-    # dortania/PatcherSupportPkg 2.0.12 (902978048 bytes)
-    "2.0.12": "3b05c4c04d890bfad2efd5d181f20356ff1011a740de3816364e12ab8c2e837b",
-    # dortania/PatcherSupportPkg 2.0.11 (902842880 bytes)
-    "2.0.11": "13a841aad30719a85c6f157502a942eb16706a2d4a25ae84176af1e7e65f2bc3",
-    # dortania/PatcherSupportPkg 2.0.10 (812559872 bytes)
-    "2.0.10": "cef51169fc22f3311227f06513edec87b78f5616c07bb84ca94a74639f585f16",
+    # cook0001/PatcherSupportPkg 0.0.7 (904049664 bytes), bundled with the app
+    "0.0.7": "c0130e23d4a92daa26129cfb938d945143f7fd40509c042f7dd1f5308e8d74a5",
 }
 
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
