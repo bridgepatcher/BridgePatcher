@@ -2426,7 +2426,12 @@
         "\\b(?:komische\\w*|seltsame\\w*|laute\\w*|merkwürdige\\w*|kratzende\\w*|klickende\\w*|klapper\\w*|schleif\\w*)\\s?geräusche?\\w*\\b",
         "\\b(?:mac\\w*|imac|laptop|rechner)\\b[^.\\n]{0,30}\\b(?:geräusch\\w*|klappert|brummt|surrt|rattert|quietscht|klickt|knistert)\\b",
         "\\b(?:was ist|woher kommt) (?:das|dieses) (?:\\w+ )?geräusch\\b",
-        "\\b(?:lüfter|lautsprecher) oder (?:(?:die|der|den|am|an) )*(?:lüfter|lautsprecher)\\b"
+        "\\b(?:lüfter|lautsprecher) oder (?:(?:die|der|den|am|an) )*(?:lüfter|lautsprecher)\\b",
+        "\\b(?:mac|macs|macbook(?: (?:pro|air))?|imac|mac ?mini|mac ?pro|laptop|computer) (?:\\w+ )?sounds? (?:weird|strange|odd|funny|awful|like (?:this|an? (?:motor|engine|drill|jet|helicopter|lawn ?mower|tractor)))\\b",
+        "\\b(?:buzzing|rattling|grinding|clicking|crackling|humming|whining|squeaking|vibrating) (?:\\w+ )?(?:from|inside|in) (?:(?:my|the|this) )?(?:\\w+ )?(?:mac|macs|macbook(?: (?:pro|air))?|imac|mac ?mini|mac ?pro|laptop|computer)\\b",
+        "\\b(?:mac|macs|macbook(?: (?:pro|air))?|imac|mac ?mini|mac ?pro|laptop|computer) (?:is |keeps |started )?(?:\\w+ )?vibrat(?:es|ing)\\b",
+        "\\bis (?:this|that) (?:\\w+ )?(?:sound|noise) (?:normal|ok|okay)\\b",
+        "\\b(?:mac\\w*(?: mini| pro| air)?|imac|laptop|rechner)\\b[^.\\n]{0,20}\\b(?:hört sich|klingt) (?:\\w+ )?(?:komisch|seltsam|merkwürdig|so) ?(?:an)?\\b"
       ],
       "unless": [
         "\\b(?:mic|microphone|mikrofon|recording|aufnahme|notification\\w*|mitteilung\\w*|printer|drucker|image|bild|noise[- ]cancel\\w*|bluetooth|airpods?|external|externe\\w*)\\b"
@@ -2442,6 +2447,8 @@
         "2. Listen again. If the noise is still there, open a few heavy apps or a 4K video (still muted) and check whether it changes when the fan speeds up.",
         "3. Shut down and start [Apple Diagnostics](https://support.apple.com/102550) with <kbd>D</kbd>. Codes that start with **PPF** mean the fan, codes that start with **VFF** mean the audio hardware. It doesn't find every fault.",
         "",
+        "If it only comes in short bursts, keep your Mac muted until it happens again. If it comes back while muted, choose B or C.",
+        "",
         "**Reply with the letter that fits, and your Mac's model:**",
         "",
         "- **A:** it's only there while sound plays, and stops when the Mac is muted. That's usually a **speaker**.",
@@ -2456,6 +2463,8 @@
         "1. Schalte den Ton mit der Stummtaste aus und beende alle Apps, die etwas abspielen.",
         "2. Hör noch einmal hin. Falls das Geräusch noch da ist, öffne ein paar anspruchsvolle Apps oder ein 4K-Video (weiter stumm) und achte darauf, ob es sich ändert, wenn der Lüfter schneller wird.",
         "3. Schalte den Mac aus und starte mit <kbd>D</kbd> die [Apple-Diagnose](https://support.apple.com/102550). Codes, die mit **PPF** beginnen, meinen den Lüfter, Codes mit **VFF** die Audio-Hardware. Sie findet nicht jeden Fehler.",
+        "",
+        "Falls es nur kurz und ab und zu kommt, lass den Mac stumm, bis es wieder auftritt. Kommt es auch stumm wieder, wähle B oder C.",
         "",
         "**Antworte mit dem passenden Buchstaben und deinem Mac-Modell:**",
         "",
