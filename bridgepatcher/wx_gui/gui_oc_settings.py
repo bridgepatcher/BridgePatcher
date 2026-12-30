@@ -21,13 +21,12 @@ from ..wx_gui import (
 from ..support import (
     defaults,
     global_settings,
-    generate_smbios,
+    setting_availability,
 )
 from ..datasets import (
     sip_data,
     smbios_data,
     os_data,
-    cpu_data,
     model_array
 )
 
@@ -361,16 +360,8 @@ class OCSettingsFrame(wx.Frame):
         """
 
         models = [model for model in smbios_data.smbios_dictionary if "_" not in model and " " not in model and smbios_data.smbios_dictionary[model]["Board ID"] is not None]
-        socketed_imac_models = ["iMac9,1", "iMac10,1", "iMac11,1", "iMac11,2", "iMac11,3", "iMac12,1", "iMac12,2"]
-        socketed_gpu_models = socketed_imac_models + ["MacPro3,1", "MacPro4,1", "MacPro5,1", "Xserve2,1", "Xserve3,1"]
 
-        # Whether the machine actually being *built for* has a T2 chip. This
-        # intentionally prefers custom_model (the selected build target) over
-        # the host's own real_model, matching the check already used in
-        # _populate_sip_settings: a T2 Mac used as a host to flash a build for
-        # a different, non-T2 target should see full Security customization,
-        # not the host's own T2 restrictions.
-        target_is_t2_mac = (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs
+        available = setting_availability.available_oc_settings(self.constants)
         target_uses_simplehda = (self.constants.custom_model or self.constants.computer.real_model) in model_array.SimpleHDAAudio
 
         settings = {
@@ -399,7 +390,7 @@ class OCSettingsFrame(wx.Frame):
                         "Enable booting macOS from",
                         "FireWire drives.",
                     ],
-                    "condition": not (generate_smbios.check_firewire(self.constants.custom_model or self.constants.computer.real_model) is False)
+                    "condition": available["firewire_boot"],
                 },
                 "XHCI Booting": {
                     "type": "checkbox",
@@ -410,7 +401,7 @@ class OCSettingsFrame(wx.Frame):
                         "USB 3.0 expansion cards on systems",
                         "without native support.",
                     ],
-                    "condition": not gui_support.CheckProperties(self.constants).host_has_cpu_gen(cpu_data.CPUGen.ivy_bridge) # Sandy Bridge and older do not natively support XHCI booting
+                    "condition": available["xhci_boot"],
                 },
                 "NVMe Booting": {
                     "type": "checkbox",
@@ -423,7 +414,7 @@ class OCSettingsFrame(wx.Frame):
                         "Note: Requires Firmware support",
                         "for OpenCore to load from NVMe.",
                     ],
-                    "condition": not gui_support.CheckProperties(self.constants).host_has_cpu_gen(cpu_data.CPUGen.ivy_bridge) # Sandy Bridge and older do not natively support NVMe booting
+                    "condition": available["nvme_boot"],
                 },
                 "wrap_around 2": {
                     "type": "wrap_around",
@@ -440,7 +431,7 @@ class OCSettingsFrame(wx.Frame):
                     ],
                     "warning": "This hides the internal SSD from macOS whenever it is booted through this OpenCore build, including the macOS Installer and Recovery started from it.\n\nThe internal SSD itself is not erased or modified. To use it again, boot it without OpenCore (hold Option at startup and pick the internal disk), or turn this option off and rebuild OpenCore.\n\nMake sure OpenCore is installed on the external drive, not on the internal SSD's EFI partition.\n\nContinue?",
                     # Follows the build target: on a VM or a non-T2 Mac, select the T2 Mac as target model first
-                    "condition": target_is_t2_mac
+                    "condition": available["disable_internal_ssd"],
                 },
                 "OpenCore Vaulting": {
                     "type": "checkbox",
@@ -543,7 +534,7 @@ class OCSettingsFrame(wx.Frame):
                         "Only applies to BCM943224, 331,",
                         "360 and 3602 chipsets.",
                     ],
-                    "condition": gui_support.CheckProperties(self.constants).host_supports_wake_on_wlan()
+                    "condition": available["enable_wake_on_wlan"],
                 },
                 "Disable Thunderbolt": {
                     "type": "checkbox",
@@ -553,7 +544,7 @@ class OCSettingsFrame(wx.Frame):
                         "For MacBookPro11,x with faulty",
                         "PCHs that may crash sporadically.",
                     ],
-                    "condition": (self.constants.custom_model and self.constants.custom_model in ["MacBookPro11,1", "MacBookPro11,2", "MacBookPro11,3"]) or self.constants.computer.real_model in ["MacBookPro11,1", "MacBookPro11,2", "MacBookPro11,3"]
+                    "condition": available["disable_tb"],
                 },
                 "Windows GMUX": {
                     "type": "checkbox",
@@ -563,7 +554,7 @@ class OCSettingsFrame(wx.Frame):
                         "Allow iGPU to be exposed in Windows",
                         "for dGPU-based MacBooks.",
                     ],
-                    "condition": gui_support.CheckProperties(self.constants).host_has_gmux()
+                    "condition": available["dGPU_switch"],
                 },
                 "Disable CPUFriend": {
                     "type": "checkbox",
@@ -583,7 +574,7 @@ class OCSettingsFrame(wx.Frame):
                         "Photo Library host with a 3802-based GPU,",
                         "this may aid in prolonged idle stability.",
                     ],
-                    "condition": gui_support.CheckProperties(self.constants).host_has_3802_gpu()
+                    "condition": available["disable_mediaanalysisd"],
                 },
                 "wrap_around 1": {
                     "type": "wrap_around",
@@ -599,7 +590,7 @@ class OCSettingsFrame(wx.Frame):
                         "a GOP ROM.",
                     ],
                     # T2 Macs don't get AppleALC, except the Mac Pro (2019), see BuildGraphicsAudio._audio_handling()
-                    "condition": not target_is_t2_mac or (self.constants.custom_model or self.constants.computer.real_model) == "MacPro7,1"
+                    "condition": available["set_alc_usage"],
                 },
                 # Only listed when building for an iMac (2019): it does nothing on other Macs
                 **({
@@ -637,7 +628,7 @@ class OCSettingsFrame(wx.Frame):
                         "When building for another Mac, only",
                         "enable if it has a non-Apple NVMe SSD.",
                     ],
-                    "condition": gui_support.CheckProperties(self.constants).host_has_3rd_party_nvme()
+                    "condition": available["allow_nvme_fixing"],
                 },
                 "3rd Party SATA PM": {
                     "type": "checkbox",
@@ -647,7 +638,7 @@ class OCSettingsFrame(wx.Frame):
                         "Enable non-stock SATA power",
                         "management in macOS.",
                     ],
-                    "condition": not bool(self.constants.computer.third_party_sata_ssd is False and not self.constants.custom_model)
+                    "condition": available["allow_3rd_party_drives"],
                 },
                 "APFS Trim": {
                     "type": "checkbox",
@@ -685,7 +676,7 @@ class OCSettingsFrame(wx.Frame):
                         "'gpu-power-prefs'.",
                     ],
                     "warning": "This settings requires 'gpu-power-prefs' NVRAM argument to be set to '1'.\n\nIf missing and this option is toggled, the system will not boot\n\nFull command:\nnvram FA4CE28D-B62F-4C99-9CC3-6815686E30F9:gpu-power-prefs=%01%00%00%00",
-                    "condition": not bool((not self.constants.custom_model and self.constants.computer.real_model not in ["MacBookPro8,2", "MacBookPro8,3"]) or (self.constants.custom_model and self.constants.custom_model not in ["MacBookPro8,2", "MacBookPro8,3"]))
+                    "condition": available["software_demux"],
                 },
                 "wrap_around 1": {
                     "type": "wrap_around",
@@ -705,7 +696,7 @@ class OCSettingsFrame(wx.Frame):
                         "cause memory instability.",
                         "Not compatible with T2 Macs.",
                     ],
-                    "condition": not target_is_t2_mac,
+                    "condition": available["fu_status"],
                 },
                 "Populate FeatureUnlock Override": {
                     "type": "populate",
@@ -734,7 +725,7 @@ class OCSettingsFrame(wx.Frame):
                         "Inject AMD GOP for boot screen",
                         "support on PC GPUs.",
                     ],
-                    "condition": not bool((not self.constants.custom_model and self.constants.computer.real_model not in socketed_gpu_models) or (self.constants.custom_model and self.constants.custom_model not in socketed_gpu_models))
+                    "condition": available["amd_gop_injection"],
                 },
                 "Nvidia GOP Injection": {
                     "type": "checkbox",
@@ -744,7 +735,7 @@ class OCSettingsFrame(wx.Frame):
                         "Inject Nvidia Kepler GOP for boot",
                         "screen support on PC GPUs.",
                     ],
-                    "condition": not bool((not self.constants.custom_model and self.constants.computer.real_model not in socketed_gpu_models) or (self.constants.custom_model and self.constants.custom_model not in socketed_gpu_models))
+                    "condition": available["nvidia_kepler_gop_injection"],
                 },
                 "wrap_around 2": {
                     "type": "wrap_around",
@@ -765,7 +756,7 @@ class OCSettingsFrame(wx.Frame):
                         "Override detected/assumed GPU on",
                         "socketed MXM-based iMacs.",
                     ],
-                    "condition": bool((not self.constants.custom_model and self.constants.computer.real_model in socketed_imac_models) or (self.constants.custom_model and self.constants.custom_model in socketed_imac_models))
+                    "condition": available["imac_vendor"],
                 },
                 "Populate Graphics Override": {
                     "type": "populate",
@@ -788,7 +779,7 @@ class OCSettingsFrame(wx.Frame):
                         "Not used on T2 Macs, which handle",
                         "this differently.",
                     ],
-                    "condition": not target_is_t2_mac,
+                    "condition": available["disable_cs_lv"],
                 },
                 "Disable AMFI": {
                     "type": "checkbox",
@@ -800,7 +791,7 @@ class OCSettingsFrame(wx.Frame):
                         "for systems with deeper",
                         "root patches. Not used on T2 Macs.",
                     ],
-                    "condition": not target_is_t2_mac,
+                    "condition": available["disable_amfi"],
                 },
                 "wrap_around 1": {
                     "type": "wrap_around",
@@ -815,7 +806,7 @@ class OCSettingsFrame(wx.Frame):
                         "Note: Incompatible with Root Patching.",
                         "Always disabled on T2 targets.",
                     ],
-                    "condition": not target_is_t2_mac,
+                    "condition": available["secure_status"],
                 },
                 "System Integrity Protection": {
                     "type": "title",
@@ -898,8 +889,7 @@ class OCSettingsFrame(wx.Frame):
                 continue
         gpu_combo_box.Bind(wx.EVT_CHOICE, self.gpu_selection_click)
         gpu_combo_box.SetStringSelection(f"{self.constants.imac_vendor} {self.constants.imac_model}")
-        socketed_gpu_models = ["iMac9,1", "iMac10,1", "iMac11,1", "iMac11,2", "iMac11,3", "iMac12,1", "iMac12,2"]
-        if ((not self.constants.custom_model and self.constants.computer.real_model not in socketed_gpu_models) or (self.constants.custom_model and self.constants.custom_model not in socketed_gpu_models)):
+        if not setting_availability.available_oc_settings(self.constants)["imac_vendor"]:
             gpu_combo_box.Disable()
             return
 
