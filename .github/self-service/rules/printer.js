@@ -47,6 +47,15 @@ const NO_WINDOWS_RE = new RegExp([
   /\b(?:kein|keinen|ohne)\s+(?:(?:pc|computer|rechner|mit)\s+){0,3}windows\b/, /\b(?:no tengo|sin)\s+(?:(?:un|una|pc|ordenador|computadora|con)\s+){0,4}windows\b/,
 ].map(x => x.source).join('|'), 'i');
 
+// After our answer: the steps didn't help, or they ask what else they can do
+const NO_LUCK_RE = new RegExp([
+  /\bstill\s+(?:\w+\s+){0,2}(?:not|\w*n['’]t|cannot|can not|fails?|stuck|nothing|the same|broken)\b/, /\b(?:did not|didn['’]?t|does not|doesn['’]?t|do not|don['’]?t)\s+(?:help|work|fix|print|change)\b/,
+  /\b(?:nothing|none of (?:it|this|that|the steps|these|them))\s+(?:has |have )?(?:help(?:s|ed)?|work(?:s|ed)?|changed)\b/, /\bno (?:luck|success|change|difference)\b/, /\bsame (?:problem|issue|error)\b/,
+  /\b(?:buy|get|need)\b[^\n?.]{0,20}\b(?:new|another|different) printer\b/, /\b(?:any other|another|what other) (?:way|options?)\b/,
+  /\b(?:immer noch|weiterhin|trotzdem)\s+(?:\w+\s+){0,2}(?:nicht|nichts|kein\w*)\b/, /\b(?:hat|haben|hilft|half|funktioniert|geht|druckt)\s+(?:\w+\s+){0,3}(?:nicht|nichts)\b/, /\bnichts\s+(?:hat |davon )?(?:hat )?(?:geholfen|funktioniert)\b/,
+  /\b(?:neuen|anderen) drucker\b[^\n?.]{0,20}\bkaufen\b/,
+].map(x => x.source).join('|'), 'i');
+
 // ---- Which printer is it? ---------------------------------------------------
 
 // "L210", "DCP-7070DW", "HL-L2340DW", "PRO-1", "2720e"; no versions like 26.7.5 or Macs like iMac19,1
@@ -216,6 +225,15 @@ const TEXT = {
     noWindows: 'No Windows on your Mac, and no PC to borrow? Reply "I don\'t have Windows", and I\'ll explain how to install it.',
     install: login => `Hi @${login}, you only need Windows if the manufacturer doesn't offer the firmware update for the Mac or in the printer's own menu. If you can, **use someone else's Windows PC** for it. That's much easier, and you only have to do it once, because the new firmware stays in the printer.`,
     power: 'Don\'t turn off or unplug the printer or the computer during the update, because that can break the printer.',
+    last: '**If it can\'t print from Tahoe at all**',
+    lastIntro: 'When no driver, AirPrint or firmware update helps, there\'s no fix on the Mac. BridgePatcher can\'t add printer support either. You still have these options:',
+    lastFollowUp: login => `Hi @${login}, sorry that it still doesn't print. If you've tried all the steps above, the printer probably can't be used with Tahoe. BridgePatcher can't add printer support, but you still have these options:`,
+    lastSteps: [
+      '**Print from Windows 11.** Save the document as a PDF on your Mac (**File → Print → PDF → Save as PDF**), open it on a Windows 11 PC and print it there. First check on the manufacturer\'s support page that there\'s a Windows 11 driver. No PC? Reply "How do I install Windows 11?", and I\'ll explain how to install it on your Mac.',
+      '**Print from Linux.** Look up your printer on [OpenPrinting](https://www.openprinting.org/printers) and on the manufacturer\'s support page. If there\'s a driver, start a Linux such as [Linux Mint](https://linuxmint.com) from a USB drive, without installing it. Then add the printer in its printer settings and print the PDF. On Macs with a T2 chip, the built-in keyboard and trackpad don\'t work in the normal Linux versions, so take another computer or a version for these Macs from [t2linux](https://wiki.t2linux.org/).',
+      '**Replace the printer.** Buy one with **AirPrint**, because it needs no driver from the manufacturer. Look the exact model up in [Apple\'s AirPrint list](https://support.apple.com/102895) first. If you want to connect it over USB, ask the manufacturer whether AirPrint works over USB too.',
+    ],
+    lastOld: 'If the old printer still works, give it to someone who uses Windows or Linux. Otherwise, take it to an electronics recycling point. If it has saved Wi-Fi passwords, faxes or scans, reset it to its factory settings first.',
     end: 'Please tell us whether it prints now. If it doesn\'t, tell us which step failed, and whether the printer works with another computer or an older macOS.',
   },
   de: {
@@ -239,11 +257,23 @@ const TEXT = {
     noWindows: 'Kein Windows auf deinem Mac und kein PC zum Ausleihen? Antworte „Ich habe kein Windows“, dann erkläre ich dir, wie du es installierst.',
     install: login => `Hallo @${login}, du brauchst Windows nur, wenn der Hersteller das Firmware-Update weder für den Mac noch im Menü des Druckers anbietet. Falls möglich, **nimm dafür den Windows-PC von jemand anderem**. Das ist viel einfacher und nur einmal nötig, denn die neue Firmware bleibt im Drucker.`,
     power: 'Schalte den Drucker und den Computer während des Updates nicht aus und ziehe keine Kabel ab, denn das kann den Drucker unbrauchbar machen.',
+    last: '**Falls er unter Tahoe gar nicht drucken kann**',
+    lastIntro: 'Wenn weder ein Treiber noch AirPrint oder ein Firmware-Update hilft, gibt es auf dem Mac keine Lösung. Auch BridgePatcher kann die Unterstützung nicht nachrüsten. Du hast aber noch diese Möglichkeiten:',
+    lastFollowUp: login => `Hallo @${login}, schade, dass er immer noch nicht druckt. Falls du alle Schritte oben versucht hast, lässt sich der Drucker unter Tahoe wahrscheinlich nicht nutzen. BridgePatcher kann die Unterstützung nicht nachrüsten, aber du hast noch diese Möglichkeiten:`,
+    lastSteps: [
+      '**Drucke unter Windows 11.** Sichere das Dokument auf deinem Mac als PDF (**Ablage → Drucken → PDF → Als PDF sichern**), öffne es auf einem PC mit Windows 11 und drucke es dort. Prüfe vorher auf der Support-Seite des Herstellers, ob es einen Treiber für Windows 11 gibt. Kein PC? Antworte „Wie installiere ich Windows 11?“, dann erkläre ich dir, wie du es auf deinem Mac installierst.',
+      '**Drucke unter Linux.** Such deinen Drucker auf [OpenPrinting](https://www.openprinting.org/printers) und auf der Support-Seite des Herstellers. Falls es einen Treiber gibt, starte ein Linux wie [Linux Mint](https://linuxmint.com) von einem USB-Stick, ohne es zu installieren. Füge dann den Drucker in den Druckereinstellungen hinzu und drucke das PDF. Auf Macs mit T2-Chip funktionieren die eingebaute Tastatur und das Trackpad in normalen Linux-Versionen nicht. Nimm dort einen anderen Computer oder eine Version für diese Macs von [t2linux](https://wiki.t2linux.org/).',
+      '**Ersetze den Drucker.** Kaufe einen mit **AirPrint**, denn der braucht keinen Treiber vom Hersteller. Such das genaue Modell vorher in [Apples AirPrint-Liste](https://support.apple.com/102895). Falls du ihn über USB anschließen willst, frag den Hersteller, ob AirPrint auch über USB geht.',
+    ],
+    lastOld: 'Falls der alte Drucker noch funktioniert, gib ihn jemandem, der Windows oder Linux nutzt. Sonst bring ihn zu einer Sammelstelle für Elektrogeräte. Falls er WLAN-Passwörter, Faxe oder Scans gespeichert hat, setze ihn vorher auf die Werkseinstellungen zurück.',
     end: 'Bitte sag uns, ob er jetzt druckt. Falls nicht, schreibe, welcher Schritt nicht geklappt hat und ob der Drucker an einem anderen Computer oder mit einem älteren macOS funktioniert.',
   },
 };
 
 const numbered = steps => steps.map((s, i) => `${i + 1}. ${s}`);
+
+// What's left when the printer can't be used with Tahoe
+const lastResort = t => [...numbered(t.lastSteps), '', t.lastOld];
 
 function answer(login, info, lang, windows, { isOlder, escapeText }) {
   const t = TEXT[lang];
@@ -262,6 +292,7 @@ function answer(login, info, lang, windows, { isOlder, escapeText }) {
     '',
     ...(kind === 'firmware-old' ? [...firmware, '', ...steps] : [...steps, '', ...firmware]),
     '',
+    ...(kind === 'unsupported' ? [t.last, '', t.lastIntro, '', ...lastResort(t), ''] : []),
     t.end,
   ];
 }
@@ -311,6 +342,13 @@ module.exports = {
     if (await thread.findMarker(marker('answer'), { botOnly: true })) {
       core.info('Already answered');
       await helpWithWindows();
+      // The answer already has it for printers that are known not to be supported
+      const entry = info.printer && info.printer.model && lookUp(info.printer.brand, info.printer.model);
+      const has = entry && verdict(entry, info, lib.isOlder) === 'unsupported' && await thread.findMarker(TEXT[lang].last, { botOnly: true });
+      if (thread.comment && !has && NO_LUCK_RE.test(lib.ownWords(text))) {
+        const lines = [marker('last'), TEXT[lang].lastFollowUp(login), '', ...lastResort(TEXT[lang])];
+        if (await thread.postOnce(marker('last'), lines.join('\n'), { botOnly: true })) core.info('Explained what else they can do');
+      }
       return;
     }
     const wanted = missing(info);
@@ -335,5 +373,5 @@ module.exports = {
     }
   },
   // For tests
-  reportsPrinter, details, lookUp, verdict, missing, ask, answer, NO_WINDOWS_RE,
+  reportsPrinter, details, lookUp, verdict, missing, ask, answer, NO_WINDOWS_RE, NO_LUCK_RE,
 };
