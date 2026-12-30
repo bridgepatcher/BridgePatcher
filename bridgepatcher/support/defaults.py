@@ -17,6 +17,7 @@ from . import (
     generate_smbios,
     global_settings,
     commit_info,
+    setting_availability,
 )
 from ..datasets import (
     smbios_data,
@@ -724,11 +725,23 @@ class GenerateDefaults:
             logging.error(e)
             return
 
+        # Unknown models (ex. virtual machines) have no hardware data to decide with
+        available = {}
+        if self.model in smbios_data.smbios_dictionary:
+            available = setting_availability.available_oc_settings(self.constants)
+
         for key in plist:
             if not key.startswith("GUI:"):
                 continue
 
             constants_key = key.removeprefix("GUI:")
+
+            if available.get(constants_key, True) is False:
+                # Greyed out on this Mac: stored for another target model, or before it
+                # was greyed out. Stays stored, in case it's available again (ex. after
+                # adding a drive), but doesn't end up in this Mac's build.
+                logging.info(f"Ignoring stored {constants_key}, it can't be changed on this Mac")
+                continue
 
             if plist[key] == "PYTHON_NONE_VALUE":
                 plist[key] = None
