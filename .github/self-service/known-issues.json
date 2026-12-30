@@ -376,6 +376,73 @@
         ""
       ],
       "questions": true
+    },
+    {
+      "id": "downgrade-macos",
+      "title": "How to downgrade macOS",
+      "skip_labels": [
+        "bot-ignore"
+      ],
+      "match": {
+        "all": [
+          {
+            "regex": "\\b(?:how|can i|could i|is it possible|is there a way|i want to|i(?:['’]d| would) like|steps?|guide|wie|kann|möglich|möchte|will ich|ich will|anleitung)\\b(?:(?!n['’]t\\b|\\bbridgepatcher\\b|\\bopencore\\b|\\bwindows\\b|\\bbios\\b)[^\\n.?!]){0,60}(?:\\bdowngrad\\w*(?:(?!n['’]t\\b|\\bbridgepatcher\\b|\\bopencore\\b|\\bwindows\\b|\\bbios\\b)[^\\n.?!]){0,60}\\b(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b|\\b(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b(?:(?!n['’]t\\b|\\bbridgepatcher\\b|\\bopencore\\b|\\bwindows\\b|\\bbios\\b)[^\\n.?!]){0,60}\\bdowngrad\\w*|\\b(?:go(?:ing)?|get(?:ting)?|roll(?:ing)?|switch(?:ing)?|mov(?:e|ing)|chang(?:e|ing)|revert(?:ing)?)\\s+(?:back|to an? (?:older|earlier))\\s+(?:(?:to|from|an?|the|my|older|earlier|previous|version|of|original|macos)\\s+){0,5}(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b|\\brevert\\s+(?:\\w+\\s+){0,3}(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b|\\binstall\\s+(?:an?\\s+)?(?:older|earlier|previous)\\s+(?:version of\\s+)?(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b|\\bzurück\\s+(?:zu|auf)\\s+(?:\\w+\\s+){0,2}(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b|(?:ältere|frühere|vorherige)\\w*\\s+(?:macos-?version|(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)|version von (?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina))\\w*|\\b(?:macos|mac ?os|os ?x|tahoe|sequoia|sonoma|ventura|monterey|big sur|catalina)\\b(?:(?!n['’]t\\b|\\bbridgepatcher\\b|\\bopencore\\b|\\bwindows\\b|\\bbios\\b)[^\\n.?!]){0,60}\\bzurück(?:gehen|wechseln|kehren)\\b)"
+          },
+          {
+            "not": {
+              "regex": "\\bback\\s+(?:to|into)\\s+(?:my\\s+)?mac ?os\\s+(?:from|after)\\s+(?:windows|linux|boot ?camp)"
+            }
+          }
+        ]
+      },
+      "once": "person",
+      "reply": [
+        "Hi @{login}, here's how to go back to an older macOS on an Intel Mac. An older macOS can't be installed over a newer one, so **your disk has to be erased**.",
+        "",
+        "**Before you start**",
+        "1. Copy your files to an external drive and check that they open. A Time Machine backup from the newer macOS isn't enough, because the older macOS won't let you restore it with Migration Assistant. A backup from before the upgrade works.",
+        "2. Choose a version that Apple supports on your Mac, because it doesn't need OpenCore or patches. For T2 Macs that Apple dropped with Tahoe, that's **Sequoia**, or **Sonoma** for the MacBook Air 2018 and 2019. BridgePatcher only supports these T2 Macs on Tahoe.",
+        "",
+        "**Create the USB installer**",
+        "1. Connect a USB drive with at least 16 GB. It gets erased.",
+        "2. In BridgePatcher, click **Create macOS Installer → Download macOS Installer**. Tick **Show Older/Beta Versions** if the version you want isn't listed. Download it and create the installer on the USB drive.",
+        "3. Only if you have a T2 Mac: hold <kbd>Command</kbd>-<kbd>R</kbd> at power-on, open **Utilities → Startup Security Utility** and allow booting from external media.",
+        "",
+        "**Install the older macOS**",
+        "1. Restart, hold <kbd>Option</kbd>, and choose **Install macOS** with the version you want. If Apple doesn't support that version on your Mac, install OpenCore on the USB drive with BridgePatcher first, and choose **EFI Boot** before the installer.",
+        "2. Open **Disk Utility**, select **Macintosh HD** and click **Erase**. Choose **APFS**, and then **Erase Volume Group**. This deletes macOS and all your files. If you have Windows on the same disk, don't erase the whole disk.",
+        "3. Quit Disk Utility, choose **Install macOS** and select the disk you erased.",
+        "4. If Apple supports this version on your Mac, choose the disk in **System Settings → General → Startup Disk**, so your Mac starts without OpenCore. Otherwise, install OpenCore on the internal disk and install the root patches again.",
+        "5. Copy your files back.",
+        "",
+        "**Without a USB drive:** hold <kbd>Shift</kbd>-<kbd>Option</kbd>-<kbd>Command</kbd>-<kbd>R</kbd> at power-on. After you've erased the volume group in Disk Utility, this can install the macOS that came with your Mac, or the closest version that's still available. You can't choose the version there.",
+        "",
+        "_Answered automatically. If you meant something else, just say so._"
+      ],
+      "reply_de": [
+        "Hallo @{login}, so kommst du auf einem Intel-Mac zu einem älteren macOS zurück. Ein älteres macOS lässt sich nicht über ein neueres installieren, deshalb **muss die Festplatte gelöscht werden**.",
+        "",
+        "**Vorher**",
+        "1. Kopiere deine Dateien auf eine externe Festplatte und prüfe, ob sie sich öffnen lassen. Ein Time-Machine-Backup vom neueren macOS reicht nicht, denn das ältere macOS kann es mit dem Migrationsassistenten nicht wiederherstellen. Ein Backup von vor dem Upgrade geht.",
+        "2. Wähle eine Version, die Apple auf deinem Mac unterstützt, denn sie braucht weder OpenCore noch Patches. Bei T2-Macs, die Apple mit Tahoe gestrichen hat, ist das **Sequoia**, beim MacBook Air 2018 und 2019 **Sonoma**. BridgePatcher unterstützt diese T2-Macs nur unter Tahoe.",
+        "",
+        "**USB-Installer erstellen**",
+        "1. Schließe einen USB-Stick mit mindestens 16 GB an. Er wird gelöscht.",
+        "2. Klicke in BridgePatcher auf **Create macOS Installer → Download macOS Installer**. Hake **Show Older/Beta Versions** an, falls die gewünschte Version nicht aufgelistet ist. Lade sie herunter und erstelle den Installer auf dem USB-Stick.",
+        "3. Nur bei T2-Macs: Beim Einschalten <kbd>Befehl</kbd>-<kbd>R</kbd> halten, **Dienstprogramme → Startsicherheitsdienstprogramm** öffnen und das Starten von externen Medien erlauben.",
+        "",
+        "**Älteres macOS installieren**",
+        "1. Starte neu, halte <kbd>Option</kbd> gedrückt und wähle **macOS … installieren** mit der gewünschten Version. Falls Apple diese Version auf deinem Mac nicht unterstützt, installiere vorher mit BridgePatcher OpenCore auf dem USB-Stick und wähle vor dem Installer **EFI Boot**.",
+        "2. Öffne das **Festplattendienstprogramm**, wähle **Macintosh HD** und klicke auf **Löschen**. Wähle **APFS** und dann **Volumegruppe löschen**. Das löscht macOS und alle deine Dateien. Falls Windows auf derselben Festplatte ist, lösche nicht die ganze Festplatte.",
+        "3. Beende das Festplattendienstprogramm, wähle **macOS installieren** und dann die gelöschte Festplatte.",
+        "4. Falls Apple diese Version auf deinem Mac unterstützt, wähle die Festplatte unter **Systemeinstellungen → Allgemein → Startvolume**, damit der Mac ohne OpenCore startet. Sonst installiere OpenCore auf der internen Festplatte und danach wieder die Root-Patches.",
+        "5. Kopiere deine Dateien zurück.",
+        "",
+        "**Ohne USB-Stick:** Halte beim Einschalten <kbd>Umschalt</kbd>-<kbd>Option</kbd>-<kbd>Befehl</kbd>-<kbd>R</kbd>. Nachdem du im Festplattendienstprogramm die Volumegruppe gelöscht hast, kann das die macOS-Version installieren, mit der dein Mac ausgeliefert wurde, oder die nächste noch verfügbare. Die Version kannst du dort nicht auswählen.",
+        "",
+        "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
+      ],
+      "questions": true
     }
   ]
 }
