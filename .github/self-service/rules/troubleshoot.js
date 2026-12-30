@@ -1,9 +1,10 @@
 // Answers problems from the website's troubleshooting pages, questions from its FAQ, and
-// hardware problems (heat, battery, speakers, failing graphics) from troubleshooting.json.
+// hardware problems (heat, battery, speakers, fans, failing graphics) from troubleshooting.json.
 //
 // Everyone gets each answer at most once per thread, and several matching topics go into one
 // comment. Answers can differ by Mac ("variants"), so a T2 Mac isn't told to install root
 // patches. For batteries the rule asks for the cycle count first and answers once it's there.
+// For a noise that could be a fan or a speaker, it explains how to tell and answers the reply.
 
 const macosSupport = require('./macos-support.js');
 
@@ -107,10 +108,22 @@ function find(text, whole, data, macs, asked = () => false) {
     }
     const variant = pickVariant(topic, mac);
     // They answered our question about the model
-    const replied = topic.ask_model && variant >= 0 && asked(topic.id);
+    const replied = (topic.ask_model && variant >= 0 && asked(topic.id))
+      || (topic.reply_to && asked(topic.reply_to) && any(topic.reply, text));
     if (replied || matches(topic, text, whole)) found.push({ topic, variant });
   }
-  return found;
+  return undecided(found, asked);
+}
+
+// A topic with "between" asks which of those topics it is. With one of them it's clear already;
+// with several, only the question is left, unless this person was asked before
+function undecided(found, asked) {
+  const question = found.find(f => f.topic.between);
+  if (!question) return found;
+  const { id, between } = question.topic;
+  const causes = found.filter(f => between.includes(f.topic.id));
+  if (causes.length === 1 || asked(id)) return found.filter(f => f !== question);
+  return found.filter(f => !causes.includes(f));
 }
 
 // ---- The answer -----------------------------------------------------------------
@@ -193,7 +206,8 @@ module.exports = {
       lines += length;
     }
     if (!picked.length) { core.info('Already answered'); return; }
-    await thread.post([...picked.map(f => marker(id(f), login)), ...answer(login, picked, data, lib.language(text))].join('\n'));
+    // A short reply ("A", "523") doesn't show the language, the person's own post does
+    await thread.post([...picked.map(f => marker(id(f), login)), ...answer(login, picked, data, lib.language(text.length < 40 ? whole : text))].join('\n'));
     core.info(`Answered: ${picked.map(id).join(', ')}`);
   },
   find, findMac, battery, answer,

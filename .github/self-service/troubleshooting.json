@@ -2164,7 +2164,12 @@
         "\\b(?:no|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:have|get|hear)[^.\\n]{0,8}) (?:sound|audio)\\b(?! (?:card|interface|issue|problem))",
         "\\b(?:sound|audio)\\b (?:is |does |has )?(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|gone|missing|crackl\\w*|distort\\w*|broken)\\b",
         "\\blautsprecher\\b[^.\\n]{0,60}\\b(?:knist\\w*|knack\\w*|kratz\\w*|brumm\\w*|verzerr\\w*|kaputt|defekt|kein ton|geh\\w* nicht|funktionier\\w* nicht|tauschen|austauschen|wechseln)\\b",
-        "\\bkein(?:en)? ton\\b"
+        "\\bkein(?:en)? ton\\b",
+        "\\bspeakers?\\b[^.\\n]{0,50}\\bnois(?:e|es|y)\\b",
+        "\\b(?:noises?|(?:weird|strange) sounds?)\\b[^.\\n]{0,30}\\bspeakers?\\b",
+        "\\bvff0\\d\\d\\b",
+        "\\blautsprecher\\b[^.\\n]{0,50}\\bgeräusch\\w*\\b",
+        "\\bgeräusch\\w*\\b[^.\\n]{0,30}\\blautsprecher\\w*\\b"
       ],
       "unless": [
         "\\b(?:bluetooth|external|usb|hdmi|displayport|airplay|homepod|externe\\w*) (?:speakers?|lautsprecher|audio|sound)\\b|\\b(?:over|through|via|über) (?:hdmi|bluetooth|displayport|airplay|usb)\\b|\\bboot ?camp|\\bwindows 1[01]"
@@ -2277,6 +2282,188 @@
             "**iMac:** Überlass das einer Werkstatt. Ab 2012 ist das Display verklebt, und das Netzteil kann dir auch ohne Stecker einen gefährlichen Stromschlag geben."
           ]
         }
+      ],
+      "reply_to": "noise",
+      "reply": [
+        "(?:^|\\n)\\W*(?:(?:it['’]?s|es ist|answer|antwort|option)\\W+)?a(?=\\W*(?:\\n|$)|\\s*[,.:;)–-])",
+        "\\bvff0\\d\\d\\b",
+        "(?<!\\b(?:not|never|nicht|\\w+n['’]t) )\\b(?:stops|stopped|gone|goes away|disappears|weg|hört auf|verschwindet)\\b[^.\\n]{0,30}\\b(?:mut(?:e|ed|ing)|stumm\\w*|without (?:any )?(?:sound|audio)|ohne ton)\\b",
+        "\\bonly (?:when|while|if)\\b[^.\\n]{0,30}\\b(?:sound|audio|music|video|playing|plays?)\\b",
+        "\\bnur,? (?:wenn|während|bei)\\b[^.\\n]{0,30}\\b(?:ton|musik|video|audio)\\b",
+        "\\b(?:it['’]?s|is|must be|probably|think|ist|wohl) (?:probably )?(?:the|a|one of the|der|ein) (?:\\w+ )?(?:speakers?|lautsprecher)\\b"
+      ]
+    },
+    {
+      "id": "fan-noise",
+      "reply_to": "noise",
+      "reply": [
+        "(?:^|\\n)\\W*(?:(?:it['’]?s|es ist|answer|antwort|option)\\W+)?b(?=\\W*(?:\\n|$)|\\s*[,.:;)–-])",
+        "\\bppf0\\d\\d\\b",
+        "\\b(?:still|also|even|not (?:stop|go away)|\\w+n['’]t (?:stop\\w*|go(?:ne)? away)|immer noch|auch)\\b[^.\\n]{0,30}\\b(?:mut(?:e|ed|ing)|stumm\\w*|without (?:any )?(?:sound|audio)|ohne ton)\\b",
+        "\\b(?:it['’]?s|is|must be|probably|think|ist|wohl) (?:probably )?(?:the|a|one of the|der|ein) (?:\\w+ )?(?:fans?|lüfter)\\b"
+      ],
+      "match": [
+        "\\bfans?\\b[^.\\n]{0,40}\\b(?:(?:nois\\w*|rattl\\w*|grind\\w*|click(?:s|ing)|scrap\\w*|squeak\\w*|squeal\\w*|whin(?:e|es|ing)|buzz\\w*|crackl\\w*|tick(?:s|ing)|knock\\w*|vibrat\\w*)|(?:broken|dead|defective|fail(?:s|ed|ing)|stopped|(?:not|\\w+n['’]t|never|no longer) (?:\\w+ )?(?:spin\\w*|turn\\w*(?! (?:off|down))|work\\w*|run\\w*|mov\\w*)))\\b",
+        "\\b(?:nois\\w*|rattl\\w*|grind\\w*|click(?:s|ing)|scrap\\w*|squeak\\w*|squeal\\w*|whin(?:e|es|ing)|buzz\\w*|crackl\\w*|tick(?:s|ing)|knock\\w*|vibrat\\w*)\\b[^.\\n]{0,30}\\bfans?\\b",
+        "\\b(?:broken|dead|defective|failing|replac\\w*|swap\\w*)\\b[^.\\n]{0,20}\\bfans?\\b",
+        "\\bppf0\\d\\d\\b",
+        "\\blüfter\\w*\\b[^.\\n]{0,40}\\b(?:(?:geräusch\\w*|klapper\\w*|schleif\\w*|klick(?:t|ende\\w*)|quietsch\\w*|kratz\\w*|brumm\\w*|knatter\\w*|knister\\w*|ratter\\w*|surr\\w*)|(?:kaputt|defekt|dreh\\w* (?:sich )?nicht|läuft nicht|geh\\w* nicht)|tauschen|austauschen|wechseln)\\b",
+        "\\b(?:geräusch\\w*|klapper\\w*|schleif\\w*|klick(?:t|ende\\w*)|quietsch\\w*|kratz\\w*|brumm\\w*|knatter\\w*|knister\\w*|ratter\\w*|surr\\w*)\\b[^.\\n]{0,30}\\blüfter\\w*\\b",
+        "\\blüftergeräusch\\w*\\b"
+      ],
+      "unless": [
+        "\\b(?:a|an|big|huge|not|no) (?:big |huge |real )?fans? of\\b"
+      ],
+      "title": {
+        "en": "A noisy or broken fan",
+        "de": "Ein lauter oder defekter Lüfter"
+      },
+      "en": [
+        "**1. Is the fan broken, or only busy?**",
+        "",
+        "- **A steady rushing sound that gets louder under load:** the fan works, and your Mac is hot. Clean it (step 2) and look in **Activity Monitor** for an app that uses a lot of processor time.",
+        "- **Rattling, grinding, scraping or clicking:** dust or a cable touches the blades, or the bearing is worn.",
+        "- **The fan doesn't spin even when your Mac is hot, or [Apple Diagnostics](https://support.apple.com/102550) (<kbd>D</kbd> at power-on) shows a code that starts with PPF:** the fan or its connection is probably broken. Don't run anything demanding until it's fixed, because your Mac can overheat.",
+        "",
+        "**2. Clean it first**",
+        "",
+        "1. Find the fan guide for your exact model on [iFixit](https://www.ifixit.com/Device/Mac). It shows the screws and tools you need.",
+        "2. Shut down and unplug everything. **Stop if the battery is swollen**, and have it replaced first.",
+        "3. Open the Mac and **disconnect the battery** before you touch anything else.",
+        "4. **Hold the blades still** and blow the dust out with short bursts of compressed air. Check that no cable touches the blades and that the fan's screws are tight.",
+        "5. Turn the blades gently with a finger. They should move freely and quietly. If they scrape or wobble, the bearing is worn, and cleaning won't fix that.",
+        "",
+        "**3. Replace it**",
+        "",
+        "1. Get a fan for your exact model. Many MacBook Pros have two, and the left and right ones are different.",
+        "2. With the battery disconnected, unplug the fan's cable carefully, take out its screws and lift it out. In some models, other parts have to come out first.",
+        "3. Put the new fan in, connect it and check that the blades turn freely.",
+        "4. Reconnect the battery, close the Mac, [reset the SMC](https://support.apple.com/102605) and run Apple Diagnostics again.",
+        "",
+        "If you don't want to open your Mac, a repair shop can do this.",
+        "",
+        "**iMac:** leave this to a repair shop. From 2012, the display is glued on, and the power supply can give you a dangerous shock even when it's unplugged."
+      ],
+      "de": [
+        "**1. Ist der Lüfter defekt oder nur beschäftigt?**",
+        "",
+        "- **Gleichmäßiges Rauschen, das unter Last lauter wird:** Der Lüfter funktioniert, und dein Mac ist heiß. Reinige ihn (Schritt 2) und such in der **Aktivitätsanzeige** nach einer App, die viel Prozessorzeit braucht.",
+        "- **Klappern, Schleifen, Kratzen oder Klicken:** Staub oder ein Kabel berührt die Flügel, oder das Lager ist verschlissen.",
+        "- **Der Lüfter dreht sich nicht, obwohl dein Mac heiß ist, oder die [Apple-Diagnose](https://support.apple.com/102550) (beim Einschalten <kbd>D</kbd>) zeigt einen Code, der mit PPF beginnt:** Der Lüfter oder sein Anschluss ist wahrscheinlich defekt. Starte bis zur Reparatur nichts Anspruchsvolles, denn dein Mac kann überhitzen.",
+        "",
+        "**2. Reinige ihn zuerst**",
+        "",
+        "1. Such auf [iFixit](https://www.ifixit.com/Device/Mac) die Lüfter-Anleitung für dein genaues Modell. Sie zeigt die Schrauben und das nötige Werkzeug.",
+        "2. Schalte den Mac aus und ziehe alle Kabel ab. **Hör auf, falls der Akku aufgebläht ist**, und lass ihn zuerst tauschen.",
+        "3. Öffne den Mac und **trenne den Akku**, bevor du etwas anderes anfasst.",
+        "4. **Halte die Flügel fest** und blase den Staub mit kurzen Stößen Druckluft heraus. Prüfe, dass kein Kabel die Flügel berührt und die Schrauben des Lüfters fest sind.",
+        "5. Drehe die Flügel vorsichtig mit dem Finger. Sie sollten sich leicht und leise bewegen. Falls sie schleifen oder wackeln, ist das Lager verschlissen, und Reinigen hilft nicht.",
+        "",
+        "**3. Tausche ihn**",
+        "",
+        "1. Besorge einen Lüfter für dein genaues Modell. Viele MacBook Pro haben zwei, und der linke und der rechte sind verschieden.",
+        "2. Ziehe bei getrenntem Akku das Kabel des Lüfters vorsichtig ab, löse seine Schrauben und nimm ihn heraus. Bei manchen Modellen müssen vorher andere Teile heraus.",
+        "3. Baue den neuen Lüfter ein, schließe ihn an und prüfe, ob sich die Flügel leicht drehen.",
+        "4. Schließe den Akku an, schließe den Mac, [setze den SMC zurück](https://support.apple.com/102605) und starte die Apple-Diagnose noch einmal.",
+        "",
+        "Falls du deinen Mac nicht öffnen möchtest, kann das eine Werkstatt machen.",
+        "",
+        "**iMac:** Überlass das einer Werkstatt. Ab 2012 ist das Display verklebt, und das Netzteil kann dir auch ohne Stecker einen gefährlichen Stromschlag geben."
+      ],
+      "variants": [
+        {
+          "models": "MacBook(?:8|9|10),1",
+          "en": [
+            "The 12-inch MacBook **has no fan**, so the noise can't come from one. It has no hard drive either, so it's usually a speaker: check whether the noise stops when you mute your Mac. If it does, reply with **A**, and you get the steps for the speakers."
+          ],
+          "de": [
+            "Das 12-Zoll-MacBook **hat keinen Lüfter**, das Geräusch kann also nicht daher kommen. Es hat auch keine Festplatte. Meistens ist es deshalb ein Lautsprecher: Prüfe, ob das Geräusch aufhört, wenn du den Mac stumm schaltest. Falls ja, antworte mit **A**, dann bekommst du die Schritte für die Lautsprecher."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "drive-noise",
+      "reply_to": "noise",
+      "reply": [
+        "(?:^|\\n)\\W*(?:(?:it['’]?s|es ist|answer|antwort|option)\\W+)?c(?=\\W*(?:\\n|$)|\\s*[,.:;)–-])"
+      ],
+      "match": [
+        "\\b(?:hdds?|hard ?(?:drives?|disks?))\\b(?: \\w+)? (?:is|keeps|has been|started|starts|makes?|making)\\b[^.\\n]{0,20}\\b(?:click(?:s|ing)|grind\\w*|scrap\\w*|(?:weird|strange|loud) (?:noises?|sounds?))\\b",
+        "\\b(?:hdd|hard ?(?:drive|disk)) (?:clicks|grinds)\\b",
+        "\\b(?:an?|the|my) (?:clicking|grinding|scraping) (?:hdd|hard ?(?:drive|disk))\\b",
+        "\\bfestplatte\\b[^.\\n]{0,40}\\b(?:klickt|klackt|klackert|schleift|kratzt)\\b"
+      ],
+      "title": {
+        "en": "A noisy hard drive",
+        "de": "Eine laute Festplatte"
+      },
+      "en": [
+        "**Back up your files now**, for example with [Time Machine](https://support.apple.com/104984) to another drive. A hard drive that clicks or grinds can fail at any moment. If it holds files you can't lose and the backup fails, switch your Mac off and ask a data recovery service.",
+        "",
+        "Then have the drive replaced, best with an SSD. A hard drive can't be repaired at home, so don't open it. For the steps, reply with \"How do I replace the hard drive with an SSD?\" and your Mac's model."
+      ],
+      "de": [
+        "**Sichere jetzt deine Daten**, zum Beispiel mit [Time Machine](https://support.apple.com/104984) auf ein anderes Laufwerk. Eine Festplatte, die klickt oder schleift, kann jederzeit ausfallen. Falls darauf Daten sind, die du nicht verlieren darfst, und die Sicherung scheitert, schalte den Mac aus und frag einen Datenrettungsdienst.",
+        "",
+        "Lass die Festplatte dann tauschen, am besten gegen eine SSD. Zu Hause lässt sie sich nicht reparieren, öffne sie also nicht. Für die Schritte antworte mit „Wie kann ich die Festplatte gegen eine SSD tauschen?“ und deinem Mac-Modell."
+      ]
+    },
+    {
+      "id": "noise",
+      "between": [
+        "fan-noise",
+        "speakers",
+        "drive-noise"
+      ],
+      "match": [
+        "\\b(?:weird|strange|odd|funny|loud|annoying|horrible|unusual|awful|terrible|rattling|grinding|clicking|buzzing|crackling|scraping|squeaking|whining|ticking|knocking|humming|vibrating) (?:\\w+ )?(?:noises?|sounds?)\\b(?! (?:card|settings?|issue|quality))",
+        "\\bnoises?\\b[^.\\n]{0,40}\\b(?:from|inside|in) (?:(?:my|the|this) )?(?:\\w+ )?(?:mac|macs|macbook(?: (?:pro|air))?|imac|mac ?mini|mac ?pro|laptop|computer)\\b",
+        "\\b(?:mac|macs|macbook(?: (?:pro|air))?|imac|mac ?mini|mac ?pro|laptop|computer)\\b[^.\\n]{0,25}\\b(?:mak(?:es?|ing)|made)\\b[^.\\n]{0,25}\\b(?:noises?|sounds?)\\b",
+        "\\b(?:mac|macs|macbook(?: (?:pro|air))?|imac|mac ?mini|mac ?pro|laptop|computer) (?:is |keeps |started )?(?:rattl\\w*|buzz\\w*|grinding|whining|squeak\\w*|clicking|humming|ticking)\\b",
+        "\\bwhat(?:['’]s| is| could be| causes)? (?:this|that) (?:\\w+ )?(?:noise|sound)\\b",
+        "\\b(?:fans?|speakers?) or (?:(?:the|my|a) )?(?:fans?|speakers?)\\b",
+        "\\b(?:komische\\w*|seltsame\\w*|laute\\w*|merkwürdige\\w*|kratzende\\w*|klickende\\w*|klapper\\w*|schleif\\w*)\\s?geräusche?\\w*\\b",
+        "\\b(?:mac\\w*|imac|laptop|rechner)\\b[^.\\n]{0,30}\\b(?:geräusch\\w*|klappert|brummt|surrt|rattert|quietscht|klickt|knistert)\\b",
+        "\\b(?:was ist|woher kommt) (?:das|dieses) (?:\\w+ )?geräusch\\b",
+        "\\b(?:lüfter|lautsprecher) oder (?:(?:die|der|den|am|an) )*(?:lüfter|lautsprecher)\\b"
+      ],
+      "unless": [
+        "\\b(?:mic|microphone|mikrofon|recording|aufnahme|notification\\w*|mitteilung\\w*|printer|drucker|image|bild|noise[- ]cancel\\w*|bluetooth|airpods?|external|externe\\w*)\\b"
+      ],
+      "title": {
+        "en": "Your Mac makes a noise",
+        "de": "Dein Mac macht Geräusche"
+      },
+      "en": [
+        "I can't listen to videos, so please find out where the noise comes from. It takes about two minutes:",
+        "",
+        "1. Turn the sound off with the mute key and quit all apps that play something.",
+        "2. Listen again. If the noise is still there, open a few heavy apps or a 4K video (still muted) and check whether it changes when the fan speeds up.",
+        "3. Shut down and start [Apple Diagnostics](https://support.apple.com/102550) with <kbd>D</kbd>. Codes that start with **PPF** mean the fan, codes that start with **VFF** mean the audio hardware. It doesn't find every fault.",
+        "",
+        "**Reply with the letter that fits, and your Mac's model:**",
+        "",
+        "- **A:** it's only there while sound plays, and stops when the Mac is muted. That's usually a **speaker**.",
+        "- **B:** it's there when muted too, and changes with the fan speed. That's usually a **fan**.",
+        "- **C:** it's there when muted too, it clicks or grinds, and your Mac has a **hard drive** (HDD). The drive may be failing, so **back up your files now**, before you try anything else.",
+        "",
+        "You then get the steps to repair or replace that part. The 12-inch MacBook has no fan and no hard drive, so there it's usually a speaker."
+      ],
+      "de": [
+        "Ich kann mir keine Videos anhören. Finde deshalb bitte heraus, woher das Geräusch kommt. Das dauert etwa zwei Minuten:",
+        "",
+        "1. Schalte den Ton mit der Stummtaste aus und beende alle Apps, die etwas abspielen.",
+        "2. Hör noch einmal hin. Falls das Geräusch noch da ist, öffne ein paar anspruchsvolle Apps oder ein 4K-Video (weiter stumm) und achte darauf, ob es sich ändert, wenn der Lüfter schneller wird.",
+        "3. Schalte den Mac aus und starte mit <kbd>D</kbd> die [Apple-Diagnose](https://support.apple.com/102550). Codes, die mit **PPF** beginnen, meinen den Lüfter, Codes mit **VFF** die Audio-Hardware. Sie findet nicht jeden Fehler.",
+        "",
+        "**Antworte mit dem passenden Buchstaben und deinem Mac-Modell:**",
+        "",
+        "- **A:** Es ist nur da, während Ton läuft, und hört auf, wenn der Mac stumm ist. Das ist meistens ein **Lautsprecher**.",
+        "- **B:** Es ist auch stumm da und ändert sich mit der Lüfterdrehzahl. Das ist meistens ein **Lüfter**.",
+        "- **C:** Es ist auch stumm da, klickt oder schleift, und dein Mac hat eine **Festplatte** (HDD). Sie fällt vielleicht bald aus. **Sichere deshalb jetzt deine Daten**, bevor du etwas anderes versuchst.",
+        "",
+        "Danach bekommst du die Schritte, um das Teil zu reparieren oder zu tauschen. Das 12-Zoll-MacBook hat weder Lüfter noch Festplatte, dort ist es also meistens ein Lautsprecher."
       ]
     },
     {
