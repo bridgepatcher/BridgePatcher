@@ -1,4 +1,18 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2031000 - 4.0.0 beta 31
+This release fixes Touch ID on T1 Macs with SMBIOS spoofing, makes 15-inch and 17-inch MacBook Pros spoof to the right model, and warns you that FeatureUnlock can crash Control Center.
+
+**If you use SMBIOS spoofing on one of these MacBook Pros:** build and install OpenCore with this version, and then restart. If "SMBIOS Spoof Level" is set to "None" and you don't use custom serial numbers, you don't have to do anything.
+
+**If menu bar items such as the clock or Wi-Fi disappear:** check if FeatureUnlock is turned on in the settings. If you switched from Dortania's OpenCore Legacy Patcher, it may have been turned on without you noticing, and this update doesn't turn it off. Set it to "Disabled", build and install OpenCore, and then restart.
+
+This release:
+- fixes Touch ID not working on T1 Macs (MacBookPro13,2, MacBookPro13,3, MacBookPro14,2 and MacBookPro14,3) when "SMBIOS Spoof Level" was set to "Moderate" or "Advanced", or when custom serial numbers were used. BridgePatcher replaced Apple's DataHub with OpenCore's empty one, so macOS no longer saw the T1 chip. It now keeps Apple's DataHub, like it already does on T2 Macs. This hasn't been tested on a real T1 Mac yet, so please report any problems. thx [cook0001](https://github.com/cook0001) ([#1308](https://github.com/bridgepatcher/BridgePatcher/pull/1308))
+- fixes 15-inch and 17-inch MacBook Pros being spoofed as the 13-inch MacBook Pro 2020 (MacBookPro16,2). They're now spoofed as the 16-inch MacBook Pro 2019 (MacBookPro16,1). This only affects you if "SMBIOS Spoof Level" isn't "None" and you didn't choose a model yourself. thx [cook0001](https://github.com/cook0001) ([#1309](https://github.com/bridgepatcher/BridgePatcher/pull/1309))
+- warns you in the FeatureUnlock setting that it can crash Control Center, which makes menu bar items disappear. The crashes themselves aren't fixed, so leave it turned off if you don't need it. Reported by [SrDarkWarrior](https://github.com/SrDarkWarrior), thx [cook0001](https://github.com/cook0001) ([#1311](https://github.com/bridgepatcher/BridgePatcher/pull/1311), [#1310](https://github.com/bridgepatcher/BridgePatcher/issues/1310))
+- no longer turns on FeatureUnlock when you switch from Dortania's OpenCore Legacy Patcher and had it turned on there. It's off by default in BridgePatcher, and if you turned it on in BridgePatcher itself, it stays on ([#1311](https://github.com/bridgepatcher/BridgePatcher/pull/1311))
+- fixes the build log showing a T1 chip for the MacBookPro14,1, which doesn't have one, and not showing it for the MacBookPro13,2 and MacBookPro13,3 ([#1309](https://github.com/bridgepatcher/BridgePatcher/pull/1309))
+
 ## 4.0.0.2030000 - 4.0.0 beta 30
 This release stops the installer from replacing BridgePatcher while it's open, makes the uninstaller tell you if it didn't remove anything, and updates the tools for "OpenCore Vaulting".
 
