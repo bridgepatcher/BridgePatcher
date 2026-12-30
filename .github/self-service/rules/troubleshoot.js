@@ -8,7 +8,7 @@
 const macosSupport = require('./macos-support.js');
 
 const MAX_TOPICS = 3;
-const MAX_LINES = 45;   // No second topic after a long one
+const MAX_LINES = 70;   // A slow Mac can need a new drive and more memory
 
 const QUESTION_RE = /\?|^\W*(?:how|what|why|where|when|which|can|could|is|are|do|does|should|will|wie|was|warum|wieso|wo|wann|welche\w*|kann|ist|soll|geht|gibt)\b|\b(?:how (?:do|can|to)|wie (?:kann|man))\b/i;
 // "it's fixed now", but not "still not fixed"
