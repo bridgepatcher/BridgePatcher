@@ -1236,13 +1236,17 @@ class ZSHFunctions:
 
     def generate_load_update_check_agent(self) -> str:
         """
-        ZSH function to load the background update check for the logged-in user
+        ZSH function to load or reload the background update check for the logged-in user
 
         LaunchAgents in /Library/LaunchAgents are only picked up at the next login,
-        so without this the first background check would wait until then. Only
-        done when installing to the running system with a user logged in, and only
-        if it isn't loaded yet: an update installed by the background check runs
-        inside this job, and reloading it would kill the installing process.
+        so without this the first background check would wait until then. When the
+        agent is already loaded and idle, it is reloaded (bootout + bootstrap) so
+        launchd refreshes its Background Task Management launch constraint for the
+        newly installed binary's CDHash (private-CA builds use CDHash-pinned LWCRs,
+        which AMFI enforces with CODESIGNING 4 when SIP is enabled). If the agent
+        is currently active (for example an older build running an in-process
+        background update), leave it alone so the installing process is not killed
+        mid-update.
         """
 
         _script = ""
@@ -1264,17 +1268,21 @@ class ZSHFunctions:
         _script += "        return 0\n"
         _script += "    fi\n\n"
 
-        # Already loaded: leave it alone. It runs the binary at the same path, so it
-        # already runs the version being installed. A bootout here also killed the
-        # update check's own process when it was the one installing this package
-        # (an update found in the background), before it could finish and relaunch.
-        _script += "    if /bin/launchctl print \"gui/$consoleUID/$label\" >/dev/null 2>&1; then\n"
-        _script += "        echo \"Update check already loaded for UID $consoleUID\"\n"
-        _script += "        return 0\n"
-        _script += "    fi\n\n"
-
-        _script += "    echo \"Loading update check for UID $consoleUID\"\n"
-        _script += "    /bin/launchctl bootstrap \"gui/$consoleUID\" \"$agentPath\" 2>/dev/null || echo \"Failed to load the update check, it starts at the next login\"\n"
+        # Reload when loaded and idle so launchd refreshes the BTM launch constraint
+        # (CDHash-pinned LWCR for private-CA builds) for the new binary. Skip bootout
+        # while active so an older build's in-process background update is not killed
+        # before it finishes and relaunches.
+        _script += "    local statusOutput\n"
+        _script += "    if ! statusOutput=$(/bin/launchctl print \"gui/$consoleUID/$label\" 2>/dev/null); then\n"
+        _script += "        echo \"Loading update check for UID $consoleUID\"\n"
+        _script += "        /bin/launchctl bootstrap \"gui/$consoleUID\" \"$agentPath\" 2>/dev/null || echo \"Failed to load the update check, it starts at the next login\"\n"
+        _script += "    elif print -r -- \"$statusOutput\" | /usr/bin/grep -q \"state = not running\"; then\n"
+        _script += "        echo \"Reloading idle update check for UID $consoleUID\"\n"
+        _script += "        /bin/launchctl bootout \"gui/$consoleUID/$label\" 2>/dev/null || true\n"
+        _script += "        /bin/launchctl bootstrap \"gui/$consoleUID\" \"$agentPath\" 2>/dev/null || { /bin/sleep 1; /bin/launchctl bootstrap \"gui/$consoleUID\" \"$agentPath\" 2>/dev/null; } || echo \"Failed to load the update check, it starts at the next login\"\n"
+        _script += "    else\n"
+        _script += "        echo \"Update check is active for UID $consoleUID; leaving it running\"\n"
+        _script += "    fi\n"
         _script += "    return 0\n"
         _script += "}\n"
 
