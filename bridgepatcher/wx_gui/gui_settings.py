@@ -64,6 +64,7 @@ class SettingsFrame(wx.Frame):
         auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
         auto_update.AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY,
         detect.DISABLED_PATCHSETS_KEY,
+        global_settings.SMBIOS_IDENTITY_KEY,
     )
 
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
@@ -893,7 +894,7 @@ Hardware Information:
             self.frame_modal,
             (
                 "Reset all BridgePatcher settings to their defaults?\n\n"
-                "This includes the OpenCore settings (also SIP and custom serial numbers), the macOS settings, "
+                "This includes the OpenCore settings (also SIP, custom serial numbers and the remembered serial number), the macOS settings, "
                 "the patches you unchecked in Configure Patches, the update channel and Experimental Features. "
                 "Automatic updates are turned on again and an active update snooze ends.\n\n"
                 "The OpenCore and root patches already installed on this Mac aren't changed. "

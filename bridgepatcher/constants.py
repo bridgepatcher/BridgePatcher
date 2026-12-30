@@ -336,6 +336,7 @@ class Constants:
         ### Serial Number Overrides
         self.custom_serial_number:       str = ""  # Set SMBIOS serial number
         self.custom_board_serial_number: str = ""  # Set SMBIOS board serial number
+        self.new_serial_after_update:    bool = False  # Generate new serials after each app update (Advanced only)
 
         ## FeatureUnlock Settings
         self.fu_status:    bool = False  # Enable FeatureUnlock

@@ -785,6 +785,25 @@ def get_firmware_vendor(*, decode: bool = False):
     return value
 
 
+def get_system_id():
+    """
+    System UUID the booted firmware or OpenCore passed to macOS, as raw bytes
+
+    IOPlatformUUID can't be used instead, macOS derives it from this one.
+    """
+    platform = ioreg.IORegistryEntryFromPath(ioreg.kIOMasterPortDefault, b"IODeviceTree:/efi/platform")
+    if not platform:
+        return None
+
+    value = ioreg.IORegistryEntryCreateCFProperty(platform, "system-id", ioreg.kCFAllocatorDefault, ioreg.kNilOptions)
+    ioreg.IOObjectRelease(platform)
+
+    if not value:
+        return None
+
+    return ioreg.corefoundation_to_native(value)
+
+
 def find_apfs_physical_volume(device):
     # ex: disk3s1s1
     # return: [disk0s2]

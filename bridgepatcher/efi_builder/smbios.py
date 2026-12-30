@@ -17,7 +17,8 @@ from .. import constants
 
 from ..support import (
     utilities,
-    generate_smbios
+    generate_smbios,
+    global_settings
 )
 from ..datasets import (
     smbios_data,
@@ -392,17 +393,7 @@ class BuildSMBIOS:
         Implements a full SMBIOS replacement, including serial numbers
         """
 
-        if self.constants.custom_serial_number == "" or self.constants.custom_board_serial_number == "":
-            if self.constants.opencore_build_for_t2 is True:
-                sn, mlb = self._generate_serials_t2()
-            else:
-                macserial_output = subprocess.run([self.constants.macserial_path, "--generate", "--model", self.spoofed_model, "--num", "1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                macserial_output = macserial_output.stdout.decode().strip().split(" | ")
-                sn = macserial_output[0]
-                mlb = macserial_output[1]
-        else:
-            sn = self.constants.custom_serial_number
-            mlb = self.constants.custom_board_serial_number
+        sn, mlb, system_uuid = self._resolve_identity()
         self.config["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["run-efi-updater"] = "No"
         self.config["PlatformInfo"]["Automatic"] = True
         self.config["PlatformInfo"]["UpdateDataHub"] = True
@@ -416,9 +407,124 @@ class BuildSMBIOS:
         self.config["PlatformInfo"]["Generic"]["SystemProductName"] = self.spoofed_model
         self.config["PlatformInfo"]["Generic"]["SystemSerialNumber"] = sn
         self.config["PlatformInfo"]["Generic"]["MLB"] = mlb
-        self.config["PlatformInfo"]["Generic"]["SystemUUID"] = str(uuid.uuid4()).upper()
+        self.config["PlatformInfo"]["Generic"]["SystemUUID"] = system_uuid
         self.config["NVRAM"]["Add"][constants.NVRAM_GUID][f"{constants.NVRAM_PREFIX}Spoofed-SN"] = sn
         self.config["NVRAM"]["Add"][constants.NVRAM_GUID][f"{constants.NVRAM_PREFIX}Spoofed-MLB"] = mlb
+
+
+    def _resolve_identity(self) -> tuple:
+        """
+        Serial number, board serial number and system UUID for Advanced SMBIOS spoofing
+
+        MDM and app activations are tied to them, so this Mac keeps the same ones when
+        OpenCore is rebuilt, for example after an app update. New ones are only generated:
+        - for the first Advanced build
+        - after switching to another SMBIOS model, as serials belong to a model
+        - after an app update, if the user turned on new_serial_after_update
+        """
+
+        serials = (self.constants.custom_serial_number, self.constants.custom_board_serial_number)
+        if "" in serials:
+            serials = None
+
+        # Builds for another Mac must not share this Mac's identity
+        if self.constants.custom_model or self.constants.validate is True:
+            sn, mlb = serials or self._generate_serials()
+            return sn, mlb, str(uuid.uuid4()).upper()
+
+        settings   = global_settings.GlobalEnviromentSettings()
+        remembered = self._remembered_identity(settings.read_property(global_settings.SMBIOS_IDENTITY_KEY))
+
+        # If they're not in the settings, defaults.py read them from the booted OpenCore
+        entered_by_user = serials is not None and settings.read_property("GUI:custom_serial_number") == serials[0]
+
+        if self.constants.new_serial_after_update is True:
+            if not entered_by_user:
+                serials = None
+            if serials is None and remembered and remembered["Version"] != self.constants.patcher_version:
+                logging.info("- Generating a new serial number, as this is a new BridgePatcher version")
+                remembered = None
+        if remembered is None and (entered_by_user or self.constants.new_serial_after_update is False):
+            remembered = self._booted_identity()
+
+        if serials is None and remembered and remembered["Model"] == self.spoofed_model and remembered.get("Custom") is not True:
+            logging.info("- Keeping this Mac's spoofed serial number")
+            serials = (remembered["SerialNumber"], remembered["BoardSerialNumber"])
+
+        sn, mlb = serials or self._generate_serials()
+        if remembered and (remembered["SerialNumber"], remembered["BoardSerialNumber"]) == (sn, mlb):
+            system_uuid = remembered["SystemUUID"]
+        else:
+            system_uuid = str(uuid.uuid4()).upper()
+
+        if settings.write_property(global_settings.SMBIOS_IDENTITY_KEY, {
+            "Model":             self.spoofed_model,
+            "SerialNumber":      sn,
+            "BoardSerialNumber": mlb,
+            "SystemUUID":        system_uuid,
+            "Custom":            entered_by_user,  # Not kept once the user removes them again
+            "Version":           self.constants.patcher_version,
+        }) is not True:
+            logging.warning("- Unable to remember the serial number, it may change the next time OpenCore is built")
+
+        return sn, mlb, system_uuid
+
+
+    def _remembered_identity(self, identity) -> dict | None:
+        """
+        Identity stored by an earlier build, or None if it's missing or damaged
+        """
+
+        keys = ("Model", "SerialNumber", "BoardSerialNumber", "SystemUUID", "Version")
+        if not isinstance(identity, dict) or not all(isinstance(identity.get(key), str) and identity[key] for key in keys):
+            return None
+        try:
+            uuid.UUID(identity["SystemUUID"])
+        except ValueError:
+            return None
+        return identity
+
+
+    def _booted_identity(self) -> dict | None:
+        """
+        Identity the booted OpenCore spoofs, for EFIs built before it was remembered
+
+        OpenCore deletes the serial variables at boot unless its own config sets them,
+        so they're never left over from an EFI booted earlier.
+        """
+
+        sn  = utilities.get_patcher_nvram("Spoofed-SN")
+        mlb = utilities.get_patcher_nvram("Spoofed-MLB")
+        if not sn or not mlb:
+            return None
+
+        # OpenCore passes the UUID on in the byte order it's written in
+        system_id = utilities.get_system_id()
+        if isinstance(system_id, bytes) and len(system_id) == 16:
+            system_uuid = str(uuid.UUID(bytes=system_id)).upper()
+        else:
+            logging.info("- Unable to read the current system UUID, generating a new one")
+            system_uuid = str(uuid.uuid4()).upper()
+
+        return {
+            "Model":             self.constants.computer.reported_model,
+            "SerialNumber":      sn,
+            "BoardSerialNumber": mlb,
+            "SystemUUID":        system_uuid,
+        }
+
+
+    def _generate_serials(self) -> tuple:
+        """
+        Generate a serial number/MLB pair with macserial
+        """
+
+        if self.constants.opencore_build_for_t2 is True:
+            return self._generate_serials_t2()
+
+        macserial_output = subprocess.run([self.constants.macserial_path, "--generate", "--model", self.spoofed_model, "--num", "1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        macserial_output = macserial_output.stdout.decode().strip().split(" | ")
+        return macserial_output[0], macserial_output[1]
 
 
     def _prepare_usb_map_t2(self) -> None:
@@ -447,7 +553,7 @@ class BuildSMBIOS:
         """
         T2 builder: generate a serial number/MLB pair with macserial
 
-        Same as Dortania's call in _advanced_serial_patch(), plus a timeout and readable
+        Same as Dortania's call in _generate_serials(), plus a timeout and readable
         errors when macOS blocks macserial or it has no data for the spoofed model.
         """
 

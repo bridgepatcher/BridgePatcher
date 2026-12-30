@@ -864,6 +864,18 @@ class OCSettingsFrame(wx.Frame):
                         "Universal Control on unsupported Macs",
                     ],
                 },
+                "New Serial After Each Update": {
+                    "type": "checkbox",
+                    "value": self.constants.new_serial_after_update,
+                    "variable": "new_serial_after_update",
+                    "description": [
+                        "Change the serial number and UUID",
+                        "after each BridgePatcher update.",
+                        "Only used if the level is Advanced and",
+                        "no custom serial numbers are set.",
+                        "Can break MDM and app activations.",
+                    ],
+                },
                 "Serial Spoofing": {
                     "type": "title",
                 },
