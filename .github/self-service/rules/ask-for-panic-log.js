@@ -10,6 +10,8 @@
 // removed once that person adds the log, and the label once nobody's log is
 // missing. Maintainers, security reports and feature requests are skipped.
 
+const { ownWords, personsMessages } = require('../lib.js');
+
 const LABEL = 'needs-panic-log';
 const MARKER_PREFIX = '<!-- panic-log-bot:';
 
@@ -26,14 +28,6 @@ const SOLVED_RE = /\b(?:fixe[sd]|solve[sd]|resolve[sd]|cured)\s+(?:(?:the|my|thi
 // "Does it kernel panic?", "What is a kernel panic?" ask about panics instead of reporting one
 const QUESTION_RE = /^(?:so\s+|and\s+|but\s+)?(?:what(?:['’]s| is| are)|does|did|do|is|are|will|would|was ist|was sind|gibt es|bekommst|hast du)\b[^\n]*\?\s*$/i;
 const OWN_RE = /\b(?:i|my|me|mein\w*|ich|mir)\b/i;
-
-// The person's own words: no quotes of others, form headings, code or comments
-function ownWords(text) {
-  return (text || '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/```[\s\S]*?(?:```|$)/g, '')
-    .split('\n').filter(l => !/^\s*(?:>|###\s)/.test(l)).join('\n');
-}
 
 function reportsPanic(text) {
   return ownWords(text).split(/(?<=[.!?])\s+|\n+/).some(sentence => {
@@ -170,30 +164,6 @@ const REPLY = {
 
 // ---- Rule -------------------------------------------------------------------
 
-// What the person who triggered this wrote here, oldest first, or null when
-// this rule doesn't apply to them
-async function personsMessages({ thread, lib, core }) {
-  const { actor, comment, data } = thread;
-  if (thread.isPullRequest || !actor || actor.type === 'Bot' || thread.actorIsMaintainer) return null;
-  // Contributors commenting on someone else's issue are helping, not reporting (#1113)
-  if (comment && !thread.commentByAuthor && thread.actorAssociation === 'CONTRIBUTOR') { core.info('Skipped: contributor helping'); return null; }
-  if (data.state && data.state !== 'open') { core.info('Skipped: closed'); return null; }
-
-  const labels = thread.labelNames().map(l => l.toLowerCase());
-  const SKIP_LABELS = ['bot-ignore', 'security', 'vulnerability', 'enhancement', 'feature request', 'documentation', 'announcement'];
-  if (labels.some(l => SKIP_LABELS.includes(l))) { core.info('Skipped: skip label'); return null; }
-  if (lib.isStatusSummary(comment ? (comment.body || '') : `${thread.title}\n${thread.body}`)) return null;
-  const report = lib.classifyReport(thread.title, thread.body);
-  if (report.isSecurity || (report.usedForm && report.isSuggestion)) { core.info('Skipped: not a problem report'); return null; }
-
-  const all = await thread.comments();
-  const messages = all.filter(c => c.user && c.user.login === actor.login).map(c => c.body || '');
-  if (data.user && data.user.login === actor.login) messages.unshift(`${thread.title}\n${thread.body}`);
-  // Replies in discussions aren't in the list
-  if (comment && !messages.includes(comment.body || '')) messages.push(comment.body || '');
-  return messages;
-}
-
 module.exports = {
   name: 'Ask for the panic log',
   events: [
@@ -201,7 +171,7 @@ module.exports = {
     'discussion.created', 'discussion.edited', 'discussion_comment.created',
   ],
   async run({ thread, facts, lib, core }) {
-    const messages = await personsMessages({ thread, lib, core });
+    const messages = await personsMessages(thread, core);
     if (!messages) return;
 
     // {} when the photos couldn't be read: they then count as the log
@@ -235,7 +205,7 @@ module.exports = {
   // Called by the workflow before the OCR step: which photos have to be read?
   async photos({ github, context, core }) {
     const lib = require('../lib.js');
-    const messages = await personsMessages({ thread: lib.makeThread({ github, context, core }), lib, core });
+    const messages = await personsMessages(lib.makeThread({ github, context, core }), core);
     return messages ? photosToRead(messages) : [];
   },
   // For tests

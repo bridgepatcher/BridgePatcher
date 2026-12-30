@@ -25,6 +25,7 @@ const RULES = [
   'applekeystore-timeout',
   'safari-cryptex-panic',
   'ask-for-panic-log',
+  'printer',
   'where',
 ];
 
@@ -57,6 +58,7 @@ module.exports = async ({ github, context, core }) => {
     panicImages: readJson(`${tmp}/self-service/panic-images.json`),
     index: readJson(`${tmp}/self-service/index.json`),
     knownIssues: readJson(path.join(__dirname, 'known-issues.json')),
+    printers: readJson(path.join(__dirname, 'printers.json')),
   };
 
   // Shared between rules, e.g. known-issues tells where.js that it already answered
