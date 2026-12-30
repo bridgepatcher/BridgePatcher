@@ -26,6 +26,20 @@ next to the downloads and run `shasum -a 256 -c sums.txt`.
 
 <!-- releases (newest first) -->
 
+<!-- release: 4.0.0.2032000 -->
+## 4.0.0.2032000
+
+[Release page](https://github.com/bridgepatcher/BridgePatcher/releases/tag/4.0.0.2032000) · published 2026-12-30
+
+Recorded 2026-12-31 00:04 EET (UTC+2):
+
+```
+87c5b170247204653d70a1f496e258b9904fd836bfd8258f48ada4f33dca83fc  AutoPkg-Assets.pkg
+7fed16b29645ffdff8220e940850849e1e2ce09a3748a795655cb693f748f1df  BridgePatcher-Uninstaller.pkg
+1f676a48721c0819440836daab309b4dbe6132ec7941f7ee3c7467e47af8b04c  BridgePatcher.pkg
+76f869ef5bba63a248de236a955253724999de9a0abc7f2a263903726a5db8b5  BridgePatcher.pkg.sigstore.json
+```
+
 <!-- release: 4.0.0.2031000 -->
 ## 4.0.0.2031000
 
