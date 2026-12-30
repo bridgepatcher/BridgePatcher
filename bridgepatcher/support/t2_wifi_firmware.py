@@ -260,13 +260,15 @@ def _verify_against_manifest(
     )
 
 
-def verify_firmware_dir(subdir: str, firmware_dir: Path) -> FirmwareVerificationResult:
+def verify_firmware_dir(subdir: str, firmware_dir: Path, revision: str | None = None) -> FirmwareVerificationResult:
     """
     Cryptographically verify that firmware_dir contains every file listed in one
     complete verified SHA-256 manifest revision for subdir, rejecting escaping
-    symlinks, mixed revisions, and mismatches.
+    symlinks, mixed revisions, and mismatches. With revision, only that one is accepted.
     """
-    revisions = get_verified_manifests(subdir)
+    revisions = [
+        entry for entry in get_verified_manifests(subdir) if revision is None or entry[0] == revision
+    ]
     if not revisions:
         return FirmwareVerificationResult(
             ok=False,
@@ -386,6 +388,26 @@ def is_firmware_staged(model: str, target_root: Path = Path("/")) -> bool:
     if dest is None or not dest.is_dir():
         return False
     return verify_firmware_dir(spec[1], dest).ok
+
+
+def newest_firmware_revision(model: str) -> str | None:
+    """
+    Returns the newest verified firmware revision for model (listed first in t2_wifi_data.py).
+    """
+    spec = get_model_wifi_spec(model)
+    revisions = get_verified_manifests(spec[1]) if spec is not None and spec[2] else []
+    return revisions[0][0] if revisions else None
+
+
+def is_firmware_outdated(model: str, target_root: Path = Path("/")) -> bool:
+    """
+    Returns True if intact firmware is staged for model, but from an older verified revision.
+    """
+    dest = staged_firmware_dir(model, target_root=target_root)
+    if dest is None or not dest.is_dir():
+        return False
+    result = verify_firmware_dir(get_model_wifi_spec(model)[1], dest)
+    return result.ok and result.revision != newest_firmware_revision(model)
 
 
 def _expand_source_candidates(subdir: str, explicit_source: Path | None) -> list[Path]:
@@ -2058,13 +2080,18 @@ def extract_firmware_from_apple_ota(
     subdir: str,
     work_root: Path,
     ota_candidates: list[tuple[str, str, str]] | None = None,
+    revision: str | None = None,
 ) -> tuple[Path, str]:
     """
     Discover an official Apple pre-Tahoe macOS update archive for `subdir` and extract
     only usr/share/firmware/wifi/<subdir> via HTTP Range requests.
+    With revision, only that one is accepted, and only its macOS version is downloaded.
     Returns (extracted_firmware_dir, source_description).
     """
     candidates = ota_candidates if ota_candidates is not None else discover_apple_ota_urls(subdir)
+    major = re.search(r"macOS\s+(\d+)", revision or "")
+    if major:
+        candidates = [item for item in candidates if _parse_version_tuple(item[0])[:1] == (int(major.group(1)),)]
     if not candidates:
         raise ValueError(
             f"No official Apple update archive found matching {installer_hint_for_subdir(subdir)}."
@@ -2082,7 +2109,7 @@ def extract_firmware_from_apple_ota(
             last_error = f"macOS {os_ver}: {exc}"
             logging.warning(f"- Failed fetching {subdir} from {label}: {exc}")
             continue
-        res = verify_firmware_dir(subdir, extracted_dir)
+        res = verify_firmware_dir(subdir, extracted_dir, revision=revision)
         if res.ok:
             logging.info(f"- Extracted verified {subdir} from {label} ({rx_bytes / 1e6:.1f} MB downloaded)")
             return extracted_dir, f"{label} ({rx_bytes / 1e6:.1f} MB partial fetch)"
@@ -2096,9 +2123,11 @@ def extract_firmware_from_apple_ota(
 def find_verified_donor_dir(
     model: str,
     explicit_source: Path | None = None,
+    revision: str | None = None,
 ) -> tuple[Path | None, list[FirmwareVerificationResult]]:
     """
     Locate and cryptographically verify a local donor firmware directory for model.
+    With revision, only that one is accepted.
     """
     spec = get_model_wifi_spec(model)
     if spec is None or not spec[2]:
@@ -2118,7 +2147,7 @@ def find_verified_donor_dir(
             continue
         seen.add(key)
 
-        result = verify_firmware_dir(subdir, candidate)
+        result = verify_firmware_dir(subdir, candidate, revision=revision)
         checked.append(result)
         if result.ok:
             return candidate, checked
@@ -2191,6 +2220,7 @@ def stage_firmware(
     target_root: Path = Path("/"),
     use_root: bool = True,
     allow_apple_download: bool = False,
+    revision: str | None = None,
 ) -> tuple[bool, str]:
     """
     Stage cryptographically verified donor Wi-Fi firmware for model into
@@ -2198,6 +2228,10 @@ def stage_firmware(
 
     Only runs when computer (the running Mac) is model with the expected Wi-Fi chip,
     see check_host_hardware().
+
+    With revision, only that one is staged (used for updates): firmware from another
+    revision counts neither as a source nor as already staged, and stays in place
+    if the wanted one can't be found.
     """
     spec = get_model_wifi_spec(model)
     if spec is None:
@@ -2224,11 +2258,11 @@ def stage_firmware(
         return False, str(exc)
 
     if explicit_source is None and dest_dir.is_dir():
-        existing = verify_firmware_dir(subdir, dest_dir)
+        existing = verify_firmware_dir(subdir, dest_dir, revision=revision)
         if existing.ok:
             return True, f"Verified {chip} firmware ({existing.matched_files} files) is already staged at {dest_dir}."
 
-    donor_dir, checked = find_verified_donor_dir(model, explicit_source=explicit_source)
+    donor_dir, checked = find_verified_donor_dir(model, explicit_source=explicit_source, revision=revision)
     donor_label = str(donor_dir) if donor_dir is not None else ""
     installer_candidates: list[Path] = []
     if donor_dir is None:
@@ -2260,7 +2294,7 @@ def stage_firmware(
             donor_result: FirmwareVerificationResult | None = None
 
             if donor_dir is not None:
-                donor_result = checked[-1] if checked and checked[-1].ok else verify_firmware_dir(subdir, donor_dir)
+                donor_result = checked[-1] if checked and checked[-1].ok else verify_firmware_dir(subdir, donor_dir, revision=revision)
                 if not donor_result.ok:
                     detail = donor_result.errors[0] if donor_result.errors else "verification failed"
                     return False, f"Verification failed for donor {donor_dir}: {detail}"
@@ -2276,7 +2310,7 @@ def stage_firmware(
                         last_error = f"{inst_path.name}: {exc}"
                         logging.warning(f"- Failed extracting {subdir} from {inst_path}: {exc}")
                         continue
-                    candidate_result = verify_firmware_dir(subdir, extracted_dir)
+                    candidate_result = verify_firmware_dir(subdir, extracted_dir, revision=revision)
                     if candidate_result.ok:
                         donor_dir = extracted_dir
                         donor_result = candidate_result
@@ -2290,8 +2324,8 @@ def stage_firmware(
                     remote_root = tmp_root / "extract-apple-cdn"
                     remote_root.mkdir(parents=True, exist_ok=True)
                     try:
-                        extracted_dir, remote_label = extract_firmware_from_apple_ota(subdir, remote_root)
-                        candidate_result = verify_firmware_dir(subdir, extracted_dir)
+                        extracted_dir, remote_label = extract_firmware_from_apple_ota(subdir, remote_root, revision=revision)
+                        candidate_result = verify_firmware_dir(subdir, extracted_dir, revision=revision)
                         if candidate_result.ok:
                             donor_dir = extracted_dir
                             donor_result = candidate_result
@@ -2349,18 +2383,21 @@ def stage_firmware(
                         return False, f"Root staging verification failed for {subdir}: {'; '.join(staged_check.errors[:5])}"
 
                     _validate_dest_parent(resolved_target, dest_dir)
-                    manifest_files = [str(dest_dir / filename) for filename in sorted(matched_manifest)]
+                    # Copied next to dest_dir first, so a failed copy leaves working firmware in place
+                    new_dir = dest_root / f".{subdir}.new"
+                    manifest_files = [str(new_dir / filename) for filename in sorted(matched_manifest)]
                     commands: list[list[str]] = []
                     if not dest_root.is_dir():
                         commands.append(["/bin/mkdir", "-p", str(dest_root)])
                         commands.append(["/bin/chmod", "0755", str(dest_root)])
-                    if dest_dir.exists() or dest_dir.is_symlink():
-                        commands.append(["/bin/rm", "-rf", str(dest_dir)])
                     commands.extend([
-                        ["/bin/cp", "-RP", str(root_staged_dir), str(dest_dir)],
-                        ["/usr/sbin/chown", "-R", "root:wheel", str(dest_dir)],
-                        ["/bin/chmod", "0755", str(dest_dir)],
+                        ["/bin/rm", "-rf", str(new_dir)],
+                        ["/bin/cp", "-RP", str(root_staged_dir), str(new_dir)],
+                        ["/usr/sbin/chown", "-R", "root:wheel", str(new_dir)],
+                        ["/bin/chmod", "0755", str(new_dir)],
                         ["/bin/chmod", "0644", *manifest_files],
+                        ["/bin/rm", "-rf", str(dest_dir)],
+                        ["/bin/mv", str(new_dir), str(dest_dir)],
                     ])
                     for cmd in commands:
                         res = subprocess_wrapper.run_as_root(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

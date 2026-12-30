@@ -2,8 +2,10 @@
 
 import contextlib
 import copy
+import hashlib
 import importlib
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,12 +32,13 @@ def tearDownModule():
 
 def _constants(model="MacBookAir9,1", device_id=0x4488, detected_os=None):
     computer = SimpleNamespace(real_model=model, t2_chip=True, wifi=SimpleNamespace(vendor_id=0x14E4, device_id=device_id))
-    return SimpleNamespace(computer=computer, detected_os=detected_os or os_data.os_data.tahoe, patcher_version="1.0")
+    return SimpleNamespace(computer=computer, detected_os=detected_os or os_data.os_data.tahoe, patcher_version="1.0", t2wlanhashstore_version="1.2.0")
 
 
 class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
 
-    def _run(self, constants, settings=None, staged_already=False, helper=True, online=True, lock=True, result=(True, "ok")):
+    def _run(self, constants, settings=None, staged_already=False, helper=True, online=True, lock=True, result=(True, "ok"),
+             outdated=False, hashstore="1.2.0"):
         self.settings = {} if settings is None else settings
         store = mock.MagicMock()
         store.read_property.side_effect = self.settings.get
@@ -52,6 +55,8 @@ class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
         self.stage = stage
         with mock.patch.object(auto_update.global_settings, "GlobalEnviromentSettings", return_value=store), \
              mock.patch.object(auto_update.t2_wifi_firmware, "is_firmware_staged", return_value=staged_already), \
+             mock.patch.object(auto_update.t2_wifi_firmware, "is_firmware_outdated", return_value=outdated), \
+             mock.patch.object(auto_update.utilities, "check_kext_loaded", return_value=hashstore), \
              mock.patch.object(auto_update.t2_wifi_firmware, "stage_firmware", stage), \
              mock.patch.object(auto_update.subprocess_wrapper, "run_as_root_without_prompt",
                                return_value=subprocess.CompletedProcess([], 0) if helper else None) as self.probe, \
@@ -63,6 +68,7 @@ class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
     def test_stages_missing_firmware(self):
         self.assertTrue(self._run(_constants()))
         self.assertTrue(self.stage.call_args.kwargs["allow_apple_download"])
+        self.assertIsNone(self.stage.call_args.kwargs["revision"])
         self.notify.assert_not_called()
 
     def test_offline_uses_local_copy_only_and_stays_quiet(self):
@@ -94,6 +100,26 @@ class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
                 self.assertFalse(self._run(_constants(), settings, result=result))
                 self.notify.assert_not_called()
 
+    def test_updates_outdated_firmware_to_the_newest_revision(self):
+        self.assertTrue(self._run(_constants("MacBookAir8,1", 0x43DC), staged_already=True, outdated=True))
+        self.assertIn("Sonoma", self.stage.call_args.kwargs["revision"])
+
+    def test_update_waits_for_the_hashstore(self):
+        for loaded in ("", "1.1.9"):
+            with self.subTest(loaded=loaded):
+                self.assertFalse(self._run(_constants("MacBookAir8,1", 0x43DC), staged_already=True, outdated=True, hashstore=loaded))
+                self.stage.assert_not_called()
+
+    def test_failed_update_is_quiet_and_tried_once_per_build(self):
+        kwargs = {"staged_already": True, "outdated": True, "result": (False, "no donor")}
+        settings = {}
+        # Offline doesn't count as a try
+        for online, tried in ((False, True), (True, True), (True, False)):
+            with self.subTest(online=online, tried=tried):
+                self.assertFalse(self._run(_constants("MacBookAir8,1", 0x43DC), settings, online=online, **kwargs))
+                self.assertEqual(self.stage.called, tried)
+                self.notify.assert_not_called()
+
     def test_never_asks_for_a_password(self):
         self.assertFalse(self._run(_constants(), helper=False))
         self.stage.assert_not_called()
@@ -102,6 +128,88 @@ class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
     def test_helper_check_uses_an_allowed_command(self):
         self._run(_constants())
         self.assertIn(f'@"{self.probe.call_args.args[0][0]}"', HELPER_SOURCE.read_text())
+
+
+class TestWiFiFirmwareRevisions(unittest.TestCase):
+    """Real staging code on temporary folders, with small made-up firmware files."""
+
+    MODEL, SUBDIR = "MacBookAir8,1", "C-4355__s-C1"
+    NEW, OLD = "macOS 14 New", "macOS 12 Old"
+
+    def setUp(self):
+        self.firmware = auto_update.t2_wifi_firmware
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        manifests = {
+            name: {"a.trx": (hashlib.sha256(name.encode()).hexdigest(), len(name))} for name in (self.NEW, self.OLD)
+        }
+        data = self.firmware.t2_wifi_data
+        for patcher in (
+            mock.patch.object(data, "T2_WIFI_VERIFIED_MANIFEST_REVISIONS", {self.SUBDIR: manifests}),
+            mock.patch.object(data, "T2_WIFI_VERIFIED_MANIFESTS", {}),
+            mock.patch.object(self.firmware, "find_local_installer_sources", return_value=[]),
+            mock.patch.object(self.firmware, "resolve_target_root", side_effect=lambda root, **_: root),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.dest = self._write(self.root / self.firmware.LOCAL_WIFI_FIRMWARE_ROOT / self.SUBDIR, self.OLD)
+
+    @staticmethod
+    def _write(folder, content):
+        folder.mkdir(parents=True)
+        (folder / "a.trx").write_text(content)
+        return folder
+
+    def _update(self, donor, **kwargs):
+        with mock.patch.object(self.firmware, "_expand_source_candidates", return_value=[self.dest, donor]):
+            return self.firmware.stage_firmware(
+                self.MODEL, _constants(self.MODEL, 0x43DC).computer, target_root=self.root,
+                revision=self.firmware.newest_firmware_revision(self.MODEL), **{"use_root": False, **kwargs},
+            )
+
+    def test_old_revision_is_replaced(self):
+        self.assertTrue(self.firmware.is_firmware_outdated(self.MODEL, self.root))
+        ok, message = self._update(self._write(self.root / "donor", self.NEW))
+        self.assertTrue(ok, message)
+        self.assertEqual((self.dest / "a.trx").read_text(), self.NEW)
+        self.assertFalse(self.firmware.is_firmware_outdated(self.MODEL, self.root))
+
+    def test_old_revision_stays_without_a_newer_one(self):
+        for content in (self.OLD, "tampered"):
+            with self.subTest(content):
+                self.assertFalse(self._update(self._write(self.root / content, content))[0])
+                self.assertEqual((self.dest / "a.trx").read_text(), self.OLD)
+
+    def test_failed_privileged_copy_keeps_the_old_firmware(self):
+        donor = self._write(self.root / "donor", self.NEW)
+        for failing in (None, "/bin/cp", "/bin/chmod"):
+            with self.subTest(failing=failing):
+                def run(cmd, failing=failing, **_):
+                    into_dest = any(".new" in arg for arg in cmd)
+                    if cmd[0] == failing and into_dest:
+                        return subprocess.CompletedProcess(cmd, 1, b"failed")
+                    if cmd[0] == "/usr/sbin/chown":
+                        return subprocess.CompletedProcess(cmd, 0, b"")
+                    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+                (self.dest / "a.trx").write_text(self.OLD)
+                with tempfile.TemporaryDirectory() as stage, \
+                     mock.patch.object(self.firmware.os, "geteuid", return_value=501), \
+                     mock.patch.object(self.firmware.subprocess_wrapper, "run_as_root", side_effect=run), \
+                     mock.patch.object(self.firmware.subprocess_wrapper, "log"), \
+                     mock.patch.object(self.firmware.utilities, "root_owned_staging_dir",
+                                       return_value=contextlib.nullcontext(Path(stage))):
+                    ok, message = self._update(donor, use_root=True)
+                self.assertEqual(ok, failing is None, message)
+                self.assertEqual((self.dest / "a.trx").read_text(), self.OLD if failing else self.NEW)
+
+    def test_update_only_downloads_the_wanted_macos_version(self):
+        candidates = [("14.8.9", "23J631", "new"), ("12.7.6", "21H1320", "old")]
+        with mock.patch.object(self.firmware, "_extract_firmware_from_remote_ota_url", side_effect=ValueError("offline")) as fetch, \
+             self.assertRaises(ValueError):
+            self.firmware.extract_firmware_from_apple_ota(self.SUBDIR, self.root / "ota", candidates, revision=self.NEW)
+        self.assertEqual([call.args[1] for call in fetch.call_args_list], ["new"])
 
 
 class TestRootPatchUpdateOptOutOnT2(unittest.TestCase):

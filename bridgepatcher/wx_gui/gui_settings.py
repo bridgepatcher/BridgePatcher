@@ -428,12 +428,13 @@ class SettingsFrame(wx.Frame):
                     "warning": (
                         "You are about to turn off automatic Wi-Fi firmware updates.\n\n"
                         "If your Mac's Wi-Fi firmware is missing or damaged, Wi-Fi doesn't work on macOS Tahoe "
-                        "until you install it yourself with \"Stage T2 Wi-Fi Firmware\".\n\n"
+                        "until you install it yourself with \"Stage T2 Wi-Fi Firmware\". "
+                        "Newer Wi-Fi firmware is no longer installed either.\n\n"
                         "Do you want to continue?"
                     ),
                     "description": [
-                        "When enabled, missing Wi-Fi firmware is no",
-                        "longer installed automatically at login.",
+                        "When enabled, missing or outdated Wi-Fi firmware",
+                        "is no longer installed automatically at login.",
                         "Only for T2 Macs that need older firmware.",
                     ],
                     "override_function": self._toggle_automatic_update_setting,

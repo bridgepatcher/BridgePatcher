@@ -75,6 +75,7 @@ T2_WIFI_VERIFIED_MANIFESTS: dict[str, dict[str, tuple[str, int]]] = {
 # Multi-revision verified SHA-256 manifests per firmware_subdir.
 # Maps firmware_subdir -> {revision_label: {filename: (sha256_hex, size_bytes)}}.
 # Every entry must exist in T2WLANHashstore.kext (multi-set hashstore in T2TahoeFixup#11+).
+# Newest revision first: Macs with an older one staged are updated to the first entry automatically.
 # Keep pure Python literals here so static AST checks can inspect this file safely.
 T2_WIFI_VERIFIED_MANIFEST_REVISIONS: dict[str, dict[str, dict[str, tuple[str, int]]]] = {
     "C-4355__s-C1": {

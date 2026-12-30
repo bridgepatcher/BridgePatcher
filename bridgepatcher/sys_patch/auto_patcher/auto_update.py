@@ -57,9 +57,9 @@ Flow (bridgepatcher/BridgePatcher#570, with the review's points addressed):
   deadline is removed until OpenCore is installed (tried again at every login).
 
 Separate from both: dropped-Wi-Fi T2 Macs get no root patches, but need Apple's older
-Wi-Fi firmware in /usr/local (support/t2_wifi_firmware.py). If it's missing or damaged,
-update_t2_wifi_firmware() stages it at login, unless turned off in Settings > Software
-updates ("Turn Off Auto Wi-Fi Firmware Updates").
+Wi-Fi firmware in /usr/local (support/t2_wifi_firmware.py). If it's missing, damaged or
+older than the newest verified revision, update_t2_wifi_firmware() stages it at login,
+unless turned off in Settings > Software updates ("Turn Off Auto Wi-Fi Firmware Updates").
 
 The state file lives in a root-only directory, never in the user-writable settings
 file, because it steers what a root process does at boot.
@@ -117,6 +117,13 @@ AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY: str = "AutoT2WiFiFirmwareUpdates"
 # Remembers for which build the user was already told why the Wi-Fi firmware could
 # not be staged automatically
 AUTO_T2_WIFI_FIRMWARE_SKIP_NOTICE_KEY: str = "AutoT2WiFiFirmwareUpdateSkipNotice"
+
+# Remembers which build already tried to update working Wi-Fi firmware, so a failed
+# update doesn't download it again at every login
+AUTO_T2_WIFI_FIRMWARE_UPDATE_TRIED_KEY: str = "AutoT2WiFiFirmwareUpdateTried"
+
+# Checks the staged Wi-Fi firmware's SHA-256 before the driver loads it
+T2WLAN_HASHSTORE_BUNDLE_ID: str = "org.t2tahoefixup.T2WLANHashstore"
 
 # Remembers which build last installed OpenCore automatically, so a login before
 # the restart that boots it does not build and install the same OpenCore again
@@ -222,7 +229,7 @@ def auto_opencore_updates_enabled() -> bool:
 
 def auto_t2_wifi_firmware_updates_enabled() -> bool:
     """
-    Whether missing T2 Wi-Fi firmware is staged automatically (Settings > Software updates)
+    Whether missing or outdated T2 Wi-Fi firmware is staged automatically (Settings > Software updates)
     """
     return global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
 
@@ -822,7 +829,8 @@ class AutomaticUpdates:
 
     def update_t2_wifi_firmware(self) -> bool:
         """
-        Stage Apple's older Wi-Fi firmware on dropped-Wi-Fi T2 Macs if it's missing or damaged
+        Stage Apple's older Wi-Fi firmware on dropped-Wi-Fi T2 Macs if it's missing or damaged,
+        or update it if a newer verified revision is known
 
         Prefers a local copy, and only downloads it from Apple (~60 MB) if there is none.
         stage_firmware() checks every file's SHA-256 before anything is installed.
@@ -838,13 +846,27 @@ class AutomaticUpdates:
             return False
 
         model = spec[0]
+        # Only set for updates: the firmware in place works, so nothing but the newest
+        # revision may replace it
+        revision = None
         if t2_wifi_firmware.is_firmware_staged(model):
-            return False
+            if not t2_wifi_firmware.is_firmware_outdated(model):
+                return False
+            if not self._t2_wifi_hashstore_ready():
+                logging.info("- Newer Wi-Fi firmware is available, waiting until this build's OpenCore is booted")
+                return False
+            settings = global_settings.GlobalEnviromentSettings()
+            if settings.read_property(AUTO_T2_WIFI_FIRMWARE_UPDATE_TRIED_KEY) == self.constants.patcher_version:
+                return False
+            revision = t2_wifi_firmware.newest_firmware_revision(model)
 
         # Never ask for the password out of nowhere at login. Only checks that the
         # helper works, with a harmless command from its allowlist.
         helper = subprocess_wrapper.run_as_root_without_prompt(["/bin/ls", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if helper is None or helper.returncode != 0:
+            if revision:
+                logging.info("- Wi-Fi firmware was not updated, the privileged helper is not available")
+                return False
             self._wifi_firmware_notice("BridgePatcher's privileged helper is not available.")
             return False
 
@@ -852,9 +874,12 @@ class AutomaticUpdates:
         with system_lock.hold("Automatic Wi-Fi firmware update") as locked:
             if not locked:
                 return False
-            logging.info("- Wi-Fi firmware is missing or damaged, staging it automatically")
+            if revision:
+                logging.info(f"- Updating Wi-Fi firmware to {revision}")
+            else:
+                logging.info("- Wi-Fi firmware is missing or damaged, staging it automatically")
             try:
-                staged, message = t2_wifi_firmware.stage_firmware(model, self.constants.computer, allow_apple_download=online)
+                staged, message = t2_wifi_firmware.stage_firmware(model, self.constants.computer, allow_apple_download=online, revision=revision)
             except Exception as e:
                 # The auto patcher has more to do after this
                 logging.exception("Stack Trace:")
@@ -864,10 +889,25 @@ class AutomaticUpdates:
             logging.info(f"- {message}")
             return True
         logging.error(f"- Wi-Fi firmware was not staged: {message}")
-        if online:
+        if online and revision and t2_wifi_firmware.is_firmware_staged(model):
+            # The old firmware still works, so no notice either
+            settings.write_property(AUTO_T2_WIFI_FIRMWARE_UPDATE_TRIED_KEY, self.constants.patcher_version)
+        elif online:
             self._wifi_firmware_notice(message)
         # Offline: tried again at the next login, so no notice for this
         return False
+
+
+    def _t2_wifi_hashstore_ready(self) -> bool:
+        """
+        Whether the booted OpenCore loaded this build's T2WLANHashstore.kext (or a newer one)
+
+        An older one may not know the newest firmware and would refuse it, which would
+        break Wi-Fi that works.
+        """
+        loaded = _parse_version(utilities.check_kext_loaded(T2WLAN_HASHSTORE_BUNDLE_ID))
+        wanted = _parse_version(self.constants.t2wlanhashstore_version)
+        return loaded is not None and wanted is not None and loaded >= wanted
 
 
     def _wifi_firmware_notice(self, reason: str) -> None:
