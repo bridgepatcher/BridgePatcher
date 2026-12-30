@@ -154,13 +154,26 @@ jobs:
               return Math.max(dice(a, b), containment(a, b));
             };
 
+            // ---- What the reporter wrote --------------------------------------
+            // The form's own headings and dropdown answers are in every report, so comparing
+            // whole bodies makes unrelated short reports look alike (#1227 vs. #1112: 78%).
+            const formChoices = () => ['Mac model', 'Issue type', ...VERSION_FIELDS.flatMap(f => f[0])]
+              .map(h => h.toLowerCase());
+            const FORM_TEXTS = /^(description|steps to upload|panic log)/i;
+            const writtenText = body => (body || '').split(/^###\s+/m).map(part => {
+              const heading = part.toLowerCase();
+              if (formChoices().some(h => heading.startsWith(h))) return '';
+              return FORM_TEXTS.test(part) ? part.replace(/^.*/, '') : part;
+            }).join('\n').replace(/^_No response_\s*$/gm, '').replace(/^```\w*\s*$/gm, '').trim();
+
             const score = (issue, other) => {
-              const hasBodies = (issue.body || '').length > 30 && (other.body || '').length > 30;
+              const issueText = writtenText(issue.body), otherText = writtenText(other.body);
+              const hasBodies = issueText.length > 30 && otherText.length > 30;
               // An older issue without a real title: only its body can count
-              if (!hasRealTitle(other)) return hasBodies ? jaccard(issue.body, other.body) : 0;
+              if (!hasRealTitle(other)) return hasBodies ? jaccard(issueText, otherText) : 0;
               const titleScore = titleSimilarity(issue.title, other.title);
               if (!hasBodies) return titleScore;
-              const bodyScore = jaccard(issue.body, other.body);
+              const bodyScore = jaccard(issueText, otherText);
               // The body can only raise the score, never lower it
               return Math.max(titleScore, (titleScore + bodyScore) / 2);
             };
