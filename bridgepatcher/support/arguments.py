@@ -209,6 +209,29 @@ class arguments:
                 return True
         return False
 
+    def _app_bundle_path(self) -> Path | None:
+        """
+        Resolve the enclosing .app bundle when running from a frozen build.
+        """
+        if not getattr(sys, "frozen", False):
+            return None
+        launcher_binary = getattr(self.constants, "launcher_binary", None)
+        if not launcher_binary:
+            return None
+        try:
+            binary = Path(launcher_binary).resolve()
+        except OSError:
+            return None
+        if (
+            len(binary.parents) >= 3
+            and binary.parent.name == "MacOS"
+            and binary.parents[1].name == "Contents"
+            and binary.parents[2].suffix == ".app"
+            and binary.parents[2].is_dir()
+        ):
+            return binary.parents[2]
+        return None
+
     def _check_updates_handler(self) -> None:
         """
         Background update check, started every 6 hours (and once after waking from sleep, if a run was missed) by the update-check LaunchAgent
@@ -262,7 +285,32 @@ class arguments:
                 f"- Not opening the patcher (Local: {self.constants.patcher_version}, Remote: {remote_version_str})")
             return
 
+        if self._other_instance_running():
+            logging.info("- The patcher was opened while checking for updates, skipping")
+            return
+
         logging.info(f"- Found new version: {remote_version_str}, opening the patcher")
+        # Launch the app bundle in its own LaunchServices application session so
+        # this LaunchAgent exits cleanly before any update package installs;
+        # postinstall can then reload the idle agent to refresh launchd's cached
+        # CDHash launch constraint without killing the updating GUI.
+        app_bundle = self._app_bundle_path()
+        if app_bundle is not None:
+            try:
+                result = subprocess.run(
+                    ["/usr/bin/open", "-n", str(app_bundle)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if result.returncode == 0:
+                    return
+                logging.warning(
+                    f"- Launching {app_bundle} via open failed (exit {result.returncode}), falling back to in-process GUI"
+                )
+            except Exception as e:
+                logging.warning(f"- Launching {app_bundle} via open failed ({e}), falling back to in-process GUI")
+
         gui_entry.EntryPoint(self.constants).start()
 
     def _wait_for_network(self, deadline: float) -> bool:
