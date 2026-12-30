@@ -465,6 +465,16 @@ class SettingsFrame(wx.Frame):
                     "override_function": self.toggle_auto_updates,
                     "warning": "Disabling automatic updates will make your system more vulnerable to security issues that attackers may exploit for malware delivery to steal your personal information or harm your computer. You will need to manually check for updates via the application or GitHub. Procceed at your own risk.",
                 },
+                "New Serial After Each Update": {
+                    "type": "checkbox",
+                    "value": self.constants.new_serial_after_update,
+                    "variable": "new_serial_after_update",
+                    "description": [
+                        "Changes the spoofed serial number and UUID after",
+                        "each update. Only for \"Advanced\" SMBIOS spoofing.",
+                        "Can break MDM and app activations.",
+                    ],
+                },
                 # Two columns, otherwise "Snooze Updates" is cut off at the bottom
                 "wrap_around 1": {
                     "type": "wrap_around",
