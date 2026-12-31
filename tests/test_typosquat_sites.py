@@ -384,5 +384,46 @@ class TestRedirects(unittest.TestCase):
         self.assertIn("redirects to shop.example: a website that doesn't name the project", entry["what"])
 
 
+
+class TestAllEndings(unittest.TestCase):
+    LIST = ("// comment\ncom\ncn\ncom.cn\n公司.cn\n中国\n*.bd\n!www.ck\nuk\nco.uk\nac.uk\narpa\nbad_one\n"
+            "// ===END ICANN DOMAINS===\ngithub.io\nco.example\n")
+
+    def setUp(self) -> None:
+        self.ts = _load_typosquat_sites()
+
+    def test_reads_the_list(self) -> None:
+        self.assertEqual(self.ts.suffixes(self.LIST), {"com", "cn", "com.cn", "xn--fiqs8s", "co.bd", "com.bd", "net.bd",
+                                                       "org.bd", "uk", "co.uk"})
+
+    def _found(self, addresses, servers, **settings):
+        with (
+            mock.patch.multiple(self.ts, ALL_TLDS=True, TLDS=["com", "中国"], **settings),
+            mock.patch.object(self.ts, "all_endings", return_value=self.ts.suffixes(self.LIST)),
+            mock.patch.object(self.ts, "resolve", side_effect=lambda h: addresses.get(h, [])) as resolve,
+            mock.patch.object(self.ts, "nameservers", side_effect=lambda h: servers.get(h, [])),
+        ):
+            return self.ts.names_under_all_endings(["bridgepatcher"]), {c.args[0] for c in resolve.call_args_list}
+
+    def test_only_registered_names_are_checked(self) -> None:
+        up = ["192.0.2.1"]
+        # .uk stands for a registry that gives every name an address; the lookup for co.uk failed
+        found, asked = self._found({"bridgepatcher.cn": up, "bridgepatcher.uk": up, "bridgepatcher.co.uk": up},
+                                   {"bridgepatcher.cn": ["ns1.example"], "bridgepatcher.co.uk": None})
+        self.assertEqual(found, {"bridgepatcher.cn"})
+        self.assertIn("bridgepatcher.com.cn", asked)
+        self.assertFalse({"bridgepatcher.com", "bridgepatcher.xn--fiqs8s"} & asked)  # in TLDS already
+
+    def test_stops_when_time_runs_out(self) -> None:
+        self.assertEqual(self._found({}, {}, ENDINGS_BUDGET=-1), (set(), set()))
+
+    def test_unusable_list_is_not_used(self) -> None:
+        with mock.patch.object(self.ts.safe_net, "open_url", side_effect=OSError("down")):
+            self.assertEqual(self.ts.all_endings(), set())
+        with (mock.patch.object(self.ts.safe_net, "open_url", return_value=mock.MagicMock()),
+              mock.patch.object(self.ts.safe_net, "read_limited", return_value=self.LIST.encode())):
+            self.assertEqual(self.ts.all_endings(), set())
+
+
 if __name__ == "__main__":
     unittest.main()

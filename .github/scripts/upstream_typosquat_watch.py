@@ -866,7 +866,7 @@ def scan_other_sites(previous, copycats):
 # ----------------------------------------------------------------- websites --
 
 def scan_sites(watch):
-    targets = {h: "/" for h in ts.domain_candidates(ts.KEYWORDS)}
+    targets = {h: "/" for h in ts.domain_candidates(ts.KEYWORDS) | ts.names_under_all_endings(ts.KEYWORDS)}
     for h in ts.former_name_pages():
         targets.setdefault(h, "/")
     for kw in ts.CT_KEYWORDS:
