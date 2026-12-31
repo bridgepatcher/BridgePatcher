@@ -84,6 +84,9 @@ class StartAutomaticPatching:
         brought up to date automatically (see auto_update.py), unless turned off in
         Settings > App.
 
+        After a macOS update, the root patches are installed again the same way, unless
+        turned off in Settings > Software updates. The prompt below is the fallback.
+
         """
 
         logging.info("- Starting Automatic Patching")
@@ -92,6 +95,7 @@ class StartAutomaticPatching:
             return
 
         automatic = AutomaticUpdates(self.constants)
+        automatic.remember_root_patched_os_build()
 
         # Report what the automatic root patch update did at boot. While one is in
         # progress (or just failed and was reported), offering root patching on top
@@ -164,6 +168,12 @@ class StartAutomaticPatching:
         # which says why OpenCore wasn't updated automatically.
 
         if utilities.check_seal() is True:
+            if automatic.repatch_after_macos_update():
+                automatic.offer_restart()
+                return
+            if automatic.repatch_unsafe:
+                return
+
             logging.info("- Detected Snapshot seal intact, detecting patches")
             patches = HardwarePatchsetDetection(self.constants).device_properties
             if not any(not patch.startswith("Settings") and not patch.startswith("Validation") and patches[patch] is True for patch in patches):
@@ -172,6 +182,8 @@ class StartAutomaticPatching:
                 logging.info("- Detected applicable patches, determining whether possible to patch")
                 if patches[HardwarePatchsetValidation.PATCHING_NOT_POSSIBLE] is True:
                     logging.info("- Cannot run patching")
+                    if automatic.repatch_error:
+                        automatic.notify_not_repatched()
                     return
 
                 logging.info("- Determined patching is possible, checking for BridgePatcher updates")
@@ -190,9 +202,15 @@ class StartAutomaticPatching:
                         f"that BridgePatcher {self.constants.patcher_version} is the latest official release"
                     )
 
+                # The automatic installation (auto_update.py) was tried and didn't happen: say why
+                failure_str = ""
+                if automatic.repatch_error:
+                    failure_str = f"They could not be installed automatically: {automatic.repatch_error.rstrip('.')}. See the log for details.\n\n"
+
                 dialog_message = (
                     "BridgePatcher has detected you're running without Root Patches, and would like to install them.\n\n"
                     "macOS wipes all root patches during OS installs and updates, so they need to be reinstalled.\n\n"
+                    f"{failure_str}"
                     f"Following Patches have been detected for your system: \n{patch_string}\n"
                     f"Would you like to apply these patches?{warning_str}"
                 )

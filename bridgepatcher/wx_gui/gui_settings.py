@@ -61,6 +61,7 @@ class SettingsFrame(wx.Frame):
         "Tahoe_UI_Render",
         "UpdateChannel",
         auto_update.AUTO_OPENCORE_UPDATES_KEY,
+        auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY,
         auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
         auto_update.AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY,
         detect.DISABLED_PATCHSETS_KEY,
@@ -422,6 +423,24 @@ class SettingsFrame(wx.Frame):
                     "override_function": self._toggle_automatic_update_setting,
                     "condition": not utilities.host_is_t2_mac(self.constants.computer, self.constants),
                 },
+                "Turn Off Auto Patching After macOS Updates": {
+                    "type": "checkbox",
+                    "value": not auto_update.auto_root_patch_after_macos_update_enabled(),
+                    "variable": auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY,
+                    "warning": (
+                        "You are about to turn off automatic root patching after macOS updates.\n\n"
+                        "macOS updates remove all root patches. You are asked at the next login instead, and until "
+                        "you install them again, graphics acceleration, Wi-Fi or other patched hardware may not work.\n\n"
+                        "Do you want to continue?"
+                    ),
+                    "description": [
+                        "When enabled, root patches are no longer",
+                        "installed again automatically after a macOS",
+                        "update. You are asked first instead.",
+                    ],
+                    "override_function": self._toggle_automatic_update_setting,
+                    "condition": not utilities.host_is_t2_mac(self.constants.computer, self.constants),
+                },
                 "Turn Off Auto Wi-Fi Firmware Updates": {
                     "type": "checkbox",
                     "value": not auto_update.auto_t2_wifi_firmware_updates_enabled(),
@@ -465,6 +484,10 @@ class SettingsFrame(wx.Frame):
                     "override_function": self.toggle_auto_updates,
                     "warning": "Disabling automatic updates will make your system more vulnerable to security issues that attackers may exploit for malware delivery to steal your personal information or harm your computer. You will need to manually check for updates via the application or GitHub. Procceed at your own risk.",
                 },
+                # Two columns, otherwise "Snooze Updates" is cut off at the bottom
+                "wrap_around 1": {
+                    "type": "wrap_around",
+                },
                 "New Serial After Each Update": {
                     "type": "checkbox",
                     "value": self.constants.new_serial_after_update,
@@ -476,10 +499,6 @@ class SettingsFrame(wx.Frame):
                         "Level is set to \"Advanced\".",
                     ],
                     "condition": self.constants.serial_settings == "Advanced",
-                },
-                # Two columns, otherwise "Snooze Updates" is cut off at the bottom
-                "wrap_around 1": {
-                    "type": "wrap_around",
                 },
                 "Update Channel": {
                     "type": "choice",
@@ -1041,8 +1060,8 @@ Hardware Information:
 
     def _toggle_automatic_update_setting(self, variable: str, value: bool, constants_variable: str = None) -> None:
         """
-        "Turn Off Auto Root Patch Updates" / "Turn Off Auto OpenCore Updates" /
-        "Turn Off Auto Wi-Fi Firmware Updates"
+        "Turn Off Auto Root Patch Updates" / "Turn Off Auto Patching After macOS Updates" /
+        "Turn Off Auto OpenCore Updates" / "Turn Off Auto Wi-Fi Firmware Updates"
 
         The checkbox says "Turn Off", the stored setting says "enabled", so the
         stored value is the opposite of the checkbox. Written straight to the
@@ -1067,7 +1086,9 @@ Hardware Information:
             "them yourself from the root patching menu. Outdated root patches can stop graphics acceleration, "
             "Wi-Fi or other patched hardware from working correctly."
         )
-        if Path(auto_update.STATE_FILE).exists():
+        # Not the state file: it also exists while root patches installed after a macOS
+        # update wait for a restart, which this setting doesn't cancel
+        if Path(auto_update.DAEMON_PATH).exists():
             warning += (
                 "\n\nAn automatic root patch update is already prepared and your old root patches were already removed. "
                 "It is cancelled at the next restart, and your Mac then starts without root patches "

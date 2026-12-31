@@ -56,6 +56,15 @@ Flow (bridgepatcher/BridgePatcher#570, with the review's points addressed):
   updated too. If installing it fails afterwards, no restart is offered and the restart
   deadline is removed until OpenCore is installed (tried again at every login).
 
+After a macOS update (which replaces the system volume, without root patches), at login:
+    - The Mac already runs on Apple's sealed snapshot, so there is nothing to revert and
+      no boot daemon is needed: repatch_after_macos_update() runs the same checks and
+      downloads as step 1, and installs the root patches in this session. One restart.
+    - Only if root patches were installed on the previous macOS build. Without them (new
+      install, reverted by the user), start.py asks like before. Same if it's turned off in
+      Settings > Software updates, if it can't run (ex. offline), or if it failed.
+    - The restart is asked for like in step 4, with the same deadline.
+
 Separate from both: dropped-Wi-Fi T2 Macs get no root patches, but need Apple's older
 Wi-Fi firmware in /usr/local (support/t2_wifi_firmware.py). If it's missing, damaged or
 older than the newest verified revision, update_t2_wifi_firmware() stages it at login,
@@ -111,6 +120,21 @@ from .install import InstallAutomaticPatchingServices
 AUTO_ROOT_PATCH_UPDATES_KEY: str = "AutoRootPatchUpdates"
 AUTO_OPENCORE_UPDATES_KEY:   str = "AutoOpenCoreUpdates"
 
+# Same for installing the root patches again after a macOS update (Settings > Software updates)
+AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY: str = "AutoRootPatchAfterMacOSUpdate"
+
+# Remembers the macOS build that last ran with root patches. If the Mac runs another one
+# without any, a macOS update removed them, and not the user
+ROOT_PATCHED_OS_BUILD_KEY: str = "RootPatchedOSBuild"
+
+# Remembers which build already tried to patch which macOS build again, so a failure
+# (or a crash while patching) isn't repeated at every login
+AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_TRIED_KEY: str = "AutoRootPatchAfterMacOSUpdateTried"
+
+# Remembers for which build and macOS build the user was already told why the root patches
+# can't be installed again
+AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_NOTICE_KEY: str = "AutoRootPatchAfterMacOSUpdateNotice"
+
 # Same for the Wi-Fi firmware of dropped-Wi-Fi T2 Macs (Settings > Software updates)
 AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY: str = "AutoT2WiFiFirmwareUpdates"
 
@@ -140,6 +164,10 @@ AUTO_ROOT_PATCH_REVERTED_KEY: str = "AutoRootPatchReverted"
 # Seconds to wait before each further try to unmount the EFI partition after an
 # automatic OpenCore update (about 5 minutes in total), see _unmount_when_idle()
 UNMOUNT_RETRY_DELAYS: tuple = (10, 20, 30, 60, 60, 120)
+
+# Seconds to wait before each further check for an internet connection after a macOS
+# update: at login, Wi-Fi often isn't connected yet
+NETWORK_RETRY_DELAYS: tuple = (5, 10, 15, 30)
 
 # Root-only state (see module docstring)
 STATE_DIRECTORY: str = system_lock.STATE_DIRECTORY
@@ -220,6 +248,14 @@ def auto_root_patch_updates_enabled() -> bool:
     return global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_UPDATES_KEY) is not False
 
 
+def auto_root_patch_after_macos_update_enabled() -> bool:
+    """
+    Whether root patches are installed again automatically after a macOS update
+    (Settings > Software updates)
+    """
+    return global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY) is not False
+
+
 def auto_opencore_updates_enabled() -> bool:
     """
     Whether OpenCore is updated automatically (Settings > App)
@@ -273,6 +309,11 @@ class AutomaticUpdates:
         # True when update_opencore() deferred OpenCore because old root patches
         # should be updated first (not when CoreTrustAnchor requires OpenCore first).
         self.opencore_wait_for_root_patches: bool = False
+        # Why repatch_after_macos_update() didn't install the root patches again, for the
+        # prompt start.py falls back to. Empty when there was nothing to report.
+        self.repatch_error: str = ""
+        # Whether it failed in a way that makes a restart unsafe (user was told)
+        self.repatch_unsafe: bool = False
         # Set when update_opencore() finds this build's (or a newer) OpenCore already
         # written on the target EFI partition waiting for a reboot.
         self._opencore_already_on_disk: bool = False
@@ -860,10 +901,7 @@ class AutomaticUpdates:
                 return False
             revision = t2_wifi_firmware.newest_firmware_revision(model)
 
-        # Never ask for the password out of nowhere at login. Only checks that the
-        # helper works, with a harmless command from its allowlist.
-        helper = subprocess_wrapper.run_as_root_without_prompt(["/bin/ls", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if helper is None or helper.returncode != 0:
+        if not self._helper_available():
             if revision:
                 logging.info("- Wi-Fi firmware was not updated, the privileged helper is not available")
                 return False
@@ -896,6 +934,17 @@ class AutomaticUpdates:
             self._wifi_firmware_notice(message)
         # Offline: tried again at the next login, so no notice for this
         return False
+
+
+    @staticmethod
+    def _helper_available() -> bool:
+        """
+        Whether commands can run as root without asking for the password, which must not
+        come up out of nowhere at login. Only checks that the privileged helper works,
+        with a harmless command from its allowlist.
+        """
+        helper = subprocess_wrapper.run_as_root_without_prompt(["/bin/ls", "/"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return helper is not None and helper.returncode == 0
 
 
     def _t2_wifi_hashstore_ready(self) -> bool:
@@ -953,6 +1002,47 @@ class AutomaticUpdates:
         ]
 
 
+    def _host_blocker(self) -> str:
+        """
+        Why nothing may be patched automatically in this setup, "" if it may
+        """
+        if self.constants.launcher_script is not None:
+            return "Automatic root patch updates are not available when running from source."
+        if self.constants.detected_os < os_data.os_data.big_sur:
+            return "Automatic root patch updates need macOS Big Sur or newer."
+        if self.constants.computer.real_model and self.constants.computer.real_model.startswith("VMware"):
+            return "Automatic root patch updates are not available in virtual machines."
+        # No PatcherSupportPkg check: Universal-Binaries.dmg always comes from the app's
+        # own payloads (sys_patch/utilities/dmg_mount.py), so the boot daemon never
+        # needs the internet for it
+        if not self._installed_binary_is_running():
+            return "The installed copy of BridgePatcher is not the one running."
+        staged_build = utilities.fetch_staged_update(variant="Update")[1]
+        # The build that is already running isn't waiting to be installed
+        if staged_build is not None and staged_build != self.constants.detected_os_build:
+            return "A macOS update is waiting to be installed. Install it first."
+        if Path(DAEMON_PATH).exists() or Path(DEADLINE_PATH).exists() or Path(STATE_FILE).exists():
+            return "An automatic root patch update is already in progress."
+        return ""
+
+
+    @staticmethod
+    def _free_space_blocker(detection: HardwarePatchsetDetection) -> str:
+        """
+        Why there isn't enough free space for root patching, "" if there is
+        """
+        needs_kdk = detection.device_properties.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED, False) is True
+        required  = MIN_FREE_SPACE_WITH_KDK if needs_kdk else MIN_FREE_SPACE_WITHOUT_KDK
+        data_volume = "/System/Volumes/Data" if Path("/System/Volumes/Data").exists() else "/"
+        try:
+            free = utilities.get_free_space(data_volume)
+        except Exception as e:
+            return f"Could not determine the free disk space: {e}"
+        if free < required:
+            return f"Not enough free disk space: {free / 1024 ** 3:.1f} GB free, {required / 1024 ** 3:.0f} GB needed."
+        return ""
+
+
     def preflight(self) -> tuple:
         """
         Everything that would make the boot daemon fail, checked before anything changes
@@ -964,21 +1054,9 @@ class AutomaticUpdates:
         self._pending_needs_coretrust_anchor = False
         if not auto_root_patch_updates_enabled():
             return None, "Automatic root patch updates are turned off in Settings."
-        if self.constants.launcher_script is not None:
-            return None, "Automatic root patch updates are not available when running from source."
-        if self.constants.detected_os < os_data.os_data.big_sur:
-            return None, "Automatic root patch updates need macOS Big Sur or newer."
-        if self.constants.computer.real_model and self.constants.computer.real_model.startswith("VMware"):
-            return None, "Automatic root patch updates are not available in virtual machines."
-        # No PatcherSupportPkg check: Universal-Binaries.dmg always comes from the app's
-        # own payloads (sys_patch/utilities/dmg_mount.py), so the boot daemon never
-        # needs the internet for it
-        if not self._installed_binary_is_running():
-            return None, "The installed copy of BridgePatcher is not the one running."
-        if utilities.fetch_staged_update(variant="Update")[0] is not None:
-            return None, "A macOS update is waiting to be installed. Install it first."
-        if Path(DAEMON_PATH).exists() or Path(DEADLINE_PATH).exists() or Path(STATE_FILE).exists():
-            return None, "An automatic root patch update is already in progress."
+        reason = self._host_blocker()
+        if reason:
+            return None, reason
 
         detection = HardwarePatchsetDetection(self.constants)
         if not detection.patches and detection.available_patchsets:
@@ -1027,15 +1105,9 @@ class AutomaticUpdates:
             return None, "Root patching is not possible right now: " + "; ".join(blockers)
         self._pending_needs_coretrust_anchor = needs_coretrust_oc
 
-        needs_kdk = detection.device_properties.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED, False) is True
-        required  = MIN_FREE_SPACE_WITH_KDK if needs_kdk else MIN_FREE_SPACE_WITHOUT_KDK
-        data_volume = "/System/Volumes/Data" if Path("/System/Volumes/Data").exists() else "/"
-        try:
-            free = utilities.get_free_space(data_volume)
-        except Exception as e:
-            return None, f"Could not determine the free disk space: {e}"
-        if free < required:
-            return None, f"Not enough free disk space: {free / 1024 ** 3:.1f} GB free, {required / 1024 ** 3:.0f} GB needed."
+        reason = self._free_space_blocker(detection)
+        if reason:
+            return None, reason
 
         return detection, ""
 
@@ -1256,14 +1328,18 @@ class AutomaticUpdates:
             logging.error(f"- Failed to restart: {e}")
 
 
-    def _notice_once(self, key: str, title: str, message: str) -> None:
+    def _notice_once(self, key: str, title: str, message: str, build: str = None) -> None:
         """
         Show a notice once per build, 'key' remembers for which one
+
+        Parameters:
+            build: What counts as one build, this app's version by default
         """
+        build = build or self.constants.patcher_version
         settings = global_settings.GlobalEnviromentSettings()
-        if settings.read_property(key) == self.constants.patcher_version:
+        if settings.read_property(key) == build:
             return
-        settings.write_property(key, self.constants.patcher_version)
+        settings.write_property(key, build)
         self._notify(title, message)
 
 
@@ -1444,6 +1520,7 @@ class AutomaticUpdates:
         whatever restart comes next (asked again at every login until then). At the
         latest after STATE_MAX_AGE the Mac restarts on its own (run_deadline_restart()).
         """
+        after_macos_update = (state or {}).get("After macOS Update") is True
         if state is not None and not Path(DEADLINE_PATH).exists():
             state = self._renew_restart_deadline(state)
         deadline = self._deadline(state)
@@ -1458,20 +1535,229 @@ class AutomaticUpdates:
             self._restart_with_prompt()
             return
 
-        if self._ask(
-            f"BridgePatcher {self.constants.patcher_version} has prepared the update of your root patches. "
-            "It finishes when your Mac restarts:\n"
-            "1. the new root patches are installed before the login window shows up\n"
-            "2. then your Mac restarts once more on its own\n\n"
-            f"Until then, your Mac keeps working with its current root patches. {deadline_str}\n\n"
-            "Save your work before restarting. Do not turn off your Mac while it updates.",
-            "Later",
-            "Restart Now",
-        ):
+        if after_macos_update:
+            message = (
+                "macOS was updated, which removes all root patches. BridgePatcher has installed them again, "
+                "and they're used once your Mac restarts.\n\n"
+                f"Until then, some hardware (ex. graphics acceleration, Wi-Fi) may not work. {deadline_str}\n\n"
+                "Save your work before restarting."
+            )
+        else:
+            message = (
+                f"BridgePatcher {self.constants.patcher_version} has prepared the update of your root patches. "
+                "It finishes when your Mac restarts:\n"
+                "1. the new root patches are installed before the login window shows up\n"
+                "2. then your Mac restarts once more on its own\n\n"
+                f"Until then, your Mac keeps working with its current root patches. {deadline_str}\n\n"
+                "Save your work before restarting. Do not turn off your Mac while it updates."
+            )
+        if self._ask(message, "Later", "Restart Now"):
             logging.info("- Restarting to finish the automatic root patch update")
             self._restart_with_prompt()
         else:
             logging.info(f"- User chose to restart later, the update finishes at the next restart{f' (at the latest {deadline:%Y-%m-%d %H:%M})' if deadline_str else ''}")
+
+
+    # ------------------------------------------------------------------
+    # Root patches: after a macOS update
+    # ------------------------------------------------------------------
+
+    def remember_root_patched_os_build(self) -> None:
+        """
+        Remember which macOS build runs with root patches, see _macos_update_removed_root_patches()
+        """
+        settings = global_settings.GlobalEnviromentSettings()
+        remembered = settings.read_property(ROOT_PATCHED_OS_BUILD_KEY)
+        if utilities.check_seal() is False:
+            if detect.read_root_volume_manifest() and remembered != self.constants.detected_os_build:
+                settings.write_property(ROOT_PATCHED_OS_BUILD_KEY, self.constants.detected_os_build)
+        elif remembered is not None and remembered == self.constants.detected_os_build:
+            # Same macOS, but the root patches are gone: the user reverted them. Don't
+            # install them again without asking, not after the next macOS update either.
+            logging.info("- Root patches were reverted on this macOS build")
+            settings.delete_property(ROOT_PATCHED_OS_BUILD_KEY)
+
+
+    def _macos_update_removed_root_patches(self) -> bool:
+        """
+        Whether the Mac ran another macOS build with root patches, and now runs without any
+        """
+        remembered = global_settings.GlobalEnviromentSettings().read_property(ROOT_PATCHED_OS_BUILD_KEY)
+        return bool(remembered) and remembered != self.constants.detected_os_build and utilities.check_seal() is True
+
+
+    def _app_and_os_build(self) -> str:
+        return f"{self.constants.patcher_version} ({self.constants.detected_os_build})"
+
+
+    def _wait_for_network(self) -> bool:
+        network = network_handler.NetworkUtilities()
+        for delay in (*NETWORK_RETRY_DELAYS, None):
+            if network.verify_network_connection():
+                return True
+            if delay is not None:
+                time.sleep(delay)
+        return False
+
+
+    def _not_repatched(self, reason: str) -> bool:
+        """
+        Log and remember why the root patches weren't installed again after a macOS update
+
+        Returns:
+            bool: always False, repatch_after_macos_update()'s result
+        """
+        logging.info(f"- Not installing root patches automatically after the macOS update: {reason}")
+        self.repatch_error = reason
+        return False
+
+
+    def notify_not_repatched(self) -> None:
+        """
+        Tell the user once per build and macOS build why the root patches are still missing
+        """
+        self._notice_once(
+            AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_NOTICE_KEY,
+            "Root Patches Not Installed",
+            f"macOS was updated, which removes all root patches. BridgePatcher could not install them again:\n\n{self.repatch_error}\n\n"
+            "Until they're installed, some hardware (ex. graphics acceleration, Wi-Fi) may not work.",
+            build=self._app_and_os_build(),
+        )
+
+
+    def repatch_after_macos_update(self) -> bool:
+        """
+        Install the root patches again after a macOS update removed them
+
+        Doesn't ask for the restart, call offer_restart() afterwards. If it returns False
+        because something went wrong, 'repatch_error' says what.
+
+        Returns:
+            bool: True if the root patches were installed, and are used from the next restart
+        """
+        if not self._macos_update_removed_root_patches():
+            return False
+        if utilities.host_blocks_root_patching(self.constants.computer, self.constants):
+            return False
+        if not auto_root_patch_after_macos_update_enabled():
+            logging.info("- Installing root patches automatically after macOS updates is turned off")
+            return False
+        if global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_TRIED_KEY) == self._app_and_os_build():
+            return self._not_repatched("An earlier attempt on this macOS version did not succeed")
+
+        reason = self._host_blocker()
+        if reason:
+            return self._not_repatched(reason)
+        if not self._helper_available():
+            return self._not_repatched("BridgePatcher's privileged helper is not available")
+        # Offline, root patch detection hides what's missing, see prepare_root_patch_update()
+        if not self._wait_for_network():
+            return self._not_repatched("No internet connection")
+
+        with system_lock.hold("Root patching after a macOS update") as locked:
+            if not locked:
+                return self._not_repatched("Another BridgePatcher process is changing the system right now")
+            return self._repatch_after_macos_update_locked()
+
+
+    def _repatch_after_macos_update_locked(self) -> bool:
+        """
+        repatch_after_macos_update() from the checks on, with the system change lock held
+        """
+        from ..sys_patch import PatchSysVolume
+
+        detection = HardwarePatchsetDetection(self.constants)
+        if not detection.patches:
+            logging.info("- No root patches needed on this macOS version")
+            return False
+        if self._needs_coretrust_anchor_opencore(detection):
+            return self._not_repatched(
+                "Your Mac has to start with this version's OpenCore first (with CoreTrustAnchor.kext). "
+                + ("Restart your Mac to continue" if self._coretrust_opencore_installed() else "Build and install OpenCore, and then restart your Mac")
+            )
+        blockers = self._blocking_validations(detection.device_properties)
+        if blockers:
+            return self._not_repatched("Root patching is not possible right now: " + "; ".join(blockers))
+        reason = self._free_space_blocker(detection)
+        if reason:
+            return self._not_repatched(reason)
+        if not self._wait_for_payloads():
+            return self._not_repatched("Failed to mount BridgePatcher's internal payloads")
+
+        self._progress("macOS was updated. BridgePatcher is installing your root patches again, don't turn off your Mac.")
+        error = self.prepare_offline_resources(detection)
+        if error:
+            # Not counted as an attempt: nothing was changed, tried again at the next login
+            return self._not_repatched(f"Downloading what root patching needs failed: {error}")
+
+        settings = global_settings.GlobalEnviromentSettings()
+        if settings.write_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_TRIED_KEY, self._app_and_os_build()) is False:
+            # Without a recorded attempt, a failure would be repeated at every login
+            return self._not_repatched("BridgePatcher's settings can't be written")
+
+        utilities.disable_sleep_while_running()
+        self.constants.root_patcher_succeeded = False
+        patcher = None
+        try:
+            patcher = PatchSysVolume(self.constants.computer.real_model, self.constants, None)
+            patcher.start_patch()
+        except (Exception, SystemExit) as e:
+            # Mounting and blessing the system volume call sys.exit(3) on failure
+            logging.exception("Stack Trace:")
+            self.repatch_error = f"Unexpected error: {e}"
+        finally:
+            utilities.enable_sleep_after_running()
+
+        if self.constants.root_patcher_succeeded is not True:
+            reason = getattr(patcher, "failure_reason", "") or self.repatch_error or "Root patching failed"
+            if getattr(patcher, "restart_unsafe", False):
+                self.repatch_unsafe = True
+                self._notify(
+                    "Root Patching Failed - Do Not Restart Yet",
+                    f"Installing the root patches again after the macOS update failed, and cleanup could not finish:\n\n{reason}\n\n"
+                    "Do NOT restart your Mac yet, it might not start afterwards. Save the log file and resolve this first.",
+                )
+            return self._not_repatched(reason)
+
+        self._stage_repatch_restart(detection)
+        return True
+
+
+    def _stage_repatch_restart(self, detection: HardwarePatchsetDetection) -> None:
+        """
+        Write the state file for the restart into the new root patches, and schedule its deadline
+
+        The same state the boot daemon leaves behind: handle_previous_run() asks for the
+        restart at every login until then, and reports success after it.
+        """
+        state = {
+            **self._new_state(detection),
+            "Stage":              Stage.COMPLETED,
+            "Patched":            True,
+            "After macOS Update": True,
+            "Finished":           datetime.now().isoformat(timespec="seconds"),
+        }
+        try:
+            self._services.install_root_owned_file(STATE_FILE, plistlib.dumps(state))
+            self._schedule_restart_deadline(state)
+        except Exception as e:
+            # The root patches are installed, they only need any restart
+            logging.error(f"- Failed to schedule the restart into the new root patches: {e}")
+            logging.exception("Stack Trace:")
+            self.remove_restart_deadline()
+
+
+    def _waits_for_restart(self, state: Optional[dict]) -> bool:
+        """
+        Whether 'state' is still waiting for the restart its deadline is for
+        """
+        if state is None:
+            return False
+        if state.get("After macOS Update") is True:
+            return state.get("Stage") == Stage.COMPLETED and not self._restarted_since(state.get("Finished"))
+        # Only in the session that prepared the update: the boot daemon removes its own
+        # plist at the next boot, after which there is nothing to restart for
+        return state.get("Stage") == Stage.REVERTED and Path(DAEMON_PATH).exists()
 
 
     # ------------------------------------------------------------------
@@ -1725,12 +2011,11 @@ class AutomaticUpdates:
             return
 
         state = self.load_state()
-        # Only in the session that prepared the update: the boot daemon removes its own
-        # plist at the next boot, after which there is nothing to restart for
-        if state is None or state.get("Stage") != Stage.REVERTED or not Path(DAEMON_PATH).exists():
+        if not self._waits_for_restart(state):
             logging.info("- No prepared update waits for a restart, nothing to do")
             return
-        if not auto_root_patch_updates_enabled():
+        after_macos_update = state.get("After macOS Update") is True
+        if not (auto_root_patch_after_macos_update_enabled() if after_macos_update else auto_root_patch_updates_enabled()):
             # Cancelled by the boot daemon at the next restart, see the Settings warning
             logging.info("- Automatic root patch updates were turned off, not restarting")
             return
@@ -1751,7 +2036,8 @@ class AutomaticUpdates:
 
         logging.info(f"- Restart deadline reached, restarting in {DEADLINE_WARNING_SECONDS // 60} minutes")
         message = subprocess_wrapper.applescript_quote(
-            "BridgePatcher prepared the update of your root patches 14 days ago, and your Mac hasn't restarted since.\n\n"
+            ("BridgePatcher installed your root patches again after a macOS update" if after_macos_update else "BridgePatcher prepared the update of your root patches")
+            + f" {STATE_MAX_AGE.days} days ago, and your Mac hasn't restarted since.\n\n"
             f"Your Mac restarts in {DEADLINE_WARNING_SECONDS // 60} minutes to finish the update. Save your work now."
         )
         icon_clause = subprocess_wrapper.applescript_icon_clause(self.constants.app_icon_path)
@@ -1852,6 +2138,9 @@ class AutomaticUpdates:
             if booted_version != state.get("Target Version"):
                 if not self._restarted_since(state.get("Finished")):
                     logging.info("- Root patches were updated, the restart into them is still pending")
+                    if state.get("After macOS Update") is True:
+                        self._offer_restart(state)
+                        return True
                     if self._ask(
                         f"BridgePatcher has updated your root patches to {state.get('Target Version')}. "
                         "They're used once your Mac restarts.\n\nSave your work before restarting.",
@@ -1864,6 +2153,21 @@ class AutomaticUpdates:
                 state["Reason"] = "Your Mac restarted, but not into the updated root patches."
 
         self.clear()
+
+        if (
+            stage == Stage.FAILED
+            and state.get("OS Build") != self.constants.detected_os_build
+            and auto_root_patch_after_macos_update_enabled()
+            and self._macos_update_removed_root_patches()
+        ):
+            # macOS was updated before the update finished: repatch_after_macos_update()
+            # installs the root patches for the new macOS build
+            logging.info(f"- Automatic root patch update was interrupted by a macOS update: {state.get('Reason')}")
+            return False
+
+        if stage == Stage.COMPLETED and state.get("After macOS Update") is True:
+            self._notify("Root Patches Installed", "Your root patches were installed again after the macOS update.")
+            return False
 
         if stage == Stage.COMPLETED:
             self._notify("Root Patches Updated", f"Your root patches were updated to BridgePatcher {state.get('Target Version')}.")
