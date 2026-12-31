@@ -1,4 +1,19 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2034000 - 4.0.0 beta 34
+This release fixes a vulnerability that let users without administrator rights change the serial number of a Mac managed by an organization (MDM). BridgePatcher now warns you and asks for an administrator password first, and organizations can allow or block it.
+
+**If you manage Macs for an organization:** you can now decide with a configuration profile whether BridgePatcher may change their serial number. Before you block it, try it on one Mac first: a Mac that was enrolled with a changed serial number can lose its enrollment and may have to be enrolled again. [docs/MDM.md](https://github.com/bridgepatcher/BridgePatcher/blob/main/docs/MDM.md) explains how it works and has an example profile.
+
+This release:
+- fixes a vulnerability where a user without administrator rights could change the serial number of a Mac managed by an organization. If the Privileged Helper Tool was installed, BridgePatcher could build and install OpenCore with another serial number without asking for an administrator password or telling anyone that the Mac is managed. The helper checks that the request comes from the real BridgePatcher app, but not whether the user is an administrator ([#1329](https://github.com/bridgepatcher/BridgePatcher/pull/1329))
+
+Impact: someone who can use a managed Mac, for example a student or an employee with a standard account, could have changed the serial number it reports after a restart without the organization's permission. The organization's MDM (for example Jamf or Microsoft Intune) could then no longer recognize the Mac, so it could lose its management and app activations, for example Microsoft Office. It doesn't release the Mac from the organization, and the real serial number stored in the Mac isn't changed. It can't be exploited over the network: someone needs access to the Mac, with BridgePatcher and its helper installed.
+
+Limits of the fix: the password is only asked for in the app. Automatic updates and the command line still only log a warning, unless your organization blocks it. If you manage Macs, set `AllowSerialNumberSpoofing` to `false` to block it there too. This isn't a security boundary against people with administrator rights.
+- adds a warning before the serial number of a Mac enrolled in MDM is changed. It's shown when you set "SMBIOS Spoof Level" to "Advanced", generate a serial number, or build OpenCore with a changed one. To continue, you need an administrator password of the Mac. BridgePatcher never asks for the password of your organization's MDM. Automatic updates and the command line only write the warning to the log, so updates don't get stuck. This hasn't been tested on a real Mac enrolled in MDM yet, so please report any problems ([#1329](https://github.com/bridgepatcher/BridgePatcher/pull/1329))
+- adds the setting `AllowSerialNumberSpoofing` for configuration profiles. `true` allows changing the serial number without a warning or password, `false` blocks it. Without it, the warning and password are used. This hasn't been tested with an installed profile yet either ([#1329](https://github.com/bridgepatcher/BridgePatcher/pull/1329))
+- sets "SMBIOS Spoof Level" to "None" and removes custom serial numbers if your organization blocks changing the serial number and your Mac already uses another one. This happens the next time the app or an automatic update builds OpenCore, and the original serial number is used again after a restart. On the command line, the build stops instead. Macs that are only enrolled in MDM, without this setting, are never reset ([#1329](https://github.com/bridgepatcher/BridgePatcher/pull/1329))
+
 ## 4.0.0.2033000 - 4.0.0 beta 33
 This release keeps your spoofed serial number when OpenCore is updated if you use "Advanced" SMBIOS spoofing, and lets you preview the changelogs of older versions with Quick Look.
 
