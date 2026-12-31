@@ -135,7 +135,8 @@ module.exports = {
     if (!command) {
       // Questions asked on their own (not maintainer comments), only about a PR, a build or an artifact
       if (thread.maintainerComment || thread.labelNames().includes('bot-ignore')) return;
-      if (!ASK_RE.test(text) || !(TOPIC_RE.test(text) || thread.isPullRequest)) return;
+      // In the same line: long reports have a "how" and a "#12" somewhere, too
+      if (!text.split('\n').some(line => ASK_RE.test(line) && (TOPIC_RE.test(line) || thread.isPullRequest))) return;
       // Already answered by a known-issues how-to entry, e.g. "how do I build this from source?"
       if (state.answeredQuestion) return;
     }

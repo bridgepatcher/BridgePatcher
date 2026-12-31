@@ -142,10 +142,14 @@ function makeThread({ github, context, core }) {
     if (isDiscussion) {
       const q = await github.graphql(`query($owner: String!, $repo: String!, $number: Int!) {
         repository(owner: $owner, name: $repo) { discussion(number: $number) { id
-          comments(last: 100) { nodes { id body author { __typename login } } } } } }`, { owner, repo, number });
+          comments(last: 100) { nodes { id body createdAt author { __typename login }
+            replies(last: 100) { nodes { id body createdAt author { __typename login } } } } } } } }`, { owner, repo, number });
       discussionId = q.repository.discussion.id;
-      // Same shape as REST issue comments, as far as the rules use them
-      cache = q.repository.discussion.comments.nodes.map(c => ({
+      // Same shape and order as REST issue comments, as far as the rules use them. The
+      // replies too: most of the bot's own answers are replies (see replyToId())
+      const all = q.repository.discussion.comments.nodes.flatMap(c => [c, ...c.replies.nodes]);
+      all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      cache = all.map(c => ({
         id: c.id, body: c.body,
         user: { login: c.author ? c.author.login : '', type: c.author && c.author.__typename === 'Bot' ? 'Bot' : 'User' },
       }));
@@ -162,12 +166,23 @@ function makeThread({ github, context, core }) {
   // In the language of the person it answers (see translate.js)
   const localized = body => require('./translate.js').reply(body, p.reply_language, core);
 
+  // Where an answer to a comment in a discussion belongs: in the same thread. GitHub only
+  // takes a top-level comment here, so a reply is answered below the comment it replies to.
+  // null when the discussion itself is answered.
+  async function replyToId() {
+    if (!comment) return null;
+    const { node } = await github.graphql(`query($id: ID!) {
+      node(id: $id) { ... on DiscussionComment { id replyTo { id } } } }`, { id: comment.node_id });
+    return node.replyTo ? node.replyTo.id : node.id;
+  }
+
   async function post(english) {
     await comments();
     const body = await localized(english);
     if (isDiscussion) {
-      const r = await github.graphql(`mutation($id: ID!, $body: String!) {
-        addDiscussionComment(input: { discussionId: $id, body: $body }) { comment { id } } }`, { id: discussionId, body });
+      const r = await github.graphql(`mutation($id: ID!, $body: String!, $replyTo: ID) {
+        addDiscussionComment(input: { discussionId: $id, body: $body, replyToId: $replyTo }) { comment { id } } }`,
+      { id: discussionId, body, replyTo: await replyToId() });
       cache.push({ id: r.addDiscussionComment.comment.id, body, user: { login: 'github-actions[bot]', type: 'Bot' } });
     } else {
       const r = await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
@@ -271,6 +286,19 @@ function ownWords(text, { keepCode = false } = {}) {
   return own.split('\n').filter(l => !/^\s*(?:>|###\s)/.test(l)).join('\n');
 }
 
+// A comment without the lines it quotes: those are someone else's words, and were
+// checked when that person posted them
+const withoutQuotes = text => (text || '').split('\n').filter(l => !/^\s*>/.test(l)).join('\n').trim();
+
+// A contributor who talks to somebody else is helping them. Their steps and questions
+// ("can you boot Sequoia?", "how to reset NVRAM") aren't about their own Mac.
+function isHelping(thread) {
+  const { comment, actor } = thread;
+  if (!comment || thread.isPullRequest || thread.actorAssociation !== 'CONTRIBUTOR') return false;
+  const mentions = [...(comment.body || '').matchAll(/(?<![\w/`])@([a-z\d](?:[a-z\d-]*[a-z\d])?)/gi)].map(m => m[1].toLowerCase());
+  return mentions.some(name => name !== actor.login.toLowerCase());
+}
+
 // Everything the person who triggered this wrote in the thread, oldest first, or
 // null when the rules that look at each person on their own (panic log, printer)
 // don't apply to them
@@ -291,7 +319,7 @@ async function personsMessages(thread, core) {
   const all = await thread.comments();
   const messages = all.filter(c => c.user && c.user.login === actor.login).map(c => c.body || '');
   if (data.user && data.user.login === actor.login) messages.unshift(`${thread.title}\n${thread.body}`);
-  // Replies in discussions aren't in the list
+  // Not in the list if it's older than the newest 100
   if (comment && !messages.includes(comment.body || '')) messages.push(comment.body || '');
   return messages;
 }
@@ -309,7 +337,7 @@ async function askOrCleanUp(thread, core, { marker, label, lines, reason }) {
 }
 
 module.exports = {
-  askEligible, authorText, ownWords, personsMessages, askOrCleanUp, language, wordCounts, isStatusSummary,
+  askEligible, authorText, ownWords, withoutQuotes, isHelping, personsMessages, askOrCleanUp, language, wordCounts, isStatusSummary,
   MAINTAINER, section, classifyReport, versionsIn, preferredVersion, isOlder, escapeText, makeThread,
   SECURITY_RE, HACKINTOSH_RE, PROBLEM_RE,
 };

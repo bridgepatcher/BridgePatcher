@@ -60,6 +60,15 @@ module.exports = async ({ github, context, core }) => {
     core.info('Status summary / tracker post (many linked issues) - not answering');
     return;
   }
+  if (thread.comment) {
+    thread.comment.body = lib.withoutQuotes(thread.comment.body);
+    if (!thread.comment.body) { core.info('Only quotes - not answering'); return; }
+    // "/where" and "/download" are for them, everything else in there is for someone else
+    if (lib.isHelping(thread) && !/^\s*\/(?:where|download)\b/im.test(thread.comment.body)) {
+      core.info('Contributor helping someone - not answering');
+      return;
+    }
+  }
 
   // Results of the Python checks that ran before this step
   const tmp = process.env.RUNNER_TEMP;

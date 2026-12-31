@@ -39,6 +39,12 @@ function fill(template, vars) {
   return template.replace(/\{(\w+)\}/g, (all, key) => (key in vars ? vars[key] : all));
 }
 
+// Does a post ask a how-to question? In a long one, "how" and "reset NVRAM" are often far apart
+// and have nothing to do with each other, so they also have to be in the same line.
+function asks(match, texts, lib) {
+  return test(match, texts, lib, {}) && texts.text.split('\n').some(line => test(match, { ...texts, text: line }, lib, {}));
+}
+
 module.exports = {
   name: 'Known issues',
   events: DEFAULT_EVENTS,
@@ -75,7 +81,7 @@ module.exports = {
       if ((entry.unless_notices || []).some(n => facts[n] && facts[n].notify)) continue;
 
       const state = {};
-      if (!test(entry.match, texts, lib, state)) continue;
+      if (!test(entry.match, texts, lib, state) || (entry.questions && !asks(entry.match, texts, lib))) continue;
 
       const login = thread.actor.login;
       const marker = (entry.once === 'person')

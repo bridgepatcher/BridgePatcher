@@ -9,15 +9,18 @@
 module.exports = {
   name: 'Golden Gate auto-reply',
   events: ['issues.opened', 'issues.edited', 'issues.reopened'],
-  async run({ thread, core }) {
-    if (thread.isDiscussion || thread.data.user.type === 'Bot') return;
+  async run({ thread, core, lib }) {
+    // Maintainers announce that it isn't supported, they don't ask for it
+    if (thread.isDiscussion || thread.data.user.type === 'Bot' || thread.authorIsMaintainer) return;
     if (thread.labelNames().includes('bot-ignore')) return;
     const LABEL = 'macOS 27 - not possible';
     const MARKER = '<!-- golden-gate-auto-reply -->';
 
     // Golden Gate, macOS 27+, Darwin 26+ (Tahoe = macOS 26 / Darwin 25)
     const pattern = /golden[\s_-]*gate|mac\s*os\s*(?:x\s*)?(?:2[7-9]|[3-9]\d)(?![\d])|darwin\s*(?:2[6-9]|[3-9]\d)(?![\d])/i;
-    const { title, body } = thread;
+    const { title } = thread;
+    // Not from logs: BridgePatcher writes "You're not targeting macOS 27 Golden Gate" there
+    const body = lib.ownWords(thread.body).replace(/^.*\bnot targeting macOS\b.*$/gim, '');
     const titleMatch = pattern.test(title);
     if (!titleMatch && !pattern.test(body)) return;
     if (await thread.findMarker(MARKER)) { core.info('Already replied'); return; }
