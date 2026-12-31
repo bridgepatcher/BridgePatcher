@@ -191,7 +191,7 @@ CONFUSABLES = str.maketrans({
     "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
     "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
     # Latin lookalikes
-    "ı": "i", "ɑ": "a", "ɡ": "g", "ℓ": "l",
+    "ı": "i", "İ": "I", "ɑ": "a", "ɡ": "g", "ℓ": "l",
     # Invisible characters
     "\u200b": None, "\u200c": None, "\u200d": None, "\u2060": None, "\ufeff": None, "\u00ad": None,
 })

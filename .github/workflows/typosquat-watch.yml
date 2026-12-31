@@ -14,6 +14,7 @@ on:
       - .github/scripts/bridgepatcher_tracker.py
       - .github/scripts/malicious_forks.py
       - .github/scripts/typosquat_sites.py
+      - .github/scripts/site_languages.py
       - .github/scripts/lookalike_malware.py
       - .github/scripts/release_assets.py
       - .github/scripts/check_license_compliance.py
