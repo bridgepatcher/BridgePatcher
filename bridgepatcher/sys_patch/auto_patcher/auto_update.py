@@ -744,7 +744,7 @@ class AutomaticUpdates:
         # Lazy imports: efi_builder and the installer pull in most of the app, and
         # sys_patch (which imports this package) must not depend on them
         from ...efi_builder import build
-        from ...support     import install
+        from ...support     import install, mdm
 
         if not self._wait_for_payloads():
             return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
@@ -767,6 +767,8 @@ class AutomaticUpdates:
             return False
 
         logging.info(f"- Updating OpenCore automatically ({self.constants.computer.booted_patcher_version} -> {self.constants.patcher_version}) on {partition}")
+        serial_reset = mdm.enforce_serial_policy(self.constants)
+        mdm.log_build_warning(self.constants)
         try:
             build.BuildOpenCore(self.constants.computer.real_model, self.constants)
         except (Exception, SystemExit):
@@ -791,6 +793,8 @@ class AutomaticUpdates:
 
         global_settings.GlobalEnviromentSettings().write_property(AUTO_OPENCORE_INSTALLED_KEY, self.constants.patcher_version)
         logging.info("- OpenCore updated, takes effect at the next restart")
+        if serial_reset:
+            self._progress(f"{mdm.RESET_TITLE}, because your organization doesn't allow changing the serial number. The original one is used again after a restart.")
         # Not a daemon thread: the auto patcher process stays alive until it's done
         threading.Thread(target=self._unmount_when_idle, args=(partition,)).start()
         return True
