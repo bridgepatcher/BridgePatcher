@@ -20,6 +20,7 @@ from ..wx_gui import gui_entry
 from ..efi_builder import build
 from ..sys_patch import sys_patch
 from ..sys_patch.auto_patcher import StartAutomaticPatching, AutomaticUpdates
+from ..sys_patch.auto_patcher.auto_update import forget_root_patched_os_build
 
 from ..datasets import (
     model_array,
@@ -130,7 +131,11 @@ class arguments:
         Start root volume unpatching
         """
         logging.info("Set System Volume unpatching")
-        sys_patch.PatchSysVolume(self.constants.custom_model or self.constants.computer.real_model, self.constants, None).start_unpatch()
+        patcher = sys_patch.PatchSysVolume(self.constants.custom_model or self.constants.computer.real_model, self.constants, None)
+        patcher.start_unpatch()
+        # Unsafe to restart: reverted as well, only the cleanup failed
+        if self.constants.root_patcher_succeeded is True or patcher.restart_unsafe:
+            forget_root_patched_os_build()
 
 
     def _stage_t2_wifi_firmware_handler(self) -> None:

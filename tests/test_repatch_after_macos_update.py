@@ -253,15 +253,60 @@ class TestRepatchAfterMacOSUpdate(RepatchTestCase):
         auto_update.utilities.fetch_staged_update.return_value = ("26.3", "25D1")
         self.assertIn("waiting to be installed", self.updater._host_blocker())
 
-    def test_remembers_patched_build_and_forgets_reverted_one(self):
+    def test_remembers_patched_build(self):
         self.updater.remember_root_patched_os_build()
         self.assertEqual(self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY], OLD_BUILD)
         self.seal, self.manifest = False, {"PatcherSupportPkg": "v1.0"}
         self.updater.remember_root_patched_os_build()
         self.assertEqual(self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY], NEW_BUILD)
-        self.seal, self.manifest = True, {}
+
+    def test_failed_app_update_keeps_the_patched_build(self):
+        # The boot daemon failed after the revert: the same macOS build, without root patches
+        self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY] = NEW_BUILD
+        state = {"Format": auto_update.STATE_FORMAT, "Stage": auto_update.Stage.FAILED, "OS Build": NEW_BUILD, "Reason": "kmutil failed"}
+        Path(auto_update.STATE_FILE).write_bytes(plistlib.dumps(state))
+        for _ in range(2):
+            self.updater.remember_root_patched_os_build()
+            self.updater.handle_previous_run()
+            self.assertFalse(self.updater.repatch_after_macos_update())
+        self.constants.detected_os_build = "25D1"
+        self.updater.remember_root_patched_os_build()
+        self.assertTrue(self.updater.repatch_after_macos_update())
+
+    def test_reverted_by_user_is_not_repatched(self):
+        self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY] = OLD_BUILD
+        auto_update.forget_root_patched_os_build()
+        # Another login before the restart: the booted system volume still looks patched
+        self.constants.detected_os_build = OLD_BUILD
+        self.seal, self.manifest = False, {"PatcherSupportPkg": "v1.0"}
         self.updater.remember_root_patched_os_build()
         self.assertNotIn(auto_update.ROOT_PATCHED_OS_BUILD_KEY, self.settings)
+        # The restart installs a macOS update
+        self.constants.detected_os_build, self.restarted, self.seal, self.manifest = NEW_BUILD, True, True, {}
+        self.updater.remember_root_patched_os_build()
+        self.assertFalse(self.updater.repatch_after_macos_update())
+        self.patcher.assert_not_called()
+        # Installed again by the user
+        self.seal, self.manifest = False, {"PatcherSupportPkg": "v1.0"}
+        self.updater.remember_root_patched_os_build()
+        self.assertEqual(self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY], NEW_BUILD)
+
+    def test_only_reverts_by_the_user_are_remembered(self):
+        arguments = importlib.import_module("bridgepatcher.support.arguments")
+        handler = SimpleNamespace(constants=self.constants)
+        self.constants.custom_model = None
+        for succeeded, unsafe, forgotten in ((True, False, True), (False, True, True), (False, False, False)):
+            self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY] = OLD_BUILD
+            self.constants.root_patcher_succeeded = succeeded
+            with self.subTest(succeeded=succeeded, unsafe=unsafe), \
+                 mock.patch.object(arguments.sys_patch, "PatchSysVolume", return_value=mock.MagicMock(restart_unsafe=unsafe)):
+                arguments.arguments._sys_unpatch_handler(handler)
+                self.assertEqual(auto_update.ROOT_PATCHED_OS_BUILD_KEY not in self.settings, forgotten)
+        # The automatic update reverts through the same function, and installs new ones
+        self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY] = OLD_BUILD
+        self.patcher.side_effect = lambda *_args: SimpleNamespace(start_unpatch=lambda: setattr(self.constants, "root_patcher_succeeded", True))
+        self.assertTrue(self.updater._revert())
+        self.assertEqual(self.settings[auto_update.ROOT_PATCHED_OS_BUILD_KEY], OLD_BUILD)
 
     def test_app_update_interrupted_by_macos_update(self):
         state = {"Format": auto_update.STATE_FORMAT, "Stage": auto_update.Stage.FAILED, "OS Build": OLD_BUILD, "Reason": "macOS changed in between"}
@@ -323,15 +368,20 @@ class TestOptOutOnT2Macs(unittest.TestCase):
 
 class TestLoginFlow(RepatchTestCase):
 
-    def _login(self, detected=None):
+    def _login(self, detected=None, update_dialog=None):
         detection = SimpleNamespace(device_properties=detected or {"Graphics: Legacy GPU": True, start.HardwarePatchsetValidation.PATCHING_NOT_POSSIBLE: False})
         patching = start.StartAutomaticPatching(self.constants)
         with mock.patch.object(start, "AutomaticUpdates", return_value=self.updater), \
              mock.patch.object(start, "HardwarePatchsetDetection", return_value=detection), \
-             mock.patch.object(patching, "_check_for_updates", return_value=False), \
+             mock.patch.object(start.updates, "CheckBinaryUpdates") as checker, \
+             mock.patch.object(start.updates, "notify_new_version"), \
+             mock.patch.object(patching, "_update_installed_in_background", return_value=False), \
+             mock.patch.object(patching, "_show_update_dialog", return_value=update_dialog), \
              mock.patch.object(patching, "_show_confirm_dialog", return_value=False) as self.prompt, \
              mock.patch.object(self.updater, "update_t2_wifi_firmware", return_value=False), \
              mock.patch.object(self.updater, "opencore_outdated", return_value=False):
+            checker.return_value = SimpleNamespace(
+                check_binary_updates=lambda: None if update_dialog is None else {"Version": "3.0"}, unsupported_version=None, last_error="")
             patching.start_auto_patch()
 
     def test_automatic(self):
@@ -339,6 +389,13 @@ class TestLoginFlow(RepatchTestCase):
         self.assertEqual(self.patcher.call_count, 1)
         self.assertEqual(self.updater._ask.call_count, 1)
         self.prompt.assert_not_called()
+
+    def test_app_update_available(self):
+        # "Update Later" must not leave the Mac without root patches
+        for installing, patched in ((True, 0), (False, 1)):
+            with self.subTest(installing=installing):
+                self._login(update_dialog=installing)
+                self.assertEqual(self.patcher.call_count, patched)
 
     def test_falls_back_to_the_prompt(self):
         self.online = False

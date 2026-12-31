@@ -124,8 +124,12 @@ AUTO_OPENCORE_UPDATES_KEY:   str = "AutoOpenCoreUpdates"
 AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY: str = "AutoRootPatchAfterMacOSUpdate"
 
 # Remembers the macOS build that last ran with root patches. If the Mac runs another one
-# without any, a macOS update removed them, and not the user
+# without any, a macOS update removed them. Dropped when the user reverts them.
 ROOT_PATCHED_OS_BUILD_KEY: str = "RootPatchedOSBuild"
+
+# Remembers when the user reverted the root patches. Until the Mac restarts, the booted
+# system volume still looks patched, and a login would remember its build again
+ROOT_PATCHES_REVERTED_BY_USER_KEY: str = "RootPatchesRevertedByUser"
 
 # Remembers which build already tried to patch which macOS build again, so a failure
 # (or a crash while patching) isn't repeated at every login
@@ -268,6 +272,16 @@ def auto_t2_wifi_firmware_updates_enabled() -> bool:
     Whether missing or outdated T2 Wi-Fi firmware is staged automatically (Settings > Software updates)
     """
     return global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
+
+
+def forget_root_patched_os_build() -> None:
+    """
+    The user reverted the root patches: don't install them again without asking after the
+    next macOS update. Not for reverts of the automatic update, it installs new ones.
+    """
+    settings = global_settings.GlobalEnviromentSettings()
+    settings.write_property(ROOT_PATCHES_REVERTED_BY_USER_KEY, datetime.now().isoformat(timespec="seconds"))
+    settings.delete_property(ROOT_PATCHED_OS_BUILD_KEY)
 
 
 def _strip_v(value) -> str:
@@ -1584,16 +1598,17 @@ class AutomaticUpdates:
         """
         Remember which macOS build runs with root patches, see _macos_update_removed_root_patches()
         """
+        # Missing root patches on the same macOS build don't mean that the user reverted them:
+        # the automatic update can fail after its revert. See forget_root_patched_os_build().
+        if utilities.check_seal() is True or not detect.read_root_volume_manifest():
+            return
         settings = global_settings.GlobalEnviromentSettings()
-        remembered = settings.read_property(ROOT_PATCHED_OS_BUILD_KEY)
-        if utilities.check_seal() is False:
-            if detect.read_root_volume_manifest() and remembered != self.constants.detected_os_build:
-                settings.write_property(ROOT_PATCHED_OS_BUILD_KEY, self.constants.detected_os_build)
-        elif remembered is not None and remembered == self.constants.detected_os_build:
-            # Same macOS, but the root patches are gone: the user reverted them. Don't
-            # install them again without asking, not after the next macOS update either.
-            logging.info("- Root patches were reverted on this macOS build")
-            settings.delete_property(ROOT_PATCHED_OS_BUILD_KEY)
+        reverted = settings.read_property(ROOT_PATCHES_REVERTED_BY_USER_KEY)
+        if reverted and not self._restarted_since(reverted):
+            logging.info("- Root patches were reverted, waiting for a restart")
+            return
+        if settings.read_property(ROOT_PATCHED_OS_BUILD_KEY) != self.constants.detected_os_build:
+            settings.write_property(ROOT_PATCHED_OS_BUILD_KEY, self.constants.detected_os_build)
 
 
     def _macos_update_removed_root_patches(self) -> bool:
