@@ -23,6 +23,10 @@ SETTINGS_FILE_NAME:  str = ".com.bridgepatcher.bridgepatcher.plist"
 SETTINGS_FOLDER:     str = "/Users/Shared"
 SETTINGS_PLIST_PATH: str = f"{SETTINGS_FOLDER}/{SETTINGS_FILE_NAME}"
 
+# Serial numbers and system UUID of this Mac's last Advanced SMBIOS build, see
+# efi_builder/smbios.py. No "GUI:" prefix, so they aren't loaded (and logged) at launch.
+SMBIOS_IDENTITY_KEY: str = "SMBIOSIdentity"
+
 # Root-only state written by sys_patch/auto_patcher/auto_update.py before a
 # pre-login boot daemon runs; checked via lstat to recover the settings owner
 # UID while /dev/console is still owned by root.

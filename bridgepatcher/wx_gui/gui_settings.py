@@ -64,6 +64,7 @@ class SettingsFrame(wx.Frame):
         auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
         auto_update.AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY,
         detect.DISABLED_PATCHSETS_KEY,
+        global_settings.SMBIOS_IDENTITY_KEY,
     )
 
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
@@ -463,6 +464,18 @@ class SettingsFrame(wx.Frame):
                     ],
                     "override_function": self.toggle_auto_updates,
                     "warning": "Disabling automatic updates will make your system more vulnerable to security issues that attackers may exploit for malware delivery to steal your personal information or harm your computer. You will need to manually check for updates via the application or GitHub. Procceed at your own risk.",
+                },
+                "New Serial After Each Update": {
+                    "type": "checkbox",
+                    "value": self.constants.new_serial_after_update,
+                    "variable": "new_serial_after_update",
+                    "description": [
+                        "Changes the spoofed serial number and UUID",
+                        "after each update. Can break MDM and app",
+                        "activations. Only available if SMBIOS Spoof",
+                        "Level is set to \"Advanced\".",
+                    ],
+                    "condition": self.constants.serial_settings == "Advanced",
                 },
                 # Two columns, otherwise "Snooze Updates" is cut off at the bottom
                 "wrap_around 1": {
@@ -893,7 +906,7 @@ Hardware Information:
             self.frame_modal,
             (
                 "Reset all BridgePatcher settings to their defaults?\n\n"
-                "This includes the OpenCore settings (also SIP and custom serial numbers), the macOS settings, "
+                "This includes the OpenCore settings (also SIP, custom serial numbers and the remembered serial number), the macOS settings, "
                 "the patches you unchecked in Configure Patches, the update channel and Experimental Features. "
                 "Automatic updates are turned on again and an active update snooze ends.\n\n"
                 "The OpenCore and root patches already installed on this Mac aren't changed. "
