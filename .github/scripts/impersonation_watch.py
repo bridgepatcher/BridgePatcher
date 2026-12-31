@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from typosquat_watch import (copied_commit, describe_copy, fingerprints, fold, fork_of_own_repo, get,
                              NOT_AFFILIATED, request, shared_history, summary, unlinked)  # noqa: E402
-from typosquat_sites import DOWNLOAD_EXT, UA, fetch, rdap  # noqa: E402
+from typosquat_sites import DOWNLOAD_EXT, DOWNLOAD_WORDS, UA, fetch, rdap  # noqa: E402
 
 ORIGINAL = os.environ["ORIGINAL_REPO"]
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
@@ -72,7 +72,7 @@ def off_github_downloads(base, text):
         links.append((label, url))
     hosts = set()
     for label, url in links:
-        if DOWNLOAD_EXT.search(url) or "download" in label.lower():
+        if DOWNLOAD_EXT.search(url) or DOWNLOAD_WORDS.search(fold(label)):
             host = (urllib.parse.urlsplit(urllib.parse.urljoin(base, url)).hostname or "").lower()
             if host and not host_in(host, OFFICIAL_HOSTS):
                 hosts.add(host)

@@ -14,6 +14,7 @@ import io
 import itertools
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -31,6 +32,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import safe_net  # noqa: E402
+import site_languages as languages  # noqa: E402
 from bridgepatcher_tracker import MISLEADS, REDIRECTS, UNCHECKED, Tracker  # noqa: E402
 from typosquat_watch import (MAX_DIST, contains_name, fold, fork_of_own_repo, get, lev,  # noqa: E402
                              looks_like, paginate, request, skeleton, summary, unlinked, variants)
@@ -42,6 +44,9 @@ SITE_URL = os.environ.get("SITE_URL", "").strip()
 KEYWORDS = os.environ.get("KEYWORDS", "").split()
 CT_KEYWORDS = os.environ.get("CT_KEYWORDS", "").split()
 TLDS = os.environ.get("TLDS", "com net org io app dev").split()
+# The project's names are also looked up under every other domain ending there is (see all_endings()), not
+# only those in TLDS. Typos of them are only tried under TLDS: with every ending that's over a million lookups
+ALL_TLDS = os.environ.get("ALL_TLDS", "false").lower() == "true"
 MARKERS = [fold(m.strip()) for m in os.environ.get("CONTENT_MARKERS", "").split("|") if m.strip()]
 ALLOWLIST = {h.lower() for h in os.environ.get("ALLOWLIST", "").split()}
 # Former names of the project (e.g. OpenCore-Legacy-Patcher-T2): a working website whose address
@@ -138,31 +143,33 @@ T2_NEWS_SINCE = datetime.date.fromisoformat(os.environ.get("T2_NEWS_SINCE") or "
 EDITION_PREFIXES = os.environ.get("EDITION_PREFIXES", "en es de fr it pt br").split()
 # Searched on WordPress news sites, through their REST API
 SITE_SEARCHES = ["OpenCore Legacy Patcher", "OCLP T2"]
-# The upstream project's names, as articles write them
-OCLP_NAMES = re.compile(r"opencore[\s-]*legacy[\s-]*patcher|\boclp\b(?![\s-]*t2\b)")
-T2_CHIP = re.compile(r"\bt2(?![0-9])")  # T2, T2s, T2-equipped
-# Words that claim support or a new capability (English, Spanish, German, French, Italian, Portuguese).
+# The upstream project's names, as articles write them. Not with \b: Chinese and Japanese put no space
+# around them ("OCLP支持T2芯片"), and their characters count as letters
+OCLP_NAMES = re.compile(r"opencore[\s-]*legacy[\s-]*patcher|(?<![a-z0-9_])oclp(?![a-z0-9_])(?![\s-]*t2(?![a-z0-9_]))")
+T2_CHIP = re.compile(r"(?<![a-z0-9_])t2(?![0-9])")  # T2, T2s, T2-equipped
+# Words that claim support or a new capability (English, Spanish, German, French, Italian, Portuguese;
+# other languages: site_languages.py, also for the patterns below).
 # "compatible" claims it, the noun only names a topic ("Compatibilité Mac Intel, limites puce T2" -
 # linformatique.org, 2026); "adds compatibility" still counts through "adds"
-SUPPORT_CLAIM = re.compile(
+SUPPORT_CLAIM = languages.pattern(languages.SUPPORT_CLAIM, re.compile(
     r"(?<!un)support|(?<!in)compatib(?!ilit|ilid)|now (?:works|runs)|\badds?\b|\bbrings?\b|expands?|extends?|unlocks?|"
     r"soport|admite|ampl[ií]a|llega|unterst[uü]tz|erweitert|bringt|prend en charge|prise en charge|"
-    r"[ée]tend|ajoute|supporto|estende|aggiunge|suport|adiciona|amplia")
+    r"[ée]tend|ajoute|supporto|estende|aggiunge|suport|adiciona|amplia"))
 # Words that negate a claim or leave T2 Macs out; a sentence containing one doesn't count
 # ("doesn't support T2", "schließt T2-Geräte aus", "excepto los Mac T2", "T2 Macs remain unsupported").
 # Bare "unsupported" isn't one: "brings Tahoe to unsupported T2 Macs" is a claim.
-EXCLUDED = re.compile(
+EXCLUDED = languages.pattern(languages.EXCLUDED, re.compile(
     r"\bnot\b|n't\b|\bno\b(?!\s+mac)|\bwithout\b|\bexcept|\bexclud|\bnever\b|"
     r"\b(?:remains?|are|is|stays?|still|left)\s+unsupported|"
     r"\bnicht\b|\bkein|\bohne\b|\bau(?:ß|ss)er\b|ausgenommen|ausgeschlossen|schlie(?:ß|ss)t\b.*\baus\b|"
     r"\bsin\b|\bexcept[oa]\b|\bsalvo\b|\bexcluy|\bnunca\b|"
     r"\bsauf\b|\bsans\b|\bexclu|\bpas\b|\bne\b|"
     r"\bnon\b|\btranne\b|\beccetto\b|\bsenza\b|\besclu|"
-    r"\bn[ãa]o\b|\bsem\b|\bexceto\b|\bexclui")
+    r"\bn[ãa]o\b|\bsem\b|\bexceto\b|\bexclui"))
 # Correction and update notes: they repeat a false claim only to withdraw it ("Update: This article
 # originally said OpenCore Legacy Patcher would be an option for Intel Macs to run macOS 27. That has
 # been corrected." — Cult of Mac, 2026). A sentence matching this, or right after one, isn't a claim.
-RETRACTED = re.compile(
+RETRACTED = languages.pattern(languages.RETRACTED, re.compile(
     r"\b(?:originally|previously|initially|earlier|first)\s+(?:said|stated|reported|claimed|suggested|wrote|"
     r"listed|mentioned|indicated|implied)\b|\b(?:earlier|previous|prior|original|older)\s+version\b|"
     r"\bcorrect(?:ed|ion)\b|\bretract|\b(?:erroneously|incorrectly|wrongly|mistakenly|falsely)\b|"
@@ -170,8 +177,9 @@ RETRACTED = re.compile(
     r"urspr[uü]nglich|korrigiert|\bkorrektur|f[aä]lschlich|"
     r"\boriginalmente|\binicialmente|\bcorregid|\bcorrecci[oó]n|err[oó]neamente|"
     r"\binitialement|\bcorrig[ée]|\brectifi|par erreur|"
-    r"\bcorrezione|\bper errore|\bcorrigid|\bcorre[cç][aã]o")
-SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|(?<=[。！？；])|\s+[|•·–—]\s+")
+    r"\bcorrezione|\bper errore|\bcorrigid|\bcorre[cç][aã]o"))
+# fold() turns "！" and "？" into "!" and "?", which end a sentence without a space in Chinese and Japanese
+SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|(?<=[。！？；])|(?<=[!?;])(?=[\u3040-\u30ff\u3400-\u9fff])|\s+[|•·–—]\s+")
 # Longer "sentences" are run-on text (lists, scripts, writing without punctuation); not judged
 MAX_SENTENCE = 400
 # A negation shortly before a claim word ("doesn't support", "no es compatible", "nicht unterstützt")
@@ -182,6 +190,8 @@ CREDITS = ("bridgepatcher", "bridge patcher", "unofficial", "not official", "for
            "no oficial", "inoffiziell", "nicht offiziell", "non officiel", "non ufficiale", "não oficial",
            "nao oficial", "albert m", "opencore-legacy-patcher-t2", "opencore legacy patcher t2", "oclp-t2",
            "oclp t2")
+UNOFFICIAL = languages.pattern(languages.UNOFFICIAL)
+FORK_WORDS = languages.pattern(languages.FORK)
 # Earlier real-world case against the upstream project, linked in every issue as a reference
 PRIOR_CASE = ("For a real example of how such a site operated and was taken down, see Dortania's "
               "write-up on opencorelegacypatcher.com: "
@@ -193,9 +203,7 @@ DOWNLOAD_EXT = re.compile(r"\.(dmg|pkg|zip|app|exe|iso)(\?|#|$)", re.I)
 # A link or button also counts as a download when its label says so, even if the URL has
 # no file extension (e.g. a "Download macOS" button pointing to a GitHub releases page,
 # a file host or the site's own /download page)
-DOWNLOAD_WORDS = re.compile(
-    r"download|herunterladen|t[ée]l[ée]charger|descargar|scaricare|baixar|pobierz|indir|"
-    r"скачать|завантажити|下载|下載|ダウンロード|다운로드", re.I)
+DOWNLOAD_WORDS = languages.pattern(languages.DOWNLOAD, re.compile(r"download"))
 DOWNLOAD_PATH = re.compile(r"/(?:releases|downloads?)(?:/|$)", re.I)
 DOWNLOAD_ATTR = re.compile(r"(?:^|\s)download(?:\s*=|\s|/|$)", re.I)
 CLICKABLE = re.compile(r"<(a|button)\b([^>]*)>(.*?)</\1\s*>", re.I | re.S)
@@ -341,7 +349,7 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
             with safe_net.open_url(req, timeout=15, context=ctx) as r:
                 ctype = r.headers.get("Content-Type", "")
                 body = r.read(limit) if (any_type or "html" in ctype or "text" in ctype) else b""
-                text, final = body.decode("utf-8", "replace"), r.geturl()
+                text, final = languages.decode_page(body, ctype), r.geturl()
                 same_host = (urllib.parse.urlsplit(final).hostname or "").lower() == host
                 why = f"HTTP {r.status} bot check page" if same_host and CHALLENGE_PAGE.search(text) else None
                 return r.status, final, text if any_type else tame(text), why, False
@@ -352,7 +360,7 @@ def _fetch_as(url, host, agent, limit, error_body, any_type):
             try:
                 ctype = e.headers.get("Content-Type", "")
                 raw = e.read(limit or 65536) if ("html" in ctype or "text" in ctype) else b""
-                body = raw.decode("utf-8", "replace")
+                body = languages.decode_page(raw, ctype)
             except Exception:
                 pass
             # Only a block by the site itself: one after a redirect elsewhere (e.g. a gitlab.io name
@@ -412,7 +420,7 @@ def _fetch_tls(url, host, limit, error_body, any_type):
                             raw += chunk
                             if len(raw) >= limit or time.monotonic() > late:
                                 break
-                    body = raw[:limit].decode("utf-8", "replace")
+                    body = languages.decode_page(raw[:limit], ctype)
                     body = body if any_type else tame(body)
                     status, final = r.status_code, str(r.url)
                 finally:
@@ -601,6 +609,83 @@ def domain_candidates(keywords):
     return hosts
 
 
+# Every domain ending: the Public Suffix List, which browsers use too
+SUFFIX_LIST = "https://publicsuffix.org/list/public_suffix_list.dat"
+SUFFIX_LIST_END = "// ===END ICANN DOMAINS==="  # what follows are companies' domains, such as github.io (see PLATFORMS)
+SECOND_LEVELS = ("co", "com", "net", "org")  # .com.cn, .co.uk; the others are for schools, cities, ...
+MIN_ENDINGS = 1000  # fewer than this can't be the whole list
+# How long to look for the names under every ending (seconds); what's left then is skipped in this run
+ENDINGS_BUDGET = 900
+
+
+def idna(name):
+    """A domain name or ending as the DNS has it (中国 -> xn--fiqs8s), or "" if it can't be one."""
+    try:
+        name = name.lower().encode("idna").decode("ascii")
+    except UnicodeError:
+        return ""
+    return name if all(HOST_LABEL.match(label) for label in name.split(".")) else ""
+
+
+def suffixes(text):
+    """The endings anyone may register a name under, from the text of the Public Suffix List: all top-level
+    domains, and SECOND_LEVELS below them."""
+    out = set()
+    for line in text.partition(SUFFIX_LIST_END)[0].splitlines():
+        rule = line.strip()
+        if not rule or rule.startswith(("//", "!")):
+            continue
+        # "*.bd": names are registered below any second level
+        endings = [f"{second}.{rule[2:]}" for second in SECOND_LEVELS] if rule.startswith("*.") else [rule]
+        for ending in filter(None, map(idna, endings)):
+            labels = ending.split(".")
+            if ending != "arpa" and (len(labels) == 1 or (len(labels) == 2 and labels[0] in SECOND_LEVELS)):
+                out.add(ending)
+    return out
+
+
+def all_endings():
+    """suffixes() of today's Public Suffix List, or none if it can't be loaded."""
+    try:
+        with safe_net.open_url(urllib.request.Request(SUFFIX_LIST, headers={"User-Agent": UA}), timeout=30) as r:
+            found = suffixes(safe_net.read_limited(r, MAX_ANSWER).decode("utf-8", "replace"))
+    except (OSError, http.client.HTTPException) as e:
+        print(f"::warning::The list of all domain endings is unavailable ({e}); only TLDS are checked in this run.")
+        return set()
+    if len(found) < MIN_ENDINGS:
+        print(f"::warning::The list of all domain endings is incomplete ({len(found)}); only TLDS are checked in this run.")
+        return set()
+    return found
+
+
+def names_under_all_endings(keywords):
+    """Domains with one of the keywords as their name (also reordered or as a plural, see name_forms()) under
+    any ending that isn't in TLDS, as far as they're registered and have an address."""
+    if not ALL_TLDS:
+        return set()
+    endings = all_endings() - {idna(tld) for tld in TLDS}
+    hosts = [f"{v}.{ending}" for v in sorted({v for kw in keywords for v in name_forms(kw)}) for ending in sorted(endings)]
+    random.shuffle(hosts)  # so it isn't always the same ones that are skipped when time runs out
+    late = time.monotonic() + ENDINGS_BUDGET
+
+    def look_up(host):
+        """Whether host is registered, None if there was no time left."""
+        if time.monotonic() > late:
+            return None
+        # Some registries give every name an address, registered or not, and show a page that offers it, with
+        # the name on it: only a registered one has nameservers. If that lookup fails (None), it's left out too
+        return bool(resolve(host) and nameservers(host))
+
+    with cf.ThreadPoolExecutor(max_workers=64) as ex:
+        registered = dict(zip(hosts, ex.map(look_up, hosts)))
+    skipped = sum(v is None for v in registered.values())
+    found = {h for h, v in registered.items() if v}
+    print(f"{len(found)} of {len(hosts)} domains with the project's name under {len(endings)} other endings are registered")
+    if skipped:
+        print(f"::warning::No time left to look up {skipped} of {len(hosts)} domains under other endings in this run.")
+    return found
+
+
 def ct_hosts(keyword):
     """Hostnames from certificate-transparency logs that contain the keyword."""
     q = urllib.parse.quote(f"%{keyword}%")
@@ -690,9 +775,10 @@ ASSET_URL = re.compile(
     r"""<(?:script|link|img|iframe)\b[^>]*?(?<![\w-])(?:src|href)\s*=\s*(?:(["'])(.*?)\1|([^\s"'<>]+))""",
     re.IGNORECASE,
 )
-FOR_SALE = re.compile(r"\bdomain(?: name)?\b.{0,60}\b(?:is|may be|could be) (?:available )?for sale\b"
+FOR_SALE = languages.pattern(languages.FOR_SALE, re.compile(
+                      r"\bdomain(?: name)?\b.{0,60}\b(?:is|may be|could be) (?:available )?for sale\b"
                       r"|\bbuy this domain\b|\bthis domain(?: name)? is (?:parked|available for purchase)\b"
-                      r"|\bdomain\b.{0,60}\bsteht zum verkauf\b", re.I)
+                      r"|\bdomain\b.{0,60}\bsteht zum verkauf\b"))
 
 
 def squat_type(host):
@@ -752,8 +838,9 @@ def for_sale(final, page, servers=()):
 
 # Below this much visible text, a page may be a placeholder rather than somebody's website
 SITE_MIN_TEXT = 500
-PLACEHOLDER = re.compile(r"\bcoming soon\b|\bunder construction\b|\bparked (?:domain|free)\b|\bdefault (?:web ?)?page\b|\bwelcome to nginx\b"
-                         r"|\bindex of /|\b(?:account|domain|site|website) (?:has been |is )?suspended\b", re.I)
+PLACEHOLDER = languages.pattern(languages.PLACEHOLDER, re.compile(
+                         r"\bcoming soon\b|\bunder construction\b|\bparked (?:domain|free)\b|\bdefault (?:web ?)?page\b|\bwelcome to nginx\b"
+                         r"|\bindex of /|\b(?:account|domain|site|website) (?:has been |is )?suspended\b"))
 # A script that checks for search engine bots, to show visitors another page than the one fetched here
 SPIDER_CHECK = re.compile(r"\bis_?spider\b", re.I)
 
@@ -965,7 +1052,8 @@ def stock_error_page(page):
                 or (VERCEL_ERROR_CODE.search(text) and VERCEL_REQUEST_ID.search(text)))
 
 
-SAYS_NOT_FOUND = re.compile(r"\b404\b|not found|page (?:doesn't|does not) exist|\blost\b", re.I)
+SAYS_NOT_FOUND = languages.pattern(languages.NOT_FOUND, re.compile(
+    r"\b404\b|not found|page (?:doesn't|does not) exist|\blost\b"))
 
 
 def is_fake_404(host, status, page, need_marker=False):
@@ -988,7 +1076,7 @@ def is_fake_404(host, status, page, need_marker=False):
     title = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
     heading = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.I | re.S)
     shown = " ".join(TAG.sub(" ", x.group(1)) for x in (title, heading) if x)
-    return bool(SAYS_NOT_FOUND.search(shown)) and (of_project or not need_marker)
+    return bool(SAYS_NOT_FOUND.search(fold(html.unescape(shown)))) and (of_project or not need_marker)
 
 
 def uncloak(url, host, need_marker=False):
@@ -1266,12 +1354,18 @@ HUMAN_CHECK = re.compile(r"verify (?:that )?you(?:'re| are) (?:a )?human|i(?:'m|
 RUN_KEYS = re.compile(r"(?:win(?:dows)?(?: key)?|⊞)\s*\+\s*r\b|(?:win(?:dows)?(?: key)?|⊞)\s*\+\s*x\b"
                       r"|(?:ctrl|cmd|command|⌘)\s*\+\s*v\b|open (?:the )?terminal|paste (?:it )?(?:in|into) (?:the )?terminal",
                       re.I)
+# The same in other languages. "captcha" isn't in it: with it, a guide that says to open Terminal, on a page that
+# uses a CAPTCHA somewhere, would count. "Windows key" is told by its place: one word between "Windows" and "+ R"
+HUMAN_CHECK_WORDS = languages.pattern(languages.HUMAN_CHECK)
+RUN_WORDS = languages.pattern(languages.RUN_COMMAND, re.compile(
+    RUN_KEYS.pattern + r"|\bwin(?:dows)?[\s-]?(?!ctrl|strg|shift|alt)\w{1,10}\s*\+\s*[rx]\b"))
 ATOB_LITERAL = re.compile(r"atob\(\s*(['\"`])([A-Za-z0-9+/=\s]{16,})\1\s*\)")
 # Phishing: a password, card or wallet recovery phrase asked for on a page that only documents a patcher,
 # or form data sent to a Telegram bot or Discord webhook
 PASSWORD_FIELD = re.compile(r"<input\b[^>]*\btype\s*=\s*['\"]?password\b", re.I)
 CARD_FIELD = re.compile(r"<input\b[^>]*\bautocomplete\s*=\s*['\"]?cc-(?:number|csc)\b", re.I)
-SEED_WORDS = re.compile(r"(?:seed|recovery|secret|mnemonic) phrase|private key|(?:12|24)[- ]word", re.I)
+SEED_WORDS = languages.pattern(languages.WALLET_PHRASE, re.compile(
+    r"(?:seed|recovery|secret|mnemonic) phrase|private key|(?:12|24)[- ]word"))
 TEXT_FIELD = re.compile(r"<(?:input|textarea)\b", re.I)
 EXFIL = re.compile(r"api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/", re.I)
 # Malware: Windows or script executables offered on a site of a macOS app, downloads behind an archive
@@ -1279,10 +1373,12 @@ EXFIL = re.compile(r"api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/",
 # run, and in-browser cryptominers
 RISKY_EXT = re.compile(r"\.(exe|scr|msi|bat|cmd|ps1|vbs|vbe|hta|lnk|jar|wsf|apk)(?:\?|#|$)", re.I)
 RISKY_EXT_OK = ("apple.com", "microsoft.com", "windowsupdate.com", "python.org", "git-scm.com")
-ARCHIVE_PASSWORD = re.compile(r"(?:archive|zip|rar|7z|file|download|extract(?:ion)?|unzip)\s*(?:password|pass|pwd?)\s*[:=]"
-                              r"|password\s+(?:for|to) (?:the )?(?:archive|zip|rar|7z|file|download)", re.I)
-FAKE_UPDATE = re.compile(r"(?:your )?(?:browser|chrome|safari|firefox|edge|flash player) (?:is )?(?:out of date|outdated"
-                         r"|needs (?:an )?update)|update (?:your )?(?:browser|chrome|safari|firefox) to (?:continue|view)", re.I)
+ARCHIVE_PASSWORD = languages.pattern(languages.ARCHIVE_PASSWORD, re.compile(
+                              r"(?:archive|zip|rar|7z|file|download|extract(?:ion)?|unzip)\s*(?:password|pass|pwd?)\s*[:=]"
+                              r"|password\s+(?:for|to) (?:the )?(?:archive|zip|rar|7z|file|download)"))
+FAKE_UPDATE = languages.pattern(languages.FAKE_UPDATE, re.compile(
+                         r"(?:your )?(?:browser|chrome|safari|firefox|edge|flash player) (?:is )?(?:out of date|outdated"
+                         r"|needs (?:an )?update)|update (?:your )?(?:browser|chrome|safari|firefox) to (?:continue|view)"))
 OBFUSCATED_LOADER = re.compile(r"eval\(\s*(?:atob|unescape|decodeURIComponent|String\.fromCharCode)\s*\("
                                r"|eval\(function\(p,a,c,k,e,[rd]\)|document\.write\(\s*unescape\(", re.I)
 CRYPTOMINER = re.compile(r"coinhive\.min\.js|new\s+CoinHive\.|cryptonight\.wasm|webminepool\.com|minero\.cc"
@@ -1710,7 +1806,8 @@ def site_threats(page, base, lookalike=False):
     payload = next((p for p in map(_clipboard_payload, scripts) if p), None)
     if payload:
         found.append(attack("clickfix", f"copies a {payload} command to the clipboard for visitors to run"))
-    elif HUMAN_CHECK.search(text) and RUN_KEYS.search(text):
+    elif ((HUMAN_CHECK.search(text) and RUN_KEYS.search(text))
+          or (HUMAN_CHECK_WORDS.search(text) and RUN_WORDS.search(text))):
         found.append(attack("clickfix", "a fake human check that tells visitors to paste and run a command"))
     if PASSWORD_FIELD.search(page):
         found.append(attack("credentials", "asks for a password"))
@@ -1970,7 +2067,7 @@ def inspect_farm(host, url):
     if not hits:
         return None
     ads = sorted({a for a in AD_NETWORKS if a in low})
-    brand_claim = "dortania" in low and not any(d in low for d in DISCLAIMERS)
+    brand_claim = "dortania" in low and not (any(d in low for d in DISCLAIMERS) or UNOFFICIAL.search(page_text(page)))
     dl_hosts = sorted({describe_host(u) for u in download_links(page, final)})
     foreign_dl = [h for h in dl_hosts if not (h.startswith("github.com") or h == host)]
     if not (ads or brand_claim or foreign_dl):
@@ -2117,18 +2214,21 @@ def t2_claim(text, context=2):
 # Claims about Dortania's OpenCore Legacy Patcher that are false no matter who makes them, checked
 # by the upstream tracker (this project's own watch only checks T2): (name, topic, what's wrong)
 FALSE_CLAIMS = [
-    ("macos27", re.compile(r"macos\s*27\b|golden\s*gate"),
+    ("macos27", re.compile(r"macos\s*27(?![0-9])|golden\s*gate"),
      "says OpenCore Legacy Patcher runs macOS 27, which exists only for Apple silicon Macs"),
     ("apple-silicon", re.compile(r"apple[\s-]*silicon|\bm[1-5](?:\s*(?:pro|max|ultra))?[\s-]+(?:chip|mac|macbook|imac)|"
-                                 r"\barm64\s+macs?\b|\barm[\s-]*macs?\b"),
+                                 r"\barm64\s+macs?\b|\barm[\s-]*macs?\b|(?:apple|苹果|蘋果)\s*(?:芯片|晶片|シリコン|실리콘)|"
+                                 r"(?<![a-z0-9_])m[1-5](?:\s*(?:pro|max|ultra))?[\s-]*(?:芯片|晶片|チップ|칩)"),
      "says OpenCore Legacy Patcher supports Apple silicon Macs; it's made for Intel Macs only"),
 ]
 # Words that let a claim run on: "runs", "lets you install", "boots" (besides SUPPORT_CLAIM)
-RUN_CLAIM = re.compile(r"\bruns?\b|\binstall(?:s|ing)?\b|\bboots?\b|\bworks?\s+on\b|\bauf\b.{0,20}\binstallier|"
-                       r"\bfunciona\b|\bfonctionne\b|\bfunziona\b")
+RUN_CLAIM = languages.pattern(languages.RUN_CLAIM, re.compile(
+                       r"\bruns?\b|\binstall(?:s|ing)?\b|\bboots?\b|\bworks?\s+on\b|\bauf\b.{0,20}\binstallier|"
+                       r"\bfunciona\b|\bfonctionne\b|\bfunziona\b"))
 # Where a sentence turns to something else ("adds Tahoe support, but macOS 27 is Apple-only")
-CLAUSE_BREAK = re.compile(r"[,;:(]|\b(?:but|however|while|whereas|unlike|although|aber|jedoch|pero|aunque|"
-                          r"mais|alors que|ma|mentre|mas|enquanto)\b")
+CLAUSE_BREAK = languages.pattern(languages.CLAUSE_BREAK, re.compile(
+                          r"[,;:(]|\b(?:but|however|while|whereas|unlike|although|aber|jedoch|pero|aunque|"
+                          r"mais|alors que|ma|mentre|mas|enquanto)\b"))
 
 
 def false_claim(text, names=None):
@@ -2356,7 +2456,8 @@ def inspect_article(host, url, title, fetchable, copycats, malvertising=False, f
     text = page_text(main_content(page)) if page else ""
     head = fold(title)
     claim = t2_claim(head) or t2_claim(text)
-    if claim and any(c in head or c in text for c in CREDITS):
+    if claim and (any(c in head or c in text for c in CREDITS)
+                  or any(p.search(t) for p in (UNOFFICIAL, FORK_WORDS) for t in (head, text))):
         claim = ""  # names the fork or says it's unofficial
     published = published_date(page, final or url, feed_date)
     if claim and published and published < T2_NEWS_SINCE:
@@ -2588,7 +2689,7 @@ def main():
     if QUICK_RUN:
         print("QUICK_RUN: checking only FORMER_HOSTS, KNOWN_SITES and copycat repositories' websites")
     else:
-        targets = {h: "/" for h in domain_candidates(keywords)}
+        targets = {h: "/" for h in domain_candidates(keywords) | names_under_all_endings(keywords)}
         for kw in CT_KEYWORDS:
             for h in ct_hosts(kw):
                 targets.setdefault(h, "/")
