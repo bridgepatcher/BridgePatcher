@@ -315,6 +315,11 @@ class BuildFrame(wx.Frame):
                 self._abort_build_after_gate()
                 return
 
+        if mdm.enforce_serial_policy(self.constants):
+            dialog = wx.MessageDialog(self.frame_modal or self, mdm.RESET_TEXT, mdm.RESET_TITLE, wx.OK | wx.ICON_INFORMATION)
+            dialog.ShowModal()
+            dialog.Destroy()
+
         if self.constants.update_stage != gui_support.AutoUpdateStages.INACTIVE:
             # Rebuilding after an update, nobody just chose to change the serial number
             mdm.log_build_warning(self.constants)

@@ -9,6 +9,8 @@ from .. import constants
 
 from ..datasets import model_array
 
+from . import global_settings
+
 # Set by the organization with a configuration profile, see docs/MDM.md
 SERIAL_POLICY_KEY = "AllowSerialNumberSpoofing"
 
@@ -24,6 +26,13 @@ BLOCKED_TITLE = "Not allowed by your organization"
 BLOCKED_TEXT  = (
     "The organization that manages this Mac doesn't allow BridgePatcher to change its serial number.\n\n"
     "Please ask your administrator if you need this."
+)
+
+RESET_TITLE = "SMBIOS Spoof Level was set to \"None\""
+RESET_TEXT  = (
+    "The organization that manages this Mac doesn't allow BridgePatcher to change its serial number.\n\n"
+    "Once the new OpenCore is installed and the Mac has restarted, it uses its original serial number again. "
+    "Your administrator may have to enroll it in MDM again."
 )
 
 
@@ -118,6 +127,31 @@ def build_changes_serial(global_constants: constants.Constants) -> bool:
         and model not in model_array.T2Macs
         and "" not in (global_constants.custom_serial_number, global_constants.custom_board_serial_number)
     )
+
+
+def enforce_serial_policy(global_constants: constants.Constants) -> bool:
+    """
+    Turn SMBIOS spoofing off before a build that would override the serial number, if
+    the organization blocks that. Only on the organization's explicit decision: a Mac that
+    is just enrolled may be enrolled with the spoofed serial number.
+
+    Returns:
+        bool: True if the settings were changed
+    """
+    if not build_changes_serial(global_constants) or serial_policy(global_constants) is not False:
+        return False
+
+    logging.warning("- The organization doesn't allow changing the serial number, setting SMBIOS Spoof Level to 'None'")
+    global_constants.serial_settings = "None"
+    global_constants.custom_serial_number = ""
+    global_constants.custom_board_serial_number = ""
+
+    settings = global_settings.GlobalEnviromentSettings()
+    if settings.write_property("GUI:serial_settings", "None") is not True:
+        logging.warning("- Unable to save it, it's only used for this build")
+    settings.delete_property("GUI:custom_serial_number")
+    settings.delete_property("GUI:custom_board_serial_number")
+    return True
 
 
 def log_build_warning(global_constants: constants.Constants) -> bool:

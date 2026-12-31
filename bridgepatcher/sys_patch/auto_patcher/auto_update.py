@@ -767,6 +767,7 @@ class AutomaticUpdates:
             return False
 
         logging.info(f"- Updating OpenCore automatically ({self.constants.computer.booted_patcher_version} -> {self.constants.patcher_version}) on {partition}")
+        serial_reset = mdm.enforce_serial_policy(self.constants)
         mdm.log_build_warning(self.constants)
         try:
             build.BuildOpenCore(self.constants.computer.real_model, self.constants)
@@ -792,6 +793,8 @@ class AutomaticUpdates:
 
         global_settings.GlobalEnviromentSettings().write_property(AUTO_OPENCORE_INSTALLED_KEY, self.constants.patcher_version)
         logging.info("- OpenCore updated, takes effect at the next restart")
+        if serial_reset:
+            self._progress(f"{mdm.RESET_TITLE}, because your organization doesn't allow changing the serial number. The original one is used again after a restart.")
         # Not a daemon thread: the auto patcher process stays alive until it's done
         threading.Thread(target=self._unmount_when_idle, args=(partition,)).start()
         return True

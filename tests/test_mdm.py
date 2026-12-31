@@ -116,6 +116,32 @@ class TestMDM(unittest.TestCase):
         with mock.patch.object(self.mdm, "serial_policy", return_value=False):
             self.assertTrue(self.mdm.log_build_warning(_constants()))
 
+    def test_reset_only_if_blocked(self):
+        both = ("C02TEST00001", "C02000000TEST0001")
+        for policy, constants, reset in (
+            (False, _constants(level="Advanced"), True),
+            (False, _constants(level="Advanced", serials=both), True),
+            (False, _constants(serials=both), True),
+            (False, _constants(level="Moderate"), False),
+            (False, _constants(level="Advanced", custom_model="iMac17,1"), False),
+            (None,  _constants(level="Advanced", serials=both), False),
+            (True,  _constants(level="Advanced", serials=both), False),
+        ):
+            before = vars(constants).copy()
+            with self.subTest(policy=policy, before=before), \
+                 mock.patch.object(self.mdm, "serial_policy", return_value=policy), \
+                 mock.patch.object(self.mdm, "is_enrolled", return_value=True), \
+                 mock.patch.object(self.mdm.global_settings, "GlobalEnviromentSettings") as settings:
+                self.assertEqual(self.mdm.enforce_serial_policy(constants), reset)
+                if reset:
+                    settings.return_value.write_property.assert_called_once_with("GUI:serial_settings", "None")
+                    self.assertEqual(constants.serial_settings, "None")
+                    self.assertFalse(self.mdm.build_changes_serial(constants))
+                    self.assertFalse(self.mdm.enforce_serial_policy(constants))
+                else:
+                    settings.assert_not_called()
+                    self.assertEqual(vars(constants), before)
+
     def test_documented_profile(self):
         text = (platform_stubs.REPO_ROOT / "docs" / "MDM.md").read_text(encoding="utf-8")
         profile = plistlib.loads(text.split("```xml\n")[1].split("```")[0].encode())

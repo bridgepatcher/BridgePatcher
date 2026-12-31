@@ -18,7 +18,17 @@ Send your Macs a configuration profile with this setting:
 
 Without this setting, the warning and the password are used. It only counts if it comes from a configuration profile, `defaults write` has no effect.
 
-Example that blocks it. Most MDM solutions can upload it as a custom profile. Replace the organization, the identifiers and both UUIDs (`uuidgen` creates new ones):
+### Macs that already use another serial number
+
+If the setting is `false`, BridgePatcher sets "SMBIOS Spoof Level" to "None" and removes custom serial numbers the next time the app or an automatic update builds OpenCore. The original serial number is used again once the Mac has restarted. Builds on the command line stop instead.
+
+**Before you send the profile:** a Mac that was enrolled with the changed serial number can lose its enrollment and may have to be enrolled again. Try it on one Mac first.
+
+Macs that are only enrolled in MDM, without this setting, are never reset.
+
+### Example
+
+This profile blocks it. Most MDM solutions can upload it as a custom profile. Replace the organization, the identifiers and both UUIDs (`uuidgen` creates new ones):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -77,5 +87,5 @@ Example that blocks it. Most MDM solutions can upload it as a custom profile. Re
 ## Limits
 
 - This is a setting BridgePatcher respects, not a security boundary. BridgePatcher is open source, so someone with administrator rights on the Mac can use a changed version. Don't give users administrator rights if they shouldn't be able to change such things.
-- If a Mac already uses a changed serial number when the profile arrives, automatic OpenCore updates keep working and only write a note to the log. Building OpenCore in the app or on the command line is blocked until "SMBIOS Spoof Level" isn't "Advanced" anymore and the custom serial numbers are removed.
+- If automatic OpenCore updates are turned off, a Mac keeps a changed serial number until OpenCore is built again.
 - A Mac that isn't enrolled in MDM anymore doesn't get the warning, and the setting is gone if the profile was removed.
