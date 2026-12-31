@@ -1,4 +1,14 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2036000 - 4.0.0 beta 36
+This release fixes automatic root patch updates failing after the old root patches were removed, which left your Mac without root patches. The fix is by [cook0001](https://github.com/cook0001).
+
+**If your root patches are missing after an automatic update:** update BridgePatcher, and then install the root patches again. If they're installed and working, you don't have to do anything.
+
+This release:
+- fixes root patching being blocked with "The system volume was modified outside of the patcher" after the old root patches were removed and your Mac restarted. BridgePatcher checked the wrong part of the system volume, which can still look modified although your Mac started from Apple's original, sealed system. This stopped automatic root patch updates halfway and could also block installing root patches by hand. The new check worked on a real Mac with macOS 26.7.3, but a full automatic root patch update hasn't been confirmed on an affected Mac yet, so please report any problems. Reported by [grebarne](https://github.com/grebarne), thx [cook0001](https://github.com/cook0001) ([#1335](https://github.com/bridgepatcher/BridgePatcher/pull/1335), [#1331](https://github.com/bridgepatcher/BridgePatcher/issues/1331))
+- fixes "Revert Root Patches" still being shown on T2 Macs after the root patches were already removed ([#1335](https://github.com/bridgepatcher/BridgePatcher/pull/1335))
+- only checks the macOS your Mac started from. Before, another macOS installation on the same Mac could affect whether BridgePatcher thought root patches were installed ([#1335](https://github.com/bridgepatcher/BridgePatcher/pull/1335))
+
 ## 4.0.0.2035000 - 4.0.0 beta 35
 This release installs your root patches again automatically after a macOS update, fixes root patches staying missing if you chose "Update Later", and fixes Lilu reading the wrong model name on some Macs.
 
