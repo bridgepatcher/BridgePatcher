@@ -1,0 +1,143 @@
+name: Comment auto root patch update check result
+
+# Comments the result of "Check auto root patch updates" on the PR: the bugs the PR
+# adds, and the ones that already exist on its base branch.
+#
+# The check itself runs on `pull_request` with a read-only token because it executes the
+# PR's code. This workflow runs afterwards via workflow_run, from the default branch, with
+# permission to comment - and it never checks out or runs anything from the PR. The
+# artifact it reads was produced by PR code, so everything in it is treated as untrusted
+# data: the PR is looked up through the API (not taken from the artifact), and every
+# string is escaped before it goes into the comment.
+
+on:
+  workflow_run:
+    workflows: ["Check auto root patch updates"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: auto-root-patch-result
+          path: ${{ runner.temp }}/result
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Comment on the PR
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- auto-root-patch-bot -->';
+            const MAX = 40;
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const headSha = run.head_sha, short = headSha.slice(0, 7);
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+
+            // --- Find the PR through the API, never from the artifact ---
+            // run.pull_requests can also list PRs from *other* repos (forks, the
+            // pre-move repo) that share this head SHA - their numbers 404 here.
+            const repoId = context.payload.repository.id;
+            let number = null;
+            for (const p of run.pull_requests || []) {
+              if (p.base && p.base.repo && p.base.repo.id === repoId &&
+                  p.head && p.head.sha === headSha) number = p.number;
+            }
+            if (!number && run.head_repository) {
+              const pulls = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', per_page: 100,
+                head: `${run.head_repository.owner.login}:${run.head_branch}` });
+              const match = pulls.find(p => p.head.sha === headSha);
+              if (match) number = match.number;
+            }
+            if (!number) { core.info(`No open PR at ${headSha} - nothing to comment on`); return; }
+            let pr;
+            try {
+              ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number }));
+            } catch (e) {
+              if (e.status === 404) { core.info(`#${number} is not a PR in ${owner}/${repo} - nothing to comment on`); return; }
+              throw e;
+            }
+            if (pr.state !== 'open' || pr.head.sha !== headSha) {
+              core.info(`PR #${number} has moved on from ${short} - the newer run will comment`);
+              return;
+            }
+
+            // --- Read the result (untrusted data) ---
+            if (fs.existsSync(`${dir}/skipped`)) return;
+            let result = null;
+            try { result = JSON.parse(fs.readFileSync(`${dir}/result.json`, 'utf8')); } catch {}
+            if (!result && run.conclusion === 'success') return;   // nothing ran, nothing to say
+
+            const arr = v => Array.isArray(v) ? v : [];
+            const fatal = !result ? 'no result was produced' : (result.fatal ? String(result.fatal) : null);
+            const problems = result ? arr(result.new) : [];
+            const known = result ? arr(result.known) : [];
+            const errors = result ? arr(result.errors) : [];
+            const esc = s => String(s ?? '').replace(/[|`<>\[\]\\]/g, c => '&#' + c.charCodeAt(0) + ';')
+                                            .replace(/@/g, '@\u200b').replace(/\s+/g, ' ').slice(0, 400);
+            // One bug usually shows up on many Macs: one row per message
+            const rows = list => {
+              const groups = new Map();
+              for (const p of list) {
+                const key = JSON.stringify([p?.case, p?.message]);
+                groups.set(key, [...(groups.get(key) || []), p || {}]);
+              }
+              const all = [...groups.values()];
+              return `| Case | Scenarios | Problem |\n|---|---|---|\n` +
+                all.slice(0, MAX).map(g => `| <code>${esc(g[0].case)}</code> | ${g.slice(0, 3).map(p => esc(p.subject)).join('; ')}` +
+                  `${g.length > 3 ? ` and ${g.length - 3} more` : ''} | ${esc(g[0].message)} |`).join('\n') +
+                (all.length > MAX ? `\n\n…and ${all.length - MAX} more - see the [workflow run](${run.html_url}).` : '');
+            };
+
+            // Only our own comments - anybody can paste the marker into a comment
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+            const existing = comments.find(c => c.body && c.body.includes(MARKER) && c.user && c.user.type === 'Bot' && c.user.login === 'github-actions[bot]');
+
+            const clean = !fatal && !problems.length && !known.length;
+            if (clean && !existing) return;   // never complained - stay quiet
+
+            let body = `${MARKER}\n`;
+            if (fatal) {
+              body += `### ⚠️ The auto root patch update check could not run\n\n` +
+                `It couldn't run the code from this PR (at ${short}), so it can't tell whether root patches still update automatically:\n\n` +
+                `> ${esc(fatal)}\n\nThis usually means the PR breaks the auto patcher or an import it needs. See the [workflow run](${run.html_url}).`;
+            } else if (problems.length) {
+              body += `### ❌ This PR adds bugs that keep root patches from updating automatically\n\n` +
+                `**New in this PR** (at ${short}) - ${problems.length} scenario(s), these fail the check:\n\n${rows(problems)}`;
+            } else if (known.length) {
+              body += `### ℹ️ No new auto root patch update bugs, but \`${esc(pr.base.ref)}\` has some\n\nThis PR (at ${short}) adds none.`;
+            } else {
+              body += `### ✅ Auto root patch update check OK\n\nRoot patches update automatically in every simulated scenario (checked at ${short}).`;
+            }
+            if (known.length) {
+              body += `\n\n**Already on \`${esc(pr.base.ref)}\`** - ${known.length} scenario(s), not caused by this PR, so they don't fail the check:\n\n${rows(known)}`;
+            }
+            if (errors.length) {
+              body += `\n\n<details><summary>${errors.length} scenario(s) couldn't be checked</summary>\n\n${rows(errors)}\n</details>`;
+            }
+            body += `\n\n<details><summary>Deutsch</summary>\n\n` +
+              (fatal ? `Der Check konnte den Code aus diesem PR (bei ${short}) nicht ausführen und kann daher nicht prüfen, ob Root-Patches noch automatisch aktualisiert werden.`
+                : clean ? `Root-Patches werden in jedem simulierten Szenario automatisch aktualisiert (geprüft bei ${short}).`
+                : `Neue Fehler in diesem PR (bei ${short}): ${problems.length} Szenario(s). Bereits auf \`${esc(pr.base.ref)}\` vorhanden: ${known.length} Szenario(s). ` +
+                  `Mit diesen Fehlern werden Root-Patches nach einem BridgePatcher-Update nicht automatisch aktualisiert. Nur neue lassen den Check fehlschlagen.`) +
+              `\n</details>\n\n<sub>Tested on a simulated Mac, which doesn't replace a test on a real one. Updated on every push.</sub>`;
+
+            if (body.length > 65000) body = body.slice(0, 64000) + `\n\n…truncated - see the [workflow run](${run.html_url}).`;
+            if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
