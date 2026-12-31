@@ -308,16 +308,8 @@ def root_volume_has_patches_to_revert(xnu_major: int = 0) -> bool:
         return True
     if xnu_major and xnu_major < 20:
         return False
-    try:
-        output = subprocess.run(
-            ["/usr/sbin/diskutil", "info", "-plist", "/"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        ).stdout
-        info = plistlib.loads(output)
-    except Exception:
-        return False
-    return "Broken" in str(info.get("Sealed", ""))
+    seal = booted_root_seal_state()
+    return seal is not None and "Broken" in seal
 
 def hexswap(input_hex: str):
     hex_pairs = [input_hex[i : i + 2] for i in range(0, len(input_hex), 2)]
@@ -418,13 +410,225 @@ def check_if_root_is_apfs_snapshot():
     return is_snapshotted
 
 
-def check_seal():
-    # 'Snapshot Sealed' property is only listed on booted snapshots
-    sealed = subprocess.run(["/usr/sbin/diskutil", "apfs", "list"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if "Snapshot Sealed:           Yes" in sealed.stdout.decode():
-        return True
-    else:
-        return False
+def _root_volume_diskutil_info() -> Optional[dict]:
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/diskutil", "info", "-plist", "/"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or not result.stdout:
+        return None
+    try:
+        info = plistlib.loads(result.stdout)
+    except (plistlib.InvalidFileException, ValueError, TypeError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def _ioreg_snapshot_seal(device_id: Optional[str], snapshot_uuid: Optional[str]) -> Optional[str]:
+    if not device_id and not snapshot_uuid:
+        return None
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/ioreg", "-r", "-c", "AppleAPFSSnapshot", "-d", "1", "-a"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or not result.stdout:
+        return None
+    try:
+        entries = plistlib.loads(result.stdout)
+    except (plistlib.InvalidFileException, ValueError, TypeError):
+        return None
+    if not isinstance(entries, list):
+        return None
+
+    def _entry_seal(entry: object) -> Optional[str]:
+        if not isinstance(entry, dict):
+            return None
+        val = entry.get("Sealed")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        return None
+
+    if device_id:
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("BSD Name") == device_id:
+                seal = _entry_seal(entry)
+                if seal is not None:
+                    return seal
+
+    if snapshot_uuid:
+        target_uuid = snapshot_uuid.upper()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            bsd_name = entry.get("BSD Name")
+            if device_id and isinstance(bsd_name, str) and bsd_name and bsd_name != device_id:
+                continue
+            entry_uuid = entry.get("UUID")
+            if isinstance(entry_uuid, str) and entry_uuid.strip().upper() == target_uuid:
+                seal = _entry_seal(entry)
+                if seal is not None:
+                    return seal
+
+    return None
+
+
+def _parse_apfs_list_snapshot_seal(
+    output: str,
+    device_id: Optional[str] = None,
+    snapshot_uuid: Optional[str] = None,
+) -> tuple[Optional[str], bool]:
+    """
+    Parse `diskutil apfs list` text output for the booted root snapshot's seal.
+
+    Returns (seal_value, structured). When full snapshot/volume blocks are
+    present (`structured=True`), only the snapshot matching `device_id`,
+    `snapshot_uuid`, or `Snapshot Mount Point: /` is accepted.
+    """
+    blocks: list[dict[str, str]] = []
+    current: Optional[dict[str, str]] = None
+    structured = False
+
+    def _flush() -> None:
+        nonlocal current
+        if current:
+            blocks.append(current)
+        current = None
+
+    for raw_line in output.splitlines():
+        clean = raw_line.lstrip("|+-> \t").strip()
+        if not clean:
+            _flush()
+            continue
+
+        if clean.startswith("Snapshot:"):
+            _flush()
+            current = {"uuid": clean.split(":", 1)[1].strip()}
+            structured = True
+        elif clean.startswith("Snapshot Disk:"):
+            if current is None:
+                current = {}
+            current["disk"] = clean.split(":", 1)[1].strip()
+            structured = True
+        elif clean.startswith("Snapshot Mount Point:"):
+            if current is None:
+                current = {}
+            current["mount_point"] = clean.split(":", 1)[1].strip()
+            structured = True
+        elif clean.startswith("Snapshot Sealed:"):
+            if current is None:
+                current = {}
+            current["sealed"] = clean.split(":", 1)[1].strip()
+        elif clean.startswith(("APFS Volume Disk", "Volume ", "Container ", "APFS Container")):
+            _flush()
+            structured = True
+
+    _flush()
+
+    if not structured:
+        for block in blocks:
+            seal = block.get("sealed")
+            if seal:
+                return seal, False
+        return None, False
+
+    if device_id:
+        for block in blocks:
+            if block.get("disk") == device_id and block.get("sealed"):
+                return block["sealed"], True
+
+    if snapshot_uuid:
+        target_uuid = snapshot_uuid.upper()
+        for block in blocks:
+            if device_id and block.get("disk") and block["disk"] != device_id:
+                continue
+            if block.get("uuid", "").upper() == target_uuid and block.get("sealed"):
+                return block["sealed"], True
+
+    for block in blocks:
+        if device_id and block.get("disk") and block["disk"] != device_id:
+            continue
+        if block.get("mount_point") == "/" and block.get("sealed"):
+            return block["sealed"], True
+
+    return None, True
+
+
+def _apfs_list_snapshot_seal(device_id: Optional[str], snapshot_uuid: Optional[str]) -> tuple[Optional[str], bool]:
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/diskutil", "apfs", "list"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    if result.returncode != 0 or not result.stdout:
+        return None, False
+    text = result.stdout.decode("utf-8", errors="replace")
+    return _parse_apfs_list_snapshot_seal(text, device_id=device_id, snapshot_uuid=snapshot_uuid)
+
+
+def booted_root_seal_state() -> Optional[str]:
+    """
+    Return the APFS seal state ("Yes", "No", "Broken") of the booted root
+    volume or snapshot, or None if it cannot be determined.
+
+    On Big Sur and newer booted from an APFS snapshot, `diskutil info -plist /`
+    strips the snapshot suffix inside DiskManagement.framework and reports the
+    underlying live AppleAPFSVolume's seal rather than the booted
+    AppleAPFSSnapshot's seal. After `bless --last-sealed-snapshot` and a reboot,
+    the booted snapshot is sealed ("Yes") while the underlying live volume still
+    reports "Broken". Query the booted AppleAPFSSnapshot in IORegistry first,
+    then fall back to the matching snapshot block in `diskutil apfs list`, and
+    finally to `diskutil info -plist /`.
+    """
+    info = _root_volume_diskutil_info()
+    is_snapshot = info.get("APFSSnapshot") is True if info is not None else None
+    device_id = (
+        info["DeviceIdentifier"].strip()
+        if isinstance(info, dict) and isinstance(info.get("DeviceIdentifier"), str) and info["DeviceIdentifier"].strip()
+        else None
+    )
+    snapshot_uuid = None
+    if isinstance(info, dict):
+        for key in ("APFSSnapshotUUID", "DiskUUID", "VolumeUUID"):
+            val = info.get(key)
+            if isinstance(val, str) and val.strip():
+                snapshot_uuid = val.strip()
+                break
+    info_seal = (
+        info["Sealed"].strip()
+        if isinstance(info, dict) and isinstance(info.get("Sealed"), str) and info["Sealed"].strip()
+        else None
+    )
+
+    if is_snapshot is not False:
+        snap_seal = _ioreg_snapshot_seal(device_id, snapshot_uuid)
+        if snap_seal is not None:
+            return snap_seal
+
+        list_seal, structured = _apfs_list_snapshot_seal(device_id, snapshot_uuid)
+        if list_seal is not None:
+            # Structured `diskutil apfs list` blocks report exact snapshot seal
+            # values ("Yes", "No", "Broken"). Unstructured single-line output
+            # (such as minimal test simulators emitting only "Snapshot Sealed: No"
+            # for a broken volume) must not mask a "Broken" seal from `diskutil info`.
+            if structured or list_seal != "No" or info_seal is None:
+                return list_seal
+
+    return info_seal
+
+
+def check_seal() -> bool:
+    return booted_root_seal_state() == "Yes"
 
 def root_patch_manifest_path(root_path: str = "") -> Path:
     """
