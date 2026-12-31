@@ -57,7 +57,7 @@ const TEXT = {
       'Please reply with "yes" or "no", and which of the two it is.',
     ],
     no: [
-      'removing MDM without the organization\'s permission is illegal, so we can\'t help with it here.',
+      'removing MDM without the organization\'s permission is not allowed and can be illegal, so we can\'t help with it here.',
       '',
       'Please ask the organization\'s administrator to remove the Mac from MDM. If you bought the Mac used, ask the seller to arrange it with the organization.',
     ],
@@ -88,7 +88,7 @@ const TEXT = {
       'Bitte antworte mit „Ja“ oder „Nein“ und schreib dazu, was von beidem zutrifft.',
     ],
     no: [
-      'MDM ohne Erlaubnis der Organisation zu entfernen ist illegal, deshalb können wir hier nicht dabei helfen.',
+      'MDM ohne Erlaubnis der Organisation zu entfernen ist nicht erlaubt und kann illegal sein, deshalb können wir hier nicht dabei helfen.',
       '',
       'Bitte den Administrator der Organisation, den Mac aus dem MDM zu entfernen. Wurde der Mac gebraucht gekauft, bitte den Verkäufer, das mit der Organisation zu klären.',
     ],
