@@ -1,7 +1,7 @@
 // Answers questions about MDM. There's no help with bypassing it. Anyone who asks how to
 // remove it is first asked whether they have the organization's permission or manage its
 // devices. Only then do they get Apple's official steps, which need admin access anyway.
-// Everyone else is told that we can't help.
+// Everyone else is told that we can't help. The same goes for breaking into an admin account.
 //
 // Each person gets each answer at most once per thread. The hidden marker of the question
 // keeps the person's language, because a reply like "да" is too short to recognize it.
@@ -15,6 +15,14 @@ const BYPASS_RE = near(BYPASS);
 const REMOVE_RE = near(REMOVE);
 const SERIAL_RE = /\bserial\b|\bseriennummer\b/i;
 const LOCKED_RE = /\bmdm[\s-]*(?:locked|lock|blocked|gesperrt|sperre)\b/i;
+
+// "How do I brute force the admin account?"
+const CRACK = String.raw`(?:\bbrute[\s-]*forc\w*|\b(?:crack|cracking|hack|hacking|(?<!\bI\s)guess|guessing|break\s+into|breaking\s+into|steal|stealing)\b|\b(?:knacken|knacke|hacken|hacke|erraten|errate|stehlen)\b)`;
+const ACCOUNT = String.raw`(?:\badmin(?:istrator)?s?\b|\badmin(?:istrator)?[\s-]*(?:account|password|passwort|konto|kennwort|zugang|login)\w*|\b(?:mdm|jamf|intune|apple\s+business(?:\s+manager)?|apple\s+school\s+manager)[\s-]+(?:account|password|passwort|konto|kennwort|login)\w*|\b(?:password|passwort|kennwort)\b)`;
+const CRACK_RE = new RegExp(`${CRACK}[^\\n.!?]{0,60}${ACCOUNT}|${ACCOUNT}[^\\n.!?]{0,60}${CRACK}`, 'i');
+const ASKS_RE = /\?|\b(?:how\s+(?:do|can|could|should|would|to)|(?:can|could)\s+(?:i|you|we)|help\s+me|is\s+there\s+(?:a|any)\s+(?:way|tool)|wie\s+(?:kann|geht|\w+\s+ich)|kann\s+(?:ich|man)|kannst\s+du|könnt\s+ihr)\b/i;
+// A security report, not a request
+const ATTACK_RE = /\b(?:attacker\w*|vulnerab\w*|exploit\w*|cve-\d+|angreifer\w*|sicherheitslücke\w*)\b/i;
 
 // Someone else already says that there's no help, or it's about keeping MDM working
 const REFUSAL_RE = /(?:\b(?:not|cannot|never)|n['’]t)\s+(?:\w+\s+){0,3}(?:help|assist|support)\b|\b(?:helfen|helfe|hilft|unterstützen|unterstützt)\s+(?:\w+\s+){0,2}(?:nicht|nie)\b/i;
@@ -61,6 +69,11 @@ const TEXT = {
       '',
       'Please ask the organization\'s administrator to remove the Mac from MDM. If you bought the Mac used, ask the seller to arrange it with the organization.',
     ],
+    crack: [
+      'breaking into an admin account, for example by brute-forcing or guessing its password, is illegal without the owner\'s authorization, so we can\'t help with it here.',
+      '',
+      'If you manage the devices and lost access to your own account, ask another administrator of your organization, or use the official account recovery of Apple or the MDM provider. If it isn\'t your account, ask the organization\'s administrator to remove the Mac from MDM.',
+    ],
     steps: [
       'here\'s how to remove MDM officially. Steps 2 to 4 need admin access, so if you only have permission, ask the administrator to do them:',
       '',
@@ -92,6 +105,11 @@ const TEXT = {
       '',
       'Bitte den Administrator der Organisation, den Mac aus dem MDM zu entfernen. Wurde der Mac gebraucht gekauft, bitte den Verkäufer, das mit der Organisation zu klären.',
     ],
+    crack: [
+      'in ein Admin-Konto einzudringen, zum Beispiel per Brute-Force oder durch Erraten des Passworts, ist ohne Erlaubnis des Inhabers illegal, deshalb können wir hier nicht dabei helfen.',
+      '',
+      'Wenn du die Geräte verwaltest und den Zugang zu deinem eigenen Konto verloren hast, wende dich an einen anderen Administrator deiner Organisation oder nutze die offizielle Kontowiederherstellung von Apple oder dem MDM-Anbieter. Ist es nicht dein Konto, bitte den Administrator der Organisation, den Mac aus dem MDM zu entfernen.',
+    ],
     steps: [
       'so wird MDM offiziell entfernt. Für die Schritte 2 bis 4 ist Admin-Zugriff nötig. Wenn du nur die Erlaubnis hast, bitte den Administrator darum:',
       '',
@@ -108,10 +126,13 @@ const TEXT = {
   },
 };
 
-// Which answer fits: 'bypass', 'ask', 'no', 'steps' or null. `got`: the answers this person
+// Which answer fits: 'crack', 'bypass', 'ask', 'no', 'steps' or null. `got`: the answers this person
 // already has here, `reply`: this is a new comment, `next`: their first one after the question
 function decide(text, { got = new Set(), reply = false, next = false } = {}) {
   if (REFUSAL_RE.test(text) && !got.has('ask')) return null;
+  // Even with permission. Without MDM in the thread only when it's a clear question about an admin account
+  if (CRACK_RE.test(text) && !ATTACK_RE.test(text)
+    && (got.size || (ASKS_RE.test(text) && (MDM_RE.test(text) || /\badmin/i.test(text))))) return 'crack';
   const denied = NOT_PERMITTED_RE.test(text);
   const permitted = !denied && PERMITTED_RE.test(text);
   const remove = REMOVE_RE.test(text) || LOCKED_RE.test(text);
@@ -163,7 +184,7 @@ module.exports = {
     }
 
     const answer = decide(text, { got, reply: event.endsWith('comment.created'), next });
-    if (!answer) { core.info('Not about removing or bypassing MDM'); return; }
+    if (!answer) { core.info('Nothing about MDM to answer'); return; }
     // Keeps the other rules from explaining how to change the serial number
     state.answered = true;
     if (got.has(answer)) { core.info(`Already answered (${answer})`); return; }
