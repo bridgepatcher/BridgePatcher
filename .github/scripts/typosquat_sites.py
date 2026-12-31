@@ -14,6 +14,7 @@ import io
 import itertools
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -43,6 +44,9 @@ SITE_URL = os.environ.get("SITE_URL", "").strip()
 KEYWORDS = os.environ.get("KEYWORDS", "").split()
 CT_KEYWORDS = os.environ.get("CT_KEYWORDS", "").split()
 TLDS = os.environ.get("TLDS", "com net org io app dev").split()
+# The project's names are also looked up under every other domain ending there is (see all_endings()), not
+# only those in TLDS. Typos of them are only tried under TLDS: with every ending that's over a million lookups
+ALL_TLDS = os.environ.get("ALL_TLDS", "false").lower() == "true"
 MARKERS = [fold(m.strip()) for m in os.environ.get("CONTENT_MARKERS", "").split("|") if m.strip()]
 ALLOWLIST = {h.lower() for h in os.environ.get("ALLOWLIST", "").split()}
 # Former names of the project (e.g. OpenCore-Legacy-Patcher-T2): a working website whose address
@@ -603,6 +607,83 @@ def domain_candidates(keywords):
         for v in name_forms(kw):
             hosts.update(f"{v}.{p}" for p in PLATFORMS if len(v) <= 39)
     return hosts
+
+
+# Every domain ending: the Public Suffix List, which browsers use too
+SUFFIX_LIST = "https://publicsuffix.org/list/public_suffix_list.dat"
+SUFFIX_LIST_END = "// ===END ICANN DOMAINS==="  # what follows are companies' domains, such as github.io (see PLATFORMS)
+SECOND_LEVELS = ("co", "com", "net", "org")  # .com.cn, .co.uk; the others are for schools, cities, ...
+MIN_ENDINGS = 1000  # fewer than this can't be the whole list
+# How long to look for the names under every ending (seconds); what's left then is skipped in this run
+ENDINGS_BUDGET = 900
+
+
+def idna(name):
+    """A domain name or ending as the DNS has it (中国 -> xn--fiqs8s), or "" if it can't be one."""
+    try:
+        name = name.lower().encode("idna").decode("ascii")
+    except UnicodeError:
+        return ""
+    return name if all(HOST_LABEL.match(label) for label in name.split(".")) else ""
+
+
+def suffixes(text):
+    """The endings anyone may register a name under, from the text of the Public Suffix List: all top-level
+    domains, and SECOND_LEVELS below them."""
+    out = set()
+    for line in text.partition(SUFFIX_LIST_END)[0].splitlines():
+        rule = line.strip()
+        if not rule or rule.startswith(("//", "!")):
+            continue
+        # "*.bd": names are registered below any second level
+        endings = [f"{second}.{rule[2:]}" for second in SECOND_LEVELS] if rule.startswith("*.") else [rule]
+        for ending in filter(None, map(idna, endings)):
+            labels = ending.split(".")
+            if ending != "arpa" and (len(labels) == 1 or (len(labels) == 2 and labels[0] in SECOND_LEVELS)):
+                out.add(ending)
+    return out
+
+
+def all_endings():
+    """suffixes() of today's Public Suffix List, or none if it can't be loaded."""
+    try:
+        with safe_net.open_url(urllib.request.Request(SUFFIX_LIST, headers={"User-Agent": UA}), timeout=30) as r:
+            found = suffixes(safe_net.read_limited(r, MAX_ANSWER).decode("utf-8", "replace"))
+    except (OSError, http.client.HTTPException) as e:
+        print(f"::warning::The list of all domain endings is unavailable ({e}); only TLDS are checked in this run.")
+        return set()
+    if len(found) < MIN_ENDINGS:
+        print(f"::warning::The list of all domain endings is incomplete ({len(found)}); only TLDS are checked in this run.")
+        return set()
+    return found
+
+
+def names_under_all_endings(keywords):
+    """Domains with one of the keywords as their name (also reordered or as a plural, see name_forms()) under
+    any ending that isn't in TLDS, as far as they're registered and have an address."""
+    if not ALL_TLDS:
+        return set()
+    endings = all_endings() - {idna(tld) for tld in TLDS}
+    hosts = [f"{v}.{ending}" for v in sorted({v for kw in keywords for v in name_forms(kw)}) for ending in sorted(endings)]
+    random.shuffle(hosts)  # so it isn't always the same ones that are skipped when time runs out
+    late = time.monotonic() + ENDINGS_BUDGET
+
+    def look_up(host):
+        """Whether host is registered, None if there was no time left."""
+        if time.monotonic() > late:
+            return None
+        # Some registries give every name an address, registered or not, and show a page that offers it, with
+        # the name on it: only a registered one has nameservers. If that lookup fails (None), it's left out too
+        return bool(resolve(host) and nameservers(host))
+
+    with cf.ThreadPoolExecutor(max_workers=64) as ex:
+        registered = dict(zip(hosts, ex.map(look_up, hosts)))
+    skipped = sum(v is None for v in registered.values())
+    found = {h for h, v in registered.items() if v}
+    print(f"{len(found)} of {len(hosts)} domains with the project's name under {len(endings)} other endings are registered")
+    if skipped:
+        print(f"::warning::No time left to look up {skipped} of {len(hosts)} domains under other endings in this run.")
+    return found
 
 
 def ct_hosts(keyword):
@@ -2608,7 +2689,7 @@ def main():
     if QUICK_RUN:
         print("QUICK_RUN: checking only FORMER_HOSTS, KNOWN_SITES and copycat repositories' websites")
     else:
-        targets = {h: "/" for h in domain_candidates(keywords)}
+        targets = {h: "/" for h in domain_candidates(keywords) | names_under_all_endings(keywords)}
         for kw in CT_KEYWORDS:
             for h in ct_hosts(kw):
                 targets.setdefault(h, "/")
