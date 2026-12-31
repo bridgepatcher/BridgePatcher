@@ -16,6 +16,8 @@ const RULES = [
   'unsupported-mac',
   'golden-gate',
   'site-safety',
+  // Before where, which would explain how to change the serial number
+  'mdm',
   // Before pr-download: a how-to answer (e.g. building from source) keeps it quiet
   'known-issues',
   'pr-download',
