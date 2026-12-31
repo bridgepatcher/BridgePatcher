@@ -31,7 +31,7 @@ from ..datasets import (
     smbios_data,
 )
 
-from ..support import utilities, network_handler, reroute_payloads
+from ..support import mdm, utilities, network_handler, reroute_payloads
 
 
 def update_dock_icon(global_constants: constants.Constants) -> None:
@@ -1014,6 +1014,62 @@ def wait_for_thread(thread: threading.Thread, sleep_interval=None):
             thread.join(timeout=interval)
     finally:
         sys.setswitchinterval(previous_switch_interval)
+
+
+# Set once the user confirmed it with an administrator password, asked again after a restart
+_serial_change_confirmed = False
+
+
+def confirm_serial_change(parent: wx.Window) -> bool:
+    """
+    Warn if this Mac is enrolled in MDM before its serial number gets spoofed, and
+    ask for an administrator password if the user wants to continue
+
+    Returns:
+        bool: True to go on, False if the user cancelled or isn't an administrator
+    """
+    global _serial_change_confirmed
+    if _serial_change_confirmed:
+        return True
+
+    enrolled: list = []
+    thread = threading.Thread(target=lambda: enrolled.append(mdm.is_enrolled()))
+    thread.start()
+    wait_for_thread(thread)
+
+    if not parent:
+        return False
+    if enrolled != [True]:
+        return True
+
+    logging.warning("This Mac is enrolled in MDM, asking before changing the serial number")
+    dialog = wx.MessageDialog(parent, mdm.WARNING_TEXT, mdm.WARNING_TITLE, wx.YES_NO | wx.ICON_WARNING | wx.NO_DEFAULT)
+    dialog.SetYesNoLabels("Continue", "Cancel")
+    response = dialog.ShowModal()
+    dialog.Destroy()
+
+    if response != wx.ID_YES:
+        logging.info("- User chose to cancel")
+        return False
+
+    # A password entered for something else earlier doesn't count
+    utilities.release_admin_permission()
+    result = utilities.get_admin_permission(
+        reason="This Mac is managed by an organization (MDM). BridgePatcher needs an administrator's permission to change its serial number."
+    )
+    if result.returncode == 1:
+        logging.info("- User canceled the password request")
+        return False
+    if result.returncode != 0:
+        logging.error(f"- Failed to ask for an administrator password: {result.stderr}")
+        dialog = wx.MessageDialog(parent, "BridgePatcher couldn't ask for an administrator password, so the serial number wasn't changed.", "Error", wx.OK | wx.ICON_ERROR)
+        dialog.ShowModal()
+        dialog.Destroy()
+        return False
+
+    logging.info("- Confirmed by an administrator")
+    _serial_change_confirmed = True
+    return True
 
 
 class RestartHost:

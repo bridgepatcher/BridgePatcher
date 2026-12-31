@@ -18,6 +18,7 @@ from ..efi_builder import build
 
 from ..support import (
     global_settings,
+    mdm,
     t2_preflight,
     utilities,
 )
@@ -313,6 +314,13 @@ class BuildFrame(wx.Frame):
             if response != wx.ID_YES:
                 self._abort_build_after_gate()
                 return
+
+        if self.constants.update_stage != gui_support.AutoUpdateStages.INACTIVE:
+            # Rebuilding after an update, nobody just chose to change the serial number
+            mdm.log_build_warning(self.constants)
+        elif mdm.build_changes_serial(self.constants) and not gui_support.confirm_serial_change(self.frame_modal or self):
+            self._abort_build_after_gate()
+            return
 
         while gui_support.PayloadMount(self.constants, self).is_unpack_finished() is False:
             wx.Yield()

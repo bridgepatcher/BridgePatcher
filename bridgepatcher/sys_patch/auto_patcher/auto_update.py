@@ -744,7 +744,7 @@ class AutomaticUpdates:
         # Lazy imports: efi_builder and the installer pull in most of the app, and
         # sys_patch (which imports this package) must not depend on them
         from ...efi_builder import build
-        from ...support     import install
+        from ...support     import install, mdm
 
         if not self._wait_for_payloads():
             return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
@@ -767,6 +767,7 @@ class AutomaticUpdates:
             return False
 
         logging.info(f"- Updating OpenCore automatically ({self.constants.computer.booted_patcher_version} -> {self.constants.patcher_version}) on {partition}")
+        mdm.log_build_warning(self.constants)
         try:
             build.BuildOpenCore(self.constants.computer.real_model, self.constants)
         except (Exception, SystemExit):

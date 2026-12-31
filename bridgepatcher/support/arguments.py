@@ -27,6 +27,7 @@ from ..datasets import (
 )
 
 from . import (
+    mdm,
     utilities,
     defaults,
     validation,
@@ -488,5 +489,7 @@ If you plan to create the USB for another machine, please select the "Change Mod
                 logging.warning(line)
             if app_store_link:
                 logging.warning(f"App Store: {app_store_link}")
+
+        mdm.log_build_warning(self.constants)
 
         build.BuildOpenCore(self.constants.custom_model or self.constants.computer.real_model, self.constants)
