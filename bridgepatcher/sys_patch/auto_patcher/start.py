@@ -7,7 +7,6 @@ import wx.html2
 
 import logging
 import plistlib
-import markdown2
 import subprocess
 import webbrowser
 
@@ -16,8 +15,6 @@ from pathlib import Path
 from packaging import version
 
 from ... import constants
-
-from ...datasets import css_data
 
 from ...wx_gui import (
     gui_entry,
@@ -394,14 +391,9 @@ class StartAutomaticPatching:
         older_releases = updates.older_versions_offered(self.constants, update_dict)
         older_release = None
 
-        # safe_mode="escape": the release notes come from GitHub (remote input),
-        # so raw HTML in them is shown as text instead of being rendered.
-        html_markdown = markdown2.markdown(
-            self._fetch_changelog(remote_version_str, update_dict.get("SHA256"), update_dict.get("Name")),
-            extras=["tables", "cuddled-lists"],
-            safe_mode="escape"
+        changelog_html = gui_support.changelog_html(
+            self._fetch_changelog(remote_version_str, update_dict.get("SHA256"), update_dict.get("Name"))
         )
-        html_css = css_data.updater_css
 
         frame = wx.Dialog(None, -1, title="", size=(650, 500))
         try:
@@ -419,19 +411,7 @@ class StartAutomaticPatching:
 
             self.web_view = wx.html2.WebView.New(panel, style=wx.BORDER_SUNKEN)
             network_handler.set_web_view_user_agent(self.web_view, "release notes view's")
-            html_code = f'''
-<html>
-    <head>
-        <style>
-            {html_css}
-        </style>
-    </head>
-    <body class="markdown-body">
-        {html_markdown.replace("<a href=", "<a target='_blank' href=")}
-    </body>
-</html>
-'''
-            self.web_view.SetPage(html_code, "")
+            self.web_view.SetPage(changelog_html, "")
             self.web_view.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._onWebviewNav)
             self.web_view.EnableContextMenu(False)
 

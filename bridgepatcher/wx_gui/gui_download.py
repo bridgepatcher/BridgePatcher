@@ -8,11 +8,8 @@ import logging
 import time
 import webbrowser
 
-import markdown2
-
 from ..support import image_handler
 from .. import constants
-from ..datasets import css_data
 
 from ..wx_gui import gui_support
 
@@ -192,24 +189,9 @@ class DownloadFrame(wx.Frame):
         itself must never fail because of the release notes.
         """
         try:
-            # safe_mode="escape": the release notes come from GitHub (remote input),
-            # so raw HTML in them is shown as text instead of being rendered.
-            html_markdown = markdown2.markdown(self.changelog, extras=["tables", "cuddled-lists"], safe_mode="escape")
-            html_code = f'''
-<html>
-    <head>
-        <style>
-            {css_data.updater_css}
-        </style>
-    </head>
-    <body class="markdown-body">
-        {html_markdown.replace("<a href=", "<a target='_blank' href=")}
-    </body>
-</html>
-'''
             web_view = wx.html2.WebView.New(frame, pos=(-1, y), size=(self.CHANGELOG_WIDTH, self.CHANGELOG_HEIGHT), style=wx.BORDER_SUNKEN)
             network_handler.set_web_view_user_agent(web_view, "release notes view's")
-            web_view.SetPage(html_code, "")
+            web_view.SetPage(gui_support.changelog_html(self.changelog), "")
             web_view.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._on_changelog_link)
             web_view.EnableContextMenu(False)
             web_view.Centre(wx.HORIZONTAL)
