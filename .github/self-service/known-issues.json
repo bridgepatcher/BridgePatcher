@@ -40,14 +40,14 @@
       "reply": [
         "Hi @{login}, we don't help with bypassing or removing MDM, and that includes changing the serial number.",
         "",
-        "The only legitimate way to remove it permanently is for the organization that owns the Mac to release it in Apple Business Manager or Apple School Manager. If you bought the Mac used, ask the seller to arrange that.",
+        "The only legal way is to ask the administrator to remove the Mac from MDM and release it in Apple Business Manager or Apple School Manager. If you have admin access to the MDM, you can do that yourself. If you bought the Mac used, ask the seller to arrange it with the organization that managed it.",
         "",
         "_Answered automatically. If you meant something else, just say so._"
       ],
       "reply_de": [
         "Hallo @{login}, beim Umgehen oder Entfernen von MDM helfen wir nicht, auch nicht über eine Änderung der Seriennummer.",
         "",
-        "Dauerhaft und legitim entfernen lässt es sich nur, wenn die Organisation, der der Mac gehört, ihn im Apple Business Manager oder Apple School Manager freigibt. Wurde der Mac gebraucht gekauft, bitte den Verkäufer, das zu veranlassen.",
+        "Der einzige legale Weg ist, den Administrator zu bitten, den Mac aus dem MDM zu entfernen und im Apple Business Manager oder Apple School Manager freizugeben. Wer selbst Admin-Zugriff auf das MDM hat, kann das selbst machen. Wurde der Mac gebraucht gekauft, bitte den Verkäufer, das mit der Organisation zu klären, die ihn verwaltet hat.",
         "",
         "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
       ]
