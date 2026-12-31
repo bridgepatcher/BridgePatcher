@@ -11,6 +11,7 @@ import plistlib
 import threading
 import subprocess
 import functools
+import markdown2
 import applescript
 import packaging.version
 
@@ -23,6 +24,7 @@ from .. import constants
 from ..detections import device_probe
 
 from ..datasets import (
+    css_data,
     model_array,
     os_data,
     patcher_support_pkg_data,
@@ -166,6 +168,29 @@ get_font_face.font_face = None
 # Centralize the common options for font creation
 def font_factory(size: int, weight):
     return wx.Font(size, wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL, weight, False, get_font_face())
+
+
+def changelog_html(changelog: str) -> str:
+    """
+    A release's notes (Markdown) as an HTML page, for the update windows and Quick Look
+    """
+    # safe_mode="escape": the release notes come from GitHub (remote input),
+    # so raw HTML in them is shown as text instead of being rendered.
+    html_markdown = markdown2.markdown(changelog, extras=["tables", "cuddled-lists"], safe_mode="escape")
+    return f'''
+<html>
+    <head>
+        <meta charset="utf-8">
+        <style>
+            {css_data.updater_css}
+        </style>
+    </head>
+    <body class="markdown-body">
+        {html_markdown.replace("<a href=", "<a target='_blank' href=")}
+    </body>
+</html>
+'''
+
 
 class AutoUpdateStages:
     INACTIVE = 0

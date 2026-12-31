@@ -8,7 +8,6 @@ import wx.html2
 import sys
 import time
 import logging
-import markdown2
 import threading
 import webbrowser
 from packaging import version
@@ -22,9 +21,6 @@ from ..support import (
     network_handler,
     project_status,
     endpoint_health
-)
-from ..datasets import (
-    css_data
 )
 from ..wx_gui import (
     gui_build,
@@ -834,11 +830,6 @@ class MainFrame(wx.Frame):
         ID_OLDER  = wx.NewIdRef() if hasattr(wx, "NewIdRef") else wx.NewId()
         older_release = None
 
-        # safe_mode="escape": the release notes come from GitHub (remote input),
-        # so raw HTML in them is shown as text instead of being rendered.
-        html_markdown = markdown2.markdown(changelog_text, extras=["tables", "cuddled-lists"], safe_mode="escape")
-        html_css = css_data.updater_css
-
         # Parent auf self gesetzt zur sauberen Speicherhierarchie
         frame = wx.Dialog(self, -1, title="", size=(650, 500))
         frame.SetMinSize((650, 500))
@@ -861,19 +852,7 @@ class MainFrame(wx.Frame):
 
         self.web_view = wx.html2.WebView.New(panel, style=wx.BORDER_SUNKEN)
         network_handler.set_web_view_user_agent(self.web_view, "release notes view's")
-        html_code = f'''
-<html>
-    <head>
-        <style>
-            {html_css}
-        </style>
-    </head>
-    <body class="markdown-body">
-        {html_markdown.replace("<a href=", "<a target='_blank' href=")}
-    </body>
-</html>
-'''
-        self.web_view.SetPage(html_code, "")
+        self.web_view.SetPage(gui_support.changelog_html(changelog_text), "")
         self.web_view.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._onWebviewNav)
         self.web_view.EnableContextMenu(False)
 

@@ -31,6 +31,20 @@ from ..support import (
 )
 
 
+def _changelog_preview(dialog: wx.Dialog, older_releases: list) -> "object | None":
+    """
+    Quick Look for the changelogs in the list of older versions. Returns None if it's not
+    available: picking a version must never fail because of the preview.
+    """
+    try:
+        from . import gui_quick_look
+        return gui_quick_look.ChangelogPreview(dialog, older_releases)
+    except Exception as e:
+        logging.error(f"Could not add Quick Look to the list of older versions: {e}")
+        logging.exception("Stack Trace:")
+        return None
+
+
 def pick_older_version(parent: wx.Window, global_constants: constants.Constants, older_releases: list) -> tuple[bool, dict | None]:
     """
     Let the user pick an older version, and warn about it before it's installed
@@ -49,11 +63,13 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
     dialog = wx.SingleChoiceDialog(
         parent,
         f"These older versions of {global_constants.patcher_name} are still available on GitHub.\n"
-        "They may not have the latest security fixes.",
+        "They may not have the latest security fixes.\n\n"
+        "Press the space bar to preview the changelog of the selected version.",
         "Older Versions",
         [release["Name"] for release in older_releases],
         style=wx.CHOICEDLG_STYLE | wx.STAY_ON_TOP
     )
+    preview = _changelog_preview(dialog, older_releases)
     try:
         if dialog.ShowModal() != wx.ID_OK:
             return False, None
@@ -64,6 +80,8 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
             return False, None
         release = older_releases[selection]
     finally:
+        if preview:
+            preview.close()
         dialog.Destroy()
 
     message = (
