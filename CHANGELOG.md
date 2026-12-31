@@ -1,4 +1,23 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2035000 - 4.0.0 beta 35
+This release installs your root patches again automatically after a macOS update, fixes root patches staying missing if you chose "Update Later", and fixes Lilu reading the wrong model name on some Macs.
+
+**If your Mac uses root patches:** update BridgePatcher and log in once before you install the next macOS update. BridgePatcher has to see your Mac running with root patches first, otherwise it asks you like before. After the macOS update, save your work and restart when it asks you to. If you choose "Later", your Mac restarts on its own after 14 days, with a 10 minute warning.
+
+**If you turned on "Turn Off Auto Root Patch Updates":** this doesn't cover macOS updates. If you want to be asked before root patches are installed after those, also turn on "Turn Off Auto Patching After macOS Updates".
+
+This release:
+- installs root patches again automatically at the first login after a macOS update, which removes all of them. Until now, you were only asked whether to install them. You only have to restart once afterwards. This hasn't been tested on a real Mac yet, so please report any problems ([#1326](https://github.com/bridgepatcher/BridgePatcher/pull/1326)). BridgePatcher doesn't do it if:
+  - **You removed the root patches yourself:** they aren't brought back, you're asked like before
+  - **Something has to be downloaded and there's no internet connection:** this can happen if your Wi-Fi only works with root patches. Connect your Mac with Ethernet and log in again
+  - **Something else blocks it or it fails:** BridgePatcher tells you why. A failed installation isn't repeated at every login
+- adds the setting "Turn Off Auto Patching After macOS Updates" (Settings > Software updates). If you turn it on, you're asked first, like before. It's greyed out on T2 Macs, except on a Mac Pro 2019 (MacPro7,1) with a graphics or Wi-Fi card that needs root patches ([#1326](https://github.com/bridgepatcher/BridgePatcher/pull/1326))
+- fixes root patches staying missing after a macOS update if you chose "Update Later" when BridgePatcher offered a new version at login. It now continues with the version you have ([#1326](https://github.com/bridgepatcher/BridgePatcher/pull/1326))
+- fixes automatic root patch updates not starting because BridgePatcher thought a macOS update was still waiting, although it was already installed ([#1326](https://github.com/bridgepatcher/BridgePatcher/pull/1326))
+- fixes an error message if you updated macOS while a root patch update was still waiting for a restart. The root patches are now installed for the new macOS version instead ([#1326](https://github.com/bridgepatcher/BridgePatcher/pull/1326))
+- lets you use "Turn Off Auto Root Patch Updates" again on a Mac Pro 2019 (MacPro7,1) with a graphics or Wi-Fi card that needs root patches. Beta 32 had greyed it out there and turned the updates back on ([#1326](https://github.com/bridgepatcher/BridgePatcher/pull/1326))
+- updates Lilu to a build of 1.7.3 with a fix by [cook0001](https://github.com/cook0001). On some Macs without SMBIOS spoofing, Lilu read past the end of the model name, for example "MacBookPro14,3DvcPtsupre" instead of "MacBookPro14,3", so kexts that look for an exact model could fail to recognize the Mac. This build hasn't been confirmed on a real Mac yet. To get it, build and install OpenCore with this version, and then restart. Found with the help of [SrDarkWarrior](https://github.com/SrDarkWarrior), thx [cook0001](https://github.com/cook0001) ([#1330](https://github.com/bridgepatcher/BridgePatcher/pull/1330), [#1310](https://github.com/bridgepatcher/BridgePatcher/issues/1310))
+
 ## 4.0.0.2034000 - 4.0.0 beta 34
 This release fixes a vulnerability that let users without administrator rights change the serial number of a Mac managed by an organization (MDM). BridgePatcher now warns you and asks for an administrator password first, and organizations can allow or block it.
 
