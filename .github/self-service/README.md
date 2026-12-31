@@ -5,6 +5,10 @@ Every automatic answer in issues and discussions comes from one workflow,
 [`rules/`](rules) one after another, so each new issue or comment starts one
 run instead of one per notice.
 
+In discussions, a comment is answered in the thread it was posted in. To stay on topic, the bot
+ignores what a comment quotes, and contributors who talk to someone else (they're helping; `/where`
+and `/download` still work).
+
 | Rule | What it does |
 | --- | --- |
 | `unsupported-mac.js` | Closes new issues about Macs older than anything BridgePatcher supports |
@@ -130,7 +134,8 @@ website changes, change its entry too.
 
 | Field | Meaning |
 | --- | --- |
-| `match` | Regular expressions, one has to match. For `faq` entries, in a sentence that asks something |
+| `match` | Regular expressions, one has to match. For `faq` entries, in a sentence that asks something. Others don't count when they're ruled out ("doesn't overheat") or in a table |
+| `problem` | For things people also mention when they work: only answers in a sentence with a question mark or a word like "not", "broke" or "issue" |
 | `and`, `unless` | All of these have to match as well / none of these may match |
 | `faq` | A question, not a problem: maintainers get an answer too, and it's skipped when another rule already answered |
 | `always` | A `faq` entry that is posted even then |
@@ -138,7 +143,7 @@ website changes, change its entry too.
 | `models`, `required`, `text` | Only for these model identifiers. With `required`, the model has to be known, or `text` has to match |
 | `supported` | Not for Macs that BridgePatcher doesn't support |
 | `title`, `en`, `de`, `url` | The answer, one string per line, and the page it links to |
-| `variants` | Other answers for T2 Macs (`"mac": "t2"`) or for `models`; the first that fits is used |
+| `variants` | Other answers for T2 Macs (`"mac": "t2"`) or for `models`; the first that fits is used. They can have their own `url`. The Mac can also be named earlier in the thread |
 | `ask_model` | The general answer asks for the model, and a reply with it gets the variant |
 | `between` | A question that finds out which of these topics it is. Left out when only one of them matches |
 | `causes`, `heard` | For the question about a noise: what a video of it can show, except on Macs without that part (`not_on`: models, `not_t2`), and what the answer says about it |

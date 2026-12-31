@@ -286,6 +286,19 @@ function ownWords(text, { keepCode = false } = {}) {
   return own.split('\n').filter(l => !/^\s*(?:>|###\s)/.test(l)).join('\n');
 }
 
+// A comment without the lines it quotes: those are someone else's words, and were
+// checked when that person posted them
+const withoutQuotes = text => (text || '').split('\n').filter(l => !/^\s*>/.test(l)).join('\n').trim();
+
+// A contributor who talks to somebody else is helping them. Their steps and questions
+// ("can you boot Sequoia?", "how to reset NVRAM") aren't about their own Mac.
+function isHelping(thread) {
+  const { comment, actor } = thread;
+  if (!comment || thread.isPullRequest || thread.actorAssociation !== 'CONTRIBUTOR') return false;
+  const mentions = [...(comment.body || '').matchAll(/(?<![\w/`])@([a-z\d](?:[a-z\d-]*[a-z\d])?)/gi)].map(m => m[1].toLowerCase());
+  return mentions.some(name => name !== actor.login.toLowerCase());
+}
+
 // Everything the person who triggered this wrote in the thread, oldest first, or
 // null when the rules that look at each person on their own (panic log, printer)
 // don't apply to them
@@ -324,7 +337,7 @@ async function askOrCleanUp(thread, core, { marker, label, lines, reason }) {
 }
 
 module.exports = {
-  askEligible, authorText, ownWords, personsMessages, askOrCleanUp, language, wordCounts, isStatusSummary,
+  askEligible, authorText, ownWords, withoutQuotes, isHelping, personsMessages, askOrCleanUp, language, wordCounts, isStatusSummary,
   MAINTAINER, section, classifyReport, versionsIn, preferredVersion, isOlder, escapeText, makeThread,
   SECURITY_RE, HACKINTOSH_RE, PROBLEM_RE,
 };

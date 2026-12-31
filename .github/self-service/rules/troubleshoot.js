@@ -18,7 +18,16 @@ const QUESTION_RE = /\?|^\W*(?:how|what|why|where|when|which|can|could|is|are|do
 const SOLVED_RE = /(?<!\b(?:not|n['’]t|nicht|never|isn['’]t)\s+(?:\w+\s+)?)\b(?:solved|fixed|resolved|works? (?:now|again)|working (?:now|again)|gelöst|behoben|(?:funktioniert|geht|läuft) (?:jetzt|wieder|nun))\b/i;
 const T2_RE = /(?<!\b(?:non|not|no|without|nicht|kein|keinen|ohne)[\s-](?:an? |einen? )?)\bt2\b/i;
 
+// "doesn't cause the CPU to overheat", "I'm not trying to disable the GPU": the opposite of the
+// problem. Not "I don't know why my Mac is slow" or "won't boot and has no sound".
+const NEGATED_RE = /\b(?:not|never|without|no longer|\w+n['’]t|nicht|nie|ohne|kein\w*)(?:\s+(?!(?:know|sure|understand|see|why|because|if|when|since|but|and|or|only|just|weiß|weil|warum|wenn|aber|und|oder|nur)\b)[\p{L}\d'’-]+){0,5}\s+$/iu;
+// For topics that people also mention when all is well ("iPhone Mirroring works")
+const TROUBLE_RE = /\b(?:not|never|no|nothing|\w+n['’]t|cannot|unable|without|broke\w*|fail\w*|error\w*|issue\w*|problem\w*|bugs?|bugg?y|stuck|missing|stopped|crash\w*|hangs?|nicht|nie|nichts|kein\w*|fehl\w*|kaputt|geht nur|hängt)\b/i;
+
 const any = (list, text) => (list || []).some(re => new RegExp(re, 'iu').test(text));
+// Does the text report it, instead of ruling it out?
+const reports = (list, text) => (list || []).some(re => [...text.matchAll(new RegExp(re, 'giu'))]
+  .some(m => !NEGATED_RE.test(text.slice(Math.max(0, m.index - 100), m.index).split(/[\n.,;:!?()]/).pop())));
 const sentences = text => text.split(/\n|(?<=[.?!])\s+/);
 const marker = (id, login) => `<!-- troubleshoot:${id}:${login.toLowerCase()} -->`;
 
@@ -35,6 +44,13 @@ function findMac(text, macs) {
   }
   const chips = [...new Set(models.map(id => macs[id].t2))];
   return { models, t2: chips.length === 1 ? chips[0] : (T2_RE.test(text) || null) };
+}
+
+// The person's Mac from the first text that names one. Without a model, "T2" somewhere is
+// still enough to know that.
+function macOf(texts, macs) {
+  const all = texts.map(text => findMac(text, macs));
+  return all.find(m => m.models.length) || all.find(m => m.t2 !== null) || { models: [], t2: null };
 }
 
 const fits = (re, models, how) => models.length > 0 && models[how](id => new RegExp(`^(?:${re})$`).test(id));
@@ -90,13 +106,13 @@ function matches(topic, text, whole) {
   if (any(topic.unless, text)) return false;
   if (topic.and && !topic.and.every(re => new RegExp(re, 'iu').test(whole))) return false;
   if (topic.faq) return sentences(text).some(s => QUESTION_RE.test(s) && any(topic.match, s));
-  return any(topic.match, text);
+  if (topic.problem) return sentences(text).some(s => (/\?/.test(s) || TROUBLE_RE.test(s)) && any(topic.match, s));
+  return reports(topic.match, text);
 }
 
 // [{ topic, variant, battery }]. `text`: what's new, `whole`: with the person's own post,
-// `asked(id)`: did this person get that topic's question before?
-function find(text, whole, data, macs, asked = () => false) {
-  const mac = findMac(text, macs).models.length ? findMac(text, macs) : findMac(whole, macs);
+// `asked(id)`: did this person get that topic's question before? `mac`: theirs, see macOf()
+function find(text, whole, data, macs, asked = () => false, mac = macOf([text, whole], macs)) {
   const found = [];
   for (const topic of data.topics) {
     if (!forThisMac(topic, mac, whole, macs)) continue;
@@ -191,7 +207,8 @@ function answer(login, found, data, lang, posted = new Set()) {
     // They have the test already when the video is a reply to it
     if (heard) body = posted.has(topic.id) ? [topic.heard[lang][heard]] : [topic.heard[lang][heard], '', ...body];
     lines.push('', `### ${topic.title[lang]}`, '', ...body);
-    if (topic.url) lines.push('', `[${t.more}](${topic.url[lang]})`);
+    const url = (variant >= 0 && topic.variants[variant].url) || topic.url;
+    if (url) lines.push('', `[${t.more}](${url[lang]})`);
   }
   if (!found.every(f => f.topic.faq)) lines.push('', t.end);
   return lines;
@@ -204,12 +221,13 @@ async function read({ thread, facts, lib, core }) {
   const messages = thread.actorIsMaintainer ? null : await lib.personsMessages(thread, core);
   if (!messages && !thread.actorIsMaintainer) return;
 
-  const own = text => lib.ownWords(text, { keepCode: true }).slice(0, 20000);
+  // Without tables: they're logs and measurements ("Battery drop | 0"), not something they report
+  const own = text => lib.ownWords(text, { keepCode: true }).replace(/^\s*\|.*\|\s*$/gm, '').slice(0, 20000);
   const post = own(`${thread.title}\n${thread.body}`);
   const text = thread.comment ? own(thread.comment.body) : post;
   const whole = thread.comment && thread.commentByAuthor ? `${text}\n${post}` : text;
   if (lib.HACKINTOSH_RE.test(post) || lib.HACKINTOSH_RE.test(text)) { core.info('Skipped: Hackintosh'); return; }
-  if (thread.comment && SOLVED_RE.test(text)) { core.info('Skipped: solved'); return; }
+  if (SOLVED_RE.test(thread.comment ? text : thread.title)) { core.info('Skipped: solved'); return; }
 
   const data = facts.troubleshooting;
   const macs = (facts.index && facts.index.macs) || {};
@@ -220,8 +238,10 @@ async function read({ thread, facts, lib, core }) {
     for (const m of (c.body || '').matchAll(/<!-- troubleshoot:([\w#-]+):([\w-]+) -->/g)) if (m[2] === login.toLowerCase()) posted.add(m[1]);
   }
 
-  const found = find(text, whole, data, macs, i => posted.has(i)).filter(f => !thread.actorIsMaintainer || f.topic.faq);
-  return { thread, text, whole, data, mac: findMac(whole, macs), posted, found };
+  // They may have named their Mac earlier in the thread
+  const mac = macOf([text, whole, ...(messages || []).map(own).reverse()], macs);
+  const found = find(text, whole, data, macs, i => posted.has(i), mac).filter(f => !thread.actorIsMaintainer || f.topic.faq);
+  return { thread, text, whole, data, mac, posted, found };
 }
 
 async function run({ thread, facts, lib, core, state }) {
@@ -266,5 +286,5 @@ module.exports = {
     const post = await read({ thread: lib.makeThread({ github, context, core }), facts, lib, core });
     return post && !post.thread.actorIsMaintainer ? videosOf(post) : {};
   },
-  find, findMac, battery, answer,
+  find, findMac, macOf, battery, answer,
 };

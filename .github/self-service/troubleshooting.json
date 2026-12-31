@@ -777,9 +777,10 @@
         "de": "https://bridgepatcher.github.io/de/TROUBLESHOOT-MISC.html#sip-lasst-sich-in-recoveryos-nicht-deaktivieren"
       },
       "match": [
-        "\\bcsrutil (?:disable|enable)\\b",
-        "\\b(?:sip|system integrity protection)\\b[^.\\n]{0,50}\\b(?:recovery|recoveryos|wiederherstellung)\\b",
-        "\\b(?:recovery|recoveryos|wiederherstellung)\\b[^.\\n]{0,50}\\b(?:sip|system integrity protection)\\b"
+        "\\b(?:csrutil (?:disable|enable)|sip|system integrity protection)\\b[^\\n]{0,120}\\b(?:revert\\w*|re-?enabl\\w*|turn(?:s|ed)? back|back on|(?:no|any) effect|(?:do|did|does|will|wo)(?:es)?(?:n['’]t| not) (?:work|stay|stick|change|let)\\w*|stays? (?:on|enabled)|still (?:on|enabled)|wieder (?:aktiv\\w*|an)|bleibt|wirkt nicht|funktioniert nicht)",
+        "\\b(?:revert\\w*|re-?enabl\\w*|turn(?:s|ed)? back|back on|(?:no|any) effect|(?:do|did|does|will|wo)(?:es)?(?:n['’]t| not) (?:work|stay|stick|change|let)\\w*|stays? (?:on|enabled)|still (?:on|enabled)|wieder (?:aktiv\\w*|an)|bleibt|wirkt nicht|funktioniert nicht)\\b[^\\n]{0,60}\\b(?:csrutil (?:disable|enable)|sip|system integrity protection)\\b",
+        "\\bcsrutil (?:disable|enable)\\b[^\\n]{0,120}\\?",
+        "\\beven after\\b[^\\n]{0,80}\\bcsrutil\\b"
       ],
       "title": {
         "en": "Changing SIP in Recovery doesn't work",
@@ -800,6 +801,9 @@
         "2. Klicke auf **Install OpenCore** und starte neu.",
         "",
         "SIP schützt dein System vor Malware. Schalte also nur aus, was du wirklich brauchst."
+      ],
+      "and": [
+        "\\b(?:recovery|recoveryos|wiederherstellung|csrutil)\\b"
       ]
     },
     {
@@ -1668,7 +1672,7 @@
     {
       "id": "gpu-failing",
       "match": [
-        "\\b(?:gpus?|dgpus?|graphics? (?:card|chip|processor)s?|video card|graphics)\\b(?: (?:is|has|are|was|may be|might be|seems?|looks|totally|completely|probably))* (?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)\\b(?! to (?:load|install|match|be))",
+        "\\b(?:gpus?|dgpus?|graphics? (?:card|chip|processor)s?|video card|graphics)\\b(?: (?:is|has|are|was|may be|might be|seems?|looks|totally|completely|probably))* (?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)\\b(?! to (?:load|install|match|be|init\\w*|start))",
         "\\b(?:(?:dead|dying|died|fail(?:s|ed|ing|ure)?|broken|broke|fault(?:y)?|defective|burn(?:t|ed)(?: out)?|fried|gone bad)|bad) (?:amd |nvidia |radeon |ati |geforce |discrete |dedicated )*(?:gpus?|dgpus?|graphics? (?:card|chip|processor)s?|video card|graphics)\\b",
         "\\b(?:replace|disable|turn off|swap)\\w* (?:the |my |a )?(?:(?:faulty|broken|dead|bad|amd|nvidia|discrete|dedicated) )*(?:gpu|dgpu|graphics? (?:card|chip)|video card)\\b",
         "\\b(?:vertical|horizontal|coloured|colored|pink|green|red) (?:lines|stripes|bars)\\b",
@@ -1679,7 +1683,8 @@
       ],
       "unless": [
         "\\b(?:gpu|graphics)[ -]?(?:drivers?|patch\\w*|acceleration|kext\\w*|detection|profil\\w*)\\b[^.\\n]{0,30}\\bfail|\\bfail\\w*\\b[^.\\n]{0,20}\\b(?:gpu|graphics)[ -]?(?:drivers?|patch\\w*|acceleration|kext\\w*|detection)",
-        "\\bfailed to (?:load|find|detect)\\b"
+        "\\bfailed to (?:load|find|detect)\\b",
+        "\\b(?:in the future|some ?day|irgendwann)\\b"
       ],
       "title": {
         "en": "Your graphics chip may be failing",
@@ -2161,10 +2166,8 @@
       "match": [
         "\\b(?:built[ -]?in |internal |mac(?:book)?['’]?s? )?(?:speakers?)\\b[^.\\n]{0,60}\\b(?:crackl\\w*|crack\\w*|distort\\w*|buzz\\w*|rattl\\w*|pop(?:s|ping)|static|blown|broken|damaged|dead|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}work\\w*|muffled|scratch\\w*|no sound|silent|quiet)\\b",
         "\\b(?:crackl\\w*|distort\\w*|buzz\\w*|rattl\\w*|popping|blown|broken|dead|replace|no (?:sound|audio)|damaged)\\b[^.\\n]{0,40}\\bspeakers?\\b",
-        "\\b(?:no|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:have|get|hear)[^.\\n]{0,8}) (?:sound|audio)\\b(?! (?:card|interface|issue|problem))",
-        "\\b(?:sound|audio)\\b (?:is |does |has )?(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|gone|missing|crackl\\w*|distort\\w*|broken)\\b",
+        "\\b(?:sound|audio)\\b (?:is |does |has )?(?:crackl\\w*|distort\\w*)\\b",
         "\\blautsprecher\\b[^.\\n]{0,60}\\b(?:knist\\w*|knack\\w*|kratz\\w*|brumm\\w*|verzerr\\w*|kaputt|defekt|kein ton|geh\\w* nicht|funktionier\\w* nicht|tauschen|austauschen|wechseln)\\b",
-        "\\bkein(?:en)? ton\\b",
         "\\bspeakers?\\b[^.\\n]{0,50}\\bnois(?:e|es|y)\\b",
         "\\b(?:noises?|(?:weird|strange) sounds?)\\b[^.\\n]{0,30}\\bspeakers?\\b",
         "\\bvff0\\d\\d\\b",
@@ -2291,6 +2294,55 @@
         "\\bonly (?:when|while|if)\\b[^.\\n]{0,30}\\b(?:sound|audio|music|video|playing|plays?)\\b",
         "\\bnur,? (?:wenn|während|bei)\\b[^.\\n]{0,30}\\b(?:ton|musik|video|audio)\\b",
         "\\b(?:it['’]?s|is|must be|probably|think|ist|wohl) (?:probably )?(?:the|a|one of the|der|ein) (?:\\w+ )?(?:speakers?|lautsprecher)\\b"
+      ]
+    },
+    {
+      "id": "no-sound",
+      "match": [
+        "\\b(?:no|(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)[^.\\n]{0,10}(?:have|get|hear)[^.\\n]{0,8}) (?:sound|audio)\\b(?! (?:card|interface|issue|problem))",
+        "\\b(?:sound|audio)\\b (?:is |does |has )?(?:(?:not|n['’]t|cannot|won['’]?t|can['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|don['’]?t|fails?|failed|broken|stopped|no longer|unable|never|nicht|kein\\w*|kaputt)|gone|missing)\\b",
+        "\\bkein(?:en)? ton\\b"
+      ],
+      "unless": [
+        "\\b(?:bluetooth|external|usb|hdmi|displayport|airplay|homepod|externe\\w*) (?:speakers?|lautsprecher|audio|sound)\\b|\\b(?:over|through|via|über) (?:hdmi|bluetooth|displayport|airplay|usb)\\b|\\bboot ?camp|\\bwindows 1[01]",
+        "\\bspeakers?\\b|\\blautsprecher"
+      ],
+      "title": {
+        "en": "No sound",
+        "de": "Kein Ton"
+      },
+      "en": [
+        "- Open **System Settings → Sound → Output** and choose the built-in speakers.",
+        "- On Tahoe, many Macs without a T2 chip need the root patches for sound. Install them again after every macOS update (**macOS Configuration → Root Patching**), and restart.",
+        "- **Still nothing:** [reset NVRAM](https://support.apple.com/102603).",
+        "- **\"Headphones\" as the output with nothing plugged in, or a red light in the headphone jack:** plug headphones in and out a few times.",
+        "- **Sound works with headphones:** a speaker may be broken. Reply \"my speakers don't work\", and I'll explain how to check and replace them."
+      ],
+      "de": [
+        "- Öffne **Systemeinstellungen → Ton → Ausgabe** und wähle die eingebauten Lautsprecher.",
+        "- Unter Tahoe brauchen viele Macs ohne T2-Chip für den Ton die Root-Patches. Installiere sie nach jedem macOS-Update noch einmal (**macOS Configuration → Root Patching**) und starte neu.",
+        "- **Immer noch nichts:** [Setze den NVRAM zurück](https://support.apple.com/102603).",
+        "- **„Kopfhörer“ als Ausgabe, obwohl nichts eingesteckt ist, oder rotes Licht in der Kopfhörerbuchse:** Stecke Kopfhörer ein paarmal ein und aus.",
+        "- **Mit Kopfhörern geht der Ton:** Vielleicht ist ein Lautsprecher defekt. Antworte „Meine Lautsprecher sind kaputt“, dann erkläre ich dir, wie du sie prüfst und tauschst."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "en": [
+            "- Open **System Settings → Sound → Output** and choose the built-in speakers.",
+            "- Update BridgePatcher, install OpenCore again and restart. T2 Macs don't get root patches.",
+            "- **Still nothing:** [reset NVRAM](https://support.apple.com/102603).",
+            "- **\"Headphones\" as the output with nothing plugged in, or a red light in the headphone jack:** plug headphones in and out a few times.",
+            "- **Sound works with headphones:** a speaker may be broken. Reply \"my speakers don't work\", and I'll explain how to check and replace them."
+          ],
+          "de": [
+            "- Öffne **Systemeinstellungen → Ton → Ausgabe** und wähle die eingebauten Lautsprecher.",
+            "- Aktualisiere BridgePatcher, installiere OpenCore noch einmal und starte neu. T2-Macs bekommen keine Root-Patches.",
+            "- **Immer noch nichts:** [Setze den NVRAM zurück](https://support.apple.com/102603).",
+            "- **„Kopfhörer“ als Ausgabe, obwohl nichts eingesteckt ist, oder rotes Licht in der Kopfhörerbuchse:** Stecke Kopfhörer ein paarmal ein und aus.",
+            "- **Mit Kopfhörern geht der Ton:** Vielleicht ist ein Lautsprecher defekt. Antworte „Meine Lautsprecher sind kaputt“, dann erkläre ich dir, wie du sie prüfst und tauschst."
+          ]
+        }
       ]
     },
     {
@@ -4153,15 +4205,68 @@
         "\\biphone[ -]?mirroring\\b",
         "\\biphone[ -]?(?:synchronisierung|mirroring|spiegel\\w*)\\b"
       ],
+      "problem": true,
+      "ask_model": true,
       "title": {
         "en": "iPhone Mirroring",
         "de": "iPhone-Synchronisierung"
       },
       "en": [
-        "It needs a **T2 chip or Apple silicon**, because the Mac has to prove to the iPhone that it's genuine. It can't work on Macs without one, and BridgePatcher can't change that. On T2 Macs that Apple doesn't support anymore, we haven't tested it."
+        "It needs a **T2 chip or Apple silicon**, because the Mac has to prove to the iPhone that it's genuine. It can't work on Macs without one, and BridgePatcher can't change that.",
+        "",
+        "If your Mac has a T2 chip, reply with its model (for example `MacBookAir9,1`), and you'll get the steps for it."
       ],
       "de": [
-        "Dafür braucht der Mac einen **T2-Chip oder Apple-Chips**, weil er dem iPhone beweisen muss, dass er echt ist. Auf Macs ohne einen davon geht es nicht, und BridgePatcher kann das nicht ändern. Auf T2-Macs, die Apple nicht mehr unterstützt, haben wir es nicht getestet."
+        "Dafür braucht der Mac einen **T2-Chip oder Apple-Chips**, weil er dem iPhone beweisen muss, dass er echt ist. Auf Macs ohne einen davon geht es nicht, und BridgePatcher kann das nicht ändern.",
+        "",
+        "Falls dein Mac einen T2-Chip hat, antworte mit dem Modell (zum Beispiel `MacBookAir9,1`), dann bekommst du die Schritte dafür."
+      ],
+      "variants": [
+        {
+          "mac": "t2",
+          "url": {
+            "en": "https://support.apple.com/en-us/120421",
+            "de": "https://support.apple.com/de-de/120421"
+          },
+          "en": [
+            "Your Mac has a T2 chip, so iPhone Mirroring can work on it. Someone [confirmed it](https://github.com/bridgepatcher/BridgePatcher/issues/1008) on a MacBook Air from 2019 with Tahoe.",
+            "",
+            "**Check the basics**",
+            "",
+            "- Your iPhone is locked and near your Mac. Bluetooth and Wi-Fi are turned on on both devices.",
+            "- Both devices use the same Apple Account.",
+            "- Apple doesn't offer iPhone Mirroring [in the EU](https://support.apple.com/120421).",
+            "",
+            "**Pair them again**",
+            "",
+            "This also helps if your Mac's serial number was changed, for example with **SMBIOS Spoof Level**.",
+            "",
+            "1. iPhone: open **Settings → General → AirPlay & Continuity → iPhone Mirroring** and remove your Mac, if it's listed.",
+            "2. Mac: open iPhone Mirroring, then its **Settings**, and reset or revoke the access to your iPhone.",
+            "3. Restart both, open iPhone Mirroring again and set it up.",
+            "",
+            "If one of them runs a beta, that can be the cause too."
+          ],
+          "de": [
+            "Dein Mac hat einen T2-Chip, die iPhone-Synchronisierung kann darauf also funktionieren. Jemand hat das auf einem MacBook Air von 2019 mit Tahoe [bestätigt](https://github.com/bridgepatcher/BridgePatcher/issues/1008).",
+            "",
+            "**Prüfe zuerst das Wichtigste**",
+            "",
+            "- Dein iPhone ist gesperrt und in der Nähe deines Mac, und auf beiden sind Bluetooth und WLAN an.",
+            "- Beide verwenden denselben Apple Account.",
+            "- Apple bietet die iPhone-Synchronisierung [in der EU nicht an](https://support.apple.com/120421).",
+            "",
+            "**Kopple sie neu**",
+            "",
+            "Das hilft auch, falls die Seriennummer deines Mac geändert wurde, zum Beispiel mit **SMBIOS Spoof Level**.",
+            "",
+            "1. iPhone: Öffne **Einstellungen → Allgemein → AirPlay & Continuity → iPhone-Synchronisierung** und entferne deinen Mac, falls er dort steht.",
+            "2. Mac: Öffne die iPhone-Synchronisierung und dann ihre **Einstellungen**, und setze den Zugriff auf dein iPhone zurück.",
+            "3. Starte beide neu, öffne die iPhone-Synchronisierung wieder und richte sie ein.",
+            "",
+            "Läuft auf einem der beiden eine Beta, kann es auch daran liegen."
+          ]
+        }
       ]
     },
     {
