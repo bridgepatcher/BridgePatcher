@@ -18,6 +18,7 @@ on:
       - .github/workflows/upstream-typosquat-watch.yml
       - .github/scripts/upstream_typosquat_watch.py
       - .github/scripts/typosquat_sites.py
+      - .github/scripts/site_languages.py
       - .github/scripts/typosquat_watch.py
       - .github/scripts/safe_net.py
       - .github/scripts/lookalike_malware.py

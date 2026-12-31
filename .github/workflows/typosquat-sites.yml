@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/typosquat-sites.yml
       - .github/scripts/typosquat_sites.py
+      - .github/scripts/site_languages.py
       - .github/scripts/typosquat_watch.py
       - .github/scripts/safe_net.py
       - .github/scripts/bridgepatcher_tracker.py
