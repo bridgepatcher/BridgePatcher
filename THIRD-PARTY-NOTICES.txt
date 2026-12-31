@@ -21,7 +21,7 @@ Contents:
   - FeatureUnlock 1.1.8 (BSD-3-Clause)
   - Innie 1.3.1 (BSD-3-Clause)
   - KeplerFixup 0.1.0 (BSD-3-Clause)
-  - Lilu 1.7.2 (BSD-3-Clause)
+  - Lilu 1.7.3 (BSD-3-Clause)
   - NVMeFix 1.1.3 (BSD-3-Clause)
   - PatchCraftAnchor 0.1.0 (BSD-3-Clause)
   - RestrictEvents 1.1.7 (BSD-3-Clause)
@@ -657,7 +657,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
-Lilu 1.7.2
+Lilu 1.7.3
 License: BSD-3-Clause
 Project: https://github.com/acidanthera/Lilu
 ------------------------------------------------------------------------------
