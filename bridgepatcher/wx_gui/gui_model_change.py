@@ -71,6 +71,8 @@ class ModelPickerFrame(wx.Frame):
 
 
         self.parent.model_button.SetLabel(f"Model: {selection}")
+        # SetLabel() keeps the old width, which cut off longer model names ("Model: MacBookAi...")
+        self.parent.model_button.SetInitialSize()
         self.parent.model_button.Centre(wx.HORIZONTAL)
 
         self.frame_modal.Hide()
