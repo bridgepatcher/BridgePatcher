@@ -1,6 +1,7 @@
 """Unit tests for installing the root patches again automatically after a macOS update."""
 
 import contextlib
+import copy
 import importlib
 import plistlib
 import tempfile
@@ -44,7 +45,7 @@ class RepatchTestCase(unittest.TestCase):
 
         self.constants = SimpleNamespace(
             computer=SimpleNamespace(real_model="iMac17,1", t2_chip=False, booted_patcher_version="2.0"),
-            wxpython_variant=True, launcher_script=None, detected_os=25, detected_os_build=NEW_BUILD, patcher_version="2.0",
+            wxpython_variant=True, launcher_script=None, detected_os=25, detected_os_build=NEW_BUILD, detected_os_version="26.2", patcher_version="2.0",
             patcher_support_pkg_version="1.0", patcher_name="BridgePatcher", app_icon_path=self.root / "icon.icns",
             root_patcher_succeeded=False, host_is_hackintosh=False, special_build=False, update_releases_api_url="", booted_oc_disk=None,
         )
@@ -52,6 +53,7 @@ class RepatchTestCase(unittest.TestCase):
         self.patches = {"Legacy GPU": {}}
         self.seal, self.manifest, self.online, self.helper, self.lock = True, {}, True, True, True
         self.patch_result, self.restart_unsafe, self.restarted = True, False, False
+        self.needs_download = True
 
         self.updater = auto_update.AutomaticUpdates(self.constants, ask=mock.MagicMock(return_value=False), notify=mock.MagicMock())
         self.updater._services = services = mock.MagicMock()
@@ -77,7 +79,8 @@ class RepatchTestCase(unittest.TestCase):
             (auto_update, "STATE_FILE", str(self.root / "state.plist")),
             (auto_update, "DAEMON_PATH", str(self.root / "daemon.plist")),
             (auto_update, "DEADLINE_PATH", str(self.root / "deadline.plist")),
-            (auto_update, "HardwarePatchsetDetection", lambda _c: SimpleNamespace(patches=self.patches, device_properties=self.properties)),
+            (auto_update, "HardwarePatchsetDetection", lambda _c: SimpleNamespace(
+                patches=self.patches, device_properties=self.properties, requires_network_connection=self.needs_download)),
             (auto_update.global_settings, "GlobalEnviromentSettings", mock.MagicMock(return_value=store)),
             (auto_update.utilities, "check_seal", lambda: self.seal),
             (auto_update.utilities, "fetch_staged_update", mock.MagicMock(return_value=(None, None))),
@@ -162,6 +165,73 @@ class TestRepatchAfterMacOSUpdate(RepatchTestCase):
         self.patcher.assert_not_called()
         self.assertNotIn(auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_TRIED_KEY, self.settings)
 
+    def test_offline_without_downloads(self):
+        self.online = self.needs_download = False
+        self.assertTrue(self.updater.repatch_after_macos_update())
+        auto_update.time.sleep.assert_not_called()
+
+    def test_offline_only_with_the_kits_of_this_macos_build(self):
+        self.online = self.needs_download = False
+        kdk_handler = importlib.import_module("bridgepatcher.support.kdk_handler")
+        metallib_handler = importlib.import_module("bridgepatcher.support.metallib_handler")
+        self.properties = {
+            auto_update.HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED: True,
+            auto_update.HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED: True,
+        }
+        for kdk, metallib, patches in (
+            # Accepted by detection when offline, but from the previous macOS version
+            ("KDK_26.1_25B78.kdk",       f"26.2-{NEW_BUILD}", False),
+            (f"KDK_26.2_{NEW_BUILD}.kdk", "26.1-25B78",       False),
+            ("",                         f"26.2-{NEW_BUILD}", False),
+            (f"KDK_26.2_{NEW_BUILD}.kdk", f"26.2-{NEW_BUILD}", True),
+        ):
+            with self.subTest(kdk=kdk, metallib=metallib), \
+                 mock.patch.object(kdk_handler, "KernelDebugKitObject", return_value=SimpleNamespace(kdk_installed_path=kdk and Path(kdk))), \
+                 mock.patch.object(metallib_handler, "MetalLibraryObject", return_value=SimpleNamespace(metallib_installed_path=Path(metallib))):
+                self.assertEqual(self.updater.repatch_after_macos_update(), patches)
+
+    def test_passes_detection_to_the_patcher(self):
+        self.assertTrue(self.updater.repatch_after_macos_update())
+        self.assertIs(self.patcher.call_args.args[2], self.properties)
+
+    def test_kdk_is_installed_once(self):
+        kdk_handler = importlib.import_module("bridgepatcher.support.kdk_handler")
+        self.constants.kdk_download_path = self.root / "KDK.dmg"
+        for installed in (False, True):
+            self.constants.kdk_download_path.write_bytes(b"")
+            with self.subTest(installed=installed), \
+                 mock.patch.object(kdk_handler, "KernelDebugKitObject"), \
+                 mock.patch.object(kdk_handler, "KernelDebugKitUtilities") as utilities:
+                utilities.return_value.install_kdk_dmg.return_value = installed
+                self.assertEqual(self.updater._install_kdk() == "", installed)
+                self.assertEqual(self.constants.kdk_download_path.exists(), not installed)
+
+    def test_restart_message_without_state_file(self):
+        self.updater._services.install_root_owned_file.side_effect = OSError("read-only")
+        self.assertTrue(self.updater.repatch_after_macos_update())
+        self.assertFalse(Path(auto_update.STATE_FILE).exists())
+        self.updater.offer_restart()
+        self.assertIn("macOS was updated", self.updater._ask.call_args.args[0])
+        self.assertNotIn("restarts on its own", self.updater._ask.call_args.args[0])
+
+    def test_passed_deadline_only_restarts_if_enabled(self):
+        for after_macos_update, key in (
+            (True,  auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY),
+            (False, auto_update.AUTO_ROOT_PATCH_UPDATES_KEY),
+        ):
+            state = {"After macOS Update": after_macos_update, "Created": (datetime.now() - timedelta(days=15)).isoformat(timespec="seconds")}
+            Path(auto_update.DEADLINE_PATH).write_bytes(b"")
+            for enabled in (False, True):
+                self.settings[key] = enabled
+                self.updater._ask.reset_mock()
+                self.updater._restart_with_prompt.reset_mock()
+                with self.subTest(key=key, enabled=enabled):
+                    self.updater._offer_restart(state)
+                    self.assertEqual(self.updater._restart_with_prompt.called, enabled)
+                    self.assertEqual(self.updater._ask.called, not enabled)
+                    if not enabled:
+                        self.assertNotIn("restarts on its own", self.updater._ask.call_args.args[0])
+
     def test_failure_is_not_repeated(self):
         self.patch_result = False
         self.assertFalse(self.updater.repatch_after_macos_update())
@@ -217,6 +287,40 @@ class TestRepatchAfterMacOSUpdate(RepatchTestCase):
                 self.assertEqual(run.call_count, restarts)
 
 
+class TestOptOutOnT2Macs(unittest.TestCase):
+
+    def test_kept_where_root_patches_are_installed(self):
+        constants    = importlib.import_module("bridgepatcher.constants")
+        defaults     = importlib.import_module("bridgepatcher.support.defaults")
+        example_data = importlib.import_module("bridgepatcher.datasets.example_data")
+        device_probe = importlib.import_module("bridgepatcher.detections.device_probe")
+        os_data      = importlib.import_module("bridgepatcher.datasets.os_data")
+
+        kepler = device_probe.NVIDIA(0x10DE, 0x11C0, 0x030000)
+        for model, gpus, t2_chip, kept in (
+            ("Macmini8,1", [], True,  False),
+            ("MacPro7,1",  [], True,  False),
+            ("MacPro7,1",  [kepler], True,  True),
+            ("iMac17,1",   [], False, True),
+        ):
+            c = constants.Constants()
+            c.computer = copy.deepcopy(example_data.iMac.iMac201_Stock)
+            c.computer.real_model, c.computer.gpus, c.computer.t2_chip = model, gpus, t2_chip
+            c.detected_os = os_data.os_data.tahoe
+            stored = {auto_update.AUTO_ROOT_PATCH_UPDATES_KEY: False, auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY: False}
+            store = mock.MagicMock(global_settings_plist="/nonexistent/settings.plist")
+            store.read_property.side_effect = stored.get
+            store.delete_property.side_effect = lambda key, stored=stored: stored.pop(key, None) is None or True
+            with self.subTest(model=model, gpus=len(gpus)), \
+                 mock.patch.object(defaults.global_settings, "GlobalEnviromentSettings", return_value=store), \
+                 mock.patch.object(defaults.global_settings, "migrate_legacy_developer_marker"), \
+                 mock.patch.object(defaults.utilities, "get_nvram", return_value=None), \
+                 mock.patch.object(defaults.utilities, "get_rom", return_value=None), \
+                 mock.patch.object(defaults.utilities, "check_recovery", return_value=False):
+                defaults.GenerateDefaults(model, True, c)
+                self.assertEqual(len(stored), 2 if kept else 0)
+
+
 class TestLoginFlow(RepatchTestCase):
 
     def _login(self, detected=None):
@@ -254,6 +358,19 @@ class TestLoginFlow(RepatchTestCase):
             self._login({"Graphics: Legacy GPU": True, start.HardwarePatchsetValidation.PATCHING_NOT_POSSIBLE: True})
         self.assertEqual(self.updater._notify.call_count, 1)
         self.prompt.assert_not_called()
+
+    def test_offline_notice_does_not_hide_a_later_blocker(self):
+        blocked = {"Graphics: Legacy GPU": True, start.HardwarePatchsetValidation.PATCHING_NOT_POSSIBLE: True}
+        self.online = False
+        self._login(blocked)
+        self.assertIn("internet", self.updater._notify.call_args.args[1])
+        self.online, self.properties = True, {"Validation: FileVault is enabled": True}
+        self._login(blocked)
+        self.assertIn("FileVault", self.updater._notify.call_args.args[1])
+        # Neither comes up again
+        for self.online in (False, True):
+            self._login(blocked)
+        self.assertEqual(self.updater._notify.call_count, 2)
 
 
 if __name__ == "__main__":

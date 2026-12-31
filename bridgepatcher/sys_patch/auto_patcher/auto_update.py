@@ -131,8 +131,8 @@ ROOT_PATCHED_OS_BUILD_KEY: str = "RootPatchedOSBuild"
 # (or a crash while patching) isn't repeated at every login
 AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_TRIED_KEY: str = "AutoRootPatchAfterMacOSUpdateTried"
 
-# Remembers for which build and macOS build the user was already told why the root patches
-# can't be installed again
+# Remembers for which build, macOS build and reasons the user was already told why the root
+# patches can't be installed again
 AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_NOTICE_KEY: str = "AutoRootPatchAfterMacOSUpdateNotice"
 
 # Same for the Wi-Fi firmware of dropped-Wi-Fi T2 Macs (Settings > Software updates)
@@ -314,6 +314,8 @@ class AutomaticUpdates:
         self.repatch_error: str = ""
         # Whether it failed in a way that makes a restart unsafe (user was told)
         self.repatch_unsafe: bool = False
+        # Whether it installed them. The state file says so too, but writing it can fail.
+        self.repatched: bool = False
         # Set when update_opencore() finds this build's (or a newer) OpenCore already
         # written on the target EFI partition waiting for a reboot.
         self._opencore_already_on_disk: bool = False
@@ -1135,6 +1137,12 @@ class AutomaticUpdates:
         # payloads overlay, which is gone after the restart
         if not kdk_handler.KernelDebugKitUtilities().install_kdk_dmg(Path(self.constants.kdk_download_path)):
             return "Kernel Debug Kit: installing it failed."
+        # Root patching installs a KDK it finds there (kdk_merge.py merge()), and after a
+        # macOS update it runs in this session: it would install the same one twice
+        try:
+            Path(self.constants.kdk_download_path).unlink(missing_ok=True)
+        except OSError as e:
+            logging.info(f"- Failed to remove the downloaded Kernel Debug Kit: {e}")
         return ""
 
 
@@ -1332,18 +1340,14 @@ class AutomaticUpdates:
             logging.error(f"- Failed to restart: {e}")
 
 
-    def _notice_once(self, key: str, title: str, message: str, build: str = None) -> None:
+    def _notice_once(self, key: str, title: str, message: str) -> None:
         """
         Show a notice once per build, 'key' remembers for which one
-
-        Parameters:
-            build: What counts as one build, this app's version by default
         """
-        build = build or self.constants.patcher_version
         settings = global_settings.GlobalEnviromentSettings()
-        if settings.read_property(key) == build:
+        if settings.read_property(key) == self.constants.patcher_version:
             return
-        settings.write_property(key, build)
+        settings.write_property(key, self.constants.patcher_version)
         self._notify(title, message)
 
 
@@ -1516,6 +1520,15 @@ class AutomaticUpdates:
         return created + STATE_MAX_AGE
 
 
+    @staticmethod
+    def _deadline_enabled(after_macos_update: bool) -> bool:
+        """
+        Whether the Mac may restart on its own: not if the setting the update belongs to
+        was turned off meanwhile
+        """
+        return auto_root_patch_after_macos_update_enabled() if after_macos_update else auto_root_patch_updates_enabled()
+
+
     def _offer_restart(self, state: Optional[dict]) -> None:
         """
         Ask for the restart that finishes a prepared root patch update
@@ -1524,14 +1537,15 @@ class AutomaticUpdates:
         whatever restart comes next (asked again at every login until then). At the
         latest after STATE_MAX_AGE the Mac restarts on its own (run_deadline_restart()).
         """
-        after_macos_update = (state or {}).get("After macOS Update") is True
+        after_macos_update = self.repatched or (state or {}).get("After macOS Update") is True
+        deadline_enabled = self._deadline_enabled(after_macos_update)
         if state is not None and not Path(DEADLINE_PATH).exists():
             state = self._renew_restart_deadline(state)
         deadline = self._deadline(state)
         deadline_str = ""
-        if Path(DEADLINE_PATH).exists():
+        if deadline_enabled and Path(DEADLINE_PATH).exists():
             deadline_str = f"If it hasn't restarted by {deadline:%Y-%m-%d %H:%M}, it restarts on its own then, after a 10 minute warning."
-        if datetime.now() >= deadline:
+        if deadline_enabled and datetime.now() >= deadline:
             # The deadline passed while nobody was logged in or the Mac was asleep:
             # don't wait for the next calendar run, restart right away
             logging.info(f"- Restart deadline ({deadline:%Y-%m-%d %H:%M}) passed, restarting to finish the automatic root patch update")
@@ -1604,6 +1618,29 @@ class AutomaticUpdates:
         return False
 
 
+    def _can_patch_offline(self, detection: HardwarePatchsetDetection) -> bool:
+        """
+        Whether everything root patching needs is already installed for this macOS build
+
+        Offline, detection also accepts a Kernel Debug Kit or MetallibSupportPkg of a similar
+        macOS version. After a macOS update, that's usually the previous version's, and Wi-Fi
+        may just not be connected yet: only the ones made for this build count here.
+        """
+        if detection.requires_network_connection:
+            return False
+
+        from ...support import kdk_handler, metallib_handler
+
+        build, os_version = self.constants.detected_os_build, self.constants.detected_os_version
+        installed = []
+        if detection.device_properties.get(HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED) is True:
+            installed.append(kdk_handler.KernelDebugKitObject(self.constants, build, os_version, passive=True).kdk_installed_path)
+        if detection.device_properties.get(HardwarePatchsetSettings.METALLIB_SUPPORT_PKG_REQUIRED) is True:
+            installed.append(metallib_handler.MetalLibraryObject(self.constants, build, os_version, passive=True).metallib_installed_path)
+        # Named "KDK_<version>_<build>.kdk" (or .pkg, a backup) and "<version>-<build>"
+        return all(re.search(rf"[_-]{re.escape(build)}(\.kdk|\.pkg)?$", Path(path or "").name) for path in installed)
+
+
     def _not_repatched(self, reason: str) -> bool:
         """
         Log and remember why the root patches weren't installed again after a macOS update
@@ -1618,14 +1655,21 @@ class AutomaticUpdates:
 
     def notify_not_repatched(self) -> None:
         """
-        Tell the user once per build and macOS build why the root patches are still missing
+        Tell the user once per build, macOS build and reason why the root patches are still missing
+
+        Per reason: being offline at the first login must not hide what blocks it later (ex. FileVault)
         """
-        self._notice_once(
-            AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_NOTICE_KEY,
+        settings = global_settings.GlobalEnviromentSettings()
+        build = f"{self._app_and_os_build()}: "
+        told = settings.read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_NOTICE_KEY)
+        told = [notice for notice in told if str(notice).startswith(build)] if isinstance(told, list) else []
+        if build + self.repatch_error in told:
+            return
+        settings.write_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_NOTICE_KEY, [*told, build + self.repatch_error])
+        self._notify(
             "Root Patches Not Installed",
             f"macOS was updated, which removes all root patches. BridgePatcher could not install them again:\n\n{self.repatch_error}\n\n"
             "Until they're installed, some hardware (ex. graphics acceleration, Wi-Fi) may not work.",
-            build=self._app_and_os_build(),
         )
 
 
@@ -1655,7 +1699,7 @@ class AutomaticUpdates:
         if not self._helper_available():
             return self._not_repatched("BridgePatcher's privileged helper is not available")
         # Offline, root patch detection hides what's missing, see prepare_root_patch_update()
-        if not self._wait_for_network():
+        if not self._can_patch_offline(HardwarePatchsetDetection(self.constants)) and not self._wait_for_network():
             return self._not_repatched("No internet connection")
 
         with system_lock.hold("Root patching after a macOS update") as locked:
@@ -1703,7 +1747,7 @@ class AutomaticUpdates:
         self.constants.root_patcher_succeeded = False
         patcher = None
         try:
-            patcher = PatchSysVolume(self.constants.computer.real_model, self.constants, None)
+            patcher = PatchSysVolume(self.constants.computer.real_model, self.constants, detection.device_properties)
             patcher.start_patch()
         except (Exception, SystemExit) as e:
             # Mounting and blessing the system volume call sys.exit(3) on failure
@@ -1723,6 +1767,7 @@ class AutomaticUpdates:
                 )
             return self._not_repatched(reason)
 
+        self.repatched = True
         self._stage_repatch_restart(detection)
         return True
 
@@ -2019,7 +2064,7 @@ class AutomaticUpdates:
             logging.info("- No prepared update waits for a restart, nothing to do")
             return
         after_macos_update = state.get("After macOS Update") is True
-        if not (auto_root_patch_after_macos_update_enabled() if after_macos_update else auto_root_patch_updates_enabled()):
+        if not self._deadline_enabled(after_macos_update):
             # Cancelled by the boot daemon at the next restart, see the Settings warning
             logging.info("- Automatic root patch updates were turned off, not restarting")
             return

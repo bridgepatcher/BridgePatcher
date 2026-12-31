@@ -421,7 +421,7 @@ class SettingsFrame(wx.Frame):
                         "was updated. Use the root patching menu.",
                     ],
                     "override_function": self._toggle_automatic_update_setting,
-                    "condition": not utilities.host_is_t2_mac(self.constants.computer, self.constants),
+                    "condition": not utilities.host_blocks_root_patching(self.constants.computer, self.constants),
                 },
                 "Turn Off Auto Patching After macOS Updates": {
                     "type": "checkbox",
@@ -439,7 +439,7 @@ class SettingsFrame(wx.Frame):
                         "update. You are asked first instead.",
                     ],
                     "override_function": self._toggle_automatic_update_setting,
-                    "condition": not utilities.host_is_t2_mac(self.constants.computer, self.constants),
+                    "condition": not utilities.host_blocks_root_patching(self.constants.computer, self.constants),
                 },
                 "Turn Off Auto Wi-Fi Firmware Updates": {
                     "type": "checkbox",

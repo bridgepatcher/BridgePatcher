@@ -301,6 +301,10 @@ class HardwarePatchsetDetection:
         self.uninstalled_patchsets: list[str] = []
         self.manifest_metadata:     dict      = {}
 
+        # Whether something has to be downloaded first. Stays True when '_handle_missing_network_connection()'
+        # clears what's missing, so 'device_properties' alone can't tell (auto_patcher/auto_update.py)
+        self.requires_network_connection: bool = False
+
         self._hardware_variants = [
             intel_gma_x3100.IntelGMAX3100,
             intel_iron_lake.IntelIronLake,
@@ -910,6 +914,7 @@ class HardwarePatchsetDetection:
                 missing_kernel_debug_kit = not self._is_cached_kernel_debug_kit_present()
 
         requires_network_connection = missing_metallib_support_pkg or missing_kernel_debug_kit
+        self.requires_network_connection = requires_network_connection
 
         requirements = {
             HardwarePatchsetSettings.KERNEL_DEBUG_KIT_REQUIRED:     requires_kernel_debug_kit,
