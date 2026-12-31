@@ -1,4 +1,16 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2033000 - 4.0.0 beta 33
+This release keeps your spoofed serial number when OpenCore is updated if you use "Advanced" SMBIOS spoofing, and lets you preview the changelogs of older versions with Quick Look.
+
+**If "SMBIOS Spoof Level" is set to "Advanced":** your Mac now keeps the serial number, board serial number and UUID it's using, so you don't have to do anything. If you want new ones after each update, turn on Settings > Software updates > "New Serial After Each Update".
+
+This release:
+- fixes the serial number and UUID changing when OpenCore was rebuilt with "SMBIOS Spoof Level" set to "Advanced", which automatic OpenCore updates also do. This could break MDM and app activations, for example Microsoft Office. T2 Macs got a new serial number, board serial number and UUID every time, other Macs only a new UUID. BridgePatcher now takes them over from the OpenCore your Mac is running and remembers them. If the UUID can't be read, it changes one last time. You still get new ones if you spoof to another model or remove your custom serial numbers. This hasn't been tested on a real Mac yet, so please report any problems ([#1323](https://github.com/bridgepatcher/BridgePatcher/pull/1323))
+- adds the setting "New Serial After Each Update" (Settings > Software updates), which changes the serial number, board serial number and UUID once per BridgePatcher version. It's off by default, only available with "Advanced", and never changes custom serial numbers you entered yourself ([#1323](https://github.com/bridgepatcher/BridgePatcher/pull/1323))
+- "Reset All Settings" now also removes the remembered serial number ([#1323](https://github.com/bridgepatcher/BridgePatcher/pull/1323))
+- adds changelog previews to "Older Versions...". Select a version and press the space bar to open its changelog in Quick Look, like in Finder. Press it again to close it, or use the up and down arrow keys to switch between versions. This hasn't been tested on a real Mac yet, so please report any problems ([#1325](https://github.com/bridgepatcher/BridgePatcher/pull/1325))
+- fixes the model button in the main menu cutting off longer names after you selected another model, for example "Model: MacBookAi..." ([#1324](https://github.com/bridgepatcher/BridgePatcher/pull/1324))
+
 ## 4.0.0.2032000 - 4.0.0 beta 32
 This release installs and updates the Wi-Fi firmware that some T2 Macs need on macOS Tahoe automatically, fixes the background update check crashing after an update, and stops greyed-out settings from still changing your OpenCore build.
 
