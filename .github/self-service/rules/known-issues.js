@@ -55,6 +55,8 @@ module.exports = {
       // What this event added: the comment, or the whole post
       text: thread.comment ? (thread.comment.body || '') : post,
     };
+    // The same without quotes, form headings and code
+    texts.own = lib.ownWords(texts.text);
 
     for (const entry of entries) {
       if (!(entry.events || DEFAULT_EVENTS).includes(event)) continue;

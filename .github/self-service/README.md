@@ -69,7 +69,8 @@ Add an entry to `known-issues.json`. No workflow change is needed.
 Conditions (they can be nested):
 
 - `{"regex": "...", "flags": "i", "in": "text"}`: `in` is `text` (the comment, or the
-  whole post for a new issue/discussion), `post`, `title` or `body`. Flags default to `i`.
+  whole post for a new issue/discussion), `own` (the same without quotes, form headings and
+  code), `post`, `title` or `body`. Flags default to `i`.
 - `{"version_in": ["4.0.0.17002", ...]}`: a mentioned version is one of these.
 - `{"version_below": "4.0.0.18003", "if_unknown": true}`: the patcher version the
   person mentions is older; `if_unknown` decides what happens when none is mentioned.

@@ -2,6 +2,57 @@
   "_comment": "Known issues and questions the self-service bot answers. Format: .github/self-service/README.md",
   "issues": [
     {
+      "id": "mdm-bypass",
+      "title": "Help or questions about bypassing or removing MDM",
+      "once": "person",
+      "match": {
+        "all": [
+          {
+            "any": [
+              {
+                "regex": "(?:\\bmdm\\b|\\bmobile\\s+device\\s+management\\b|\\bremote\\s+management\\b|\\bdevice\\s+enrol?lment\\b|\\bjamf\\b|\\bintune\\b|\\bgeräteverwaltung\\b|\\bfernverwaltung\\b)[^\\n]{0,120}(?:\\bbypass\\w*|\\bby-pass\\w*|\\bcircumvent\\w*|\\b(?:get|getting|go|work)\\s+(?:around|past|rid\\s+of)\\b|\\b(?:remove|removing|removal|delete|deleting|disable|disabling|skip|skipping|evade|avoid|defeat|crack|hack|unlock|unlocking)\\b|\\bturn(?:ing)?\\s+off\\b|\\b(?:disappear|vanish|go\\s+away)\\b|\\bum(?:gehen|gehe|geht|gangen|zugehen|gehung)\\b|\\b(?:entfernen|entferne|entsperren|deaktivieren|deaktiviere|loswerden|loszuwerden|ausschalten|abschalten|aushebeln)\\b|löschen\\b|überspringen\\b)",
+                "in": "own"
+              },
+              {
+                "regex": "(?:\\bbypass\\w*|\\bby-pass\\w*|\\bcircumvent\\w*|\\b(?:get|getting|go|work)\\s+(?:around|past|rid\\s+of)\\b|\\b(?:remove|removing|removal|delete|deleting|disable|disabling|skip|skipping|evade|avoid|defeat|crack|hack|unlock|unlocking)\\b|\\bturn(?:ing)?\\s+off\\b|\\b(?:disappear|vanish|go\\s+away)\\b|\\bum(?:gehen|gehe|geht|gangen|zugehen|gehung)\\b|\\b(?:entfernen|entferne|entsperren|deaktivieren|deaktiviere|loswerden|loszuwerden|ausschalten|abschalten|aushebeln)\\b|löschen\\b|überspringen\\b)[^\\n]{0,120}(?:\\bmdm\\b|\\bmobile\\s+device\\s+management\\b|\\bremote\\s+management\\b|\\bdevice\\s+enrol?lment\\b|\\bjamf\\b|\\bintune\\b|\\bgeräteverwaltung\\b|\\bfernverwaltung\\b)",
+                "in": "own"
+              },
+              {
+                "regex": "\\bmdm[\\s-]*(?:locked|lock|blocked|gesperrt|sperre)\\b",
+                "in": "own"
+              }
+            ]
+          },
+          {
+            "not": {
+              "regex": "(?:\\b(?:not|cannot|never)|n['’]t)\\s+(?:\\w+\\s+){0,3}(?:help|assist|support)\\b|\\b(?:helfen|helfe|hilft|unterstützen|unterstützt)\\s+(?:\\w+\\s+){0,2}(?:nicht|nie)\\b",
+              "in": "own"
+            }
+          },
+          {
+            "not": {
+              "regex": "\\bre-?enrol|\\b(?:without|ohne)\\s+(?:\\w+\\s+){0,2}(?:remov|delet|disabl|los|zu\\s+entf)",
+              "in": "own"
+            }
+          }
+        ]
+      },
+      "reply": [
+        "Hi @{login}, we don't help with bypassing or removing MDM, and that includes changing the serial number.",
+        "",
+        "The only legitimate way to remove it permanently is for the organization that owns the Mac to release it in Apple Business Manager or Apple School Manager. If you bought the Mac used, ask the seller to arrange that.",
+        "",
+        "_Answered automatically. If you meant something else, just say so._"
+      ],
+      "reply_de": [
+        "Hallo @{login}, beim Umgehen oder Entfernen von MDM helfen wir nicht, auch nicht über eine Änderung der Seriennummer.",
+        "",
+        "Dauerhaft und legitim entfernen lässt es sich nur, wenn die Organisation, der der Mac gehört, ihn im Apple Business Manager oder Apple School Manager freigibt. Wurde der Mac gebraucht gekauft, bitte den Verkäufer, das zu veranlassen.",
+        "",
+        "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
+      ]
+    },
+    {
       "id": "apple-silicon",
       "title": "OpenCore / BridgePatcher on Apple silicon",
       "marker": "<!-- apple-silicon-auto-reply -->",
