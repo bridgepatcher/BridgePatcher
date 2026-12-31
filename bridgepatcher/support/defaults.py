@@ -177,17 +177,18 @@ class GenerateDefaults:
         stored_auto_update = global_settings.GlobalEnviromentSettings().read_property("AllowAutoUpdates")
         self.constants.auto_update = bool(stored_auto_update) if stored_auto_update is not None else True
 
-        # "Turn Off Auto Root Patch Updates" is greyed out on T2 Macs, so nobody could undo
-        # an earlier opt-out there. Drop it, missing means "on" (AUTO_ROOT_PATCH_UPDATES_KEY
+        # "Turn Off Auto Root Patch Updates" and "Turn Off Auto Patching After macOS Updates"
+        # are greyed out on T2 Macs that get no root patches, so nobody could undo an earlier
+        # opt-out there. Drop it, missing means "on" (AUTO_ROOT_PATCH_UPDATES_KEY and AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY
         # in sys_patch/auto_patcher/auto_update.py, which can't be imported from here).
-        if (
-            utilities.host_is_t2_mac(self.constants.computer, self.constants)
-            and global_settings.GlobalEnviromentSettings().read_property("AutoRootPatchUpdates") is False
-        ):
-            logging.info("Turning automatic root patch updates back on, they can't be turned off on T2 Macs")
-            if global_settings.GlobalEnviromentSettings().delete_property("AutoRootPatchUpdates") is not True:
-                # Retried next launch
-                logging.error("Failed to turn automatic root patch updates back on")
+        if utilities.host_blocks_root_patching(self.constants.computer, self.constants):
+            for key in ("AutoRootPatchUpdates", "AutoRootPatchAfterMacOSUpdate"):
+                if global_settings.GlobalEnviromentSettings().read_property(key) is not False:
+                    continue
+                logging.info(f"Turning {key} back on, it can't be turned off on this T2 Mac")
+                if global_settings.GlobalEnviromentSettings().delete_property(key) is not True:
+                    # Retried next launch
+                    logging.error(f"Failed to turn {key} back on")
 
         # Root patching uses the bundled PatcherSupportPkg source, the source choice
         # in Settings > App is gone. Drop the stored choice from older versions.

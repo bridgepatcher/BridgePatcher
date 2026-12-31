@@ -27,6 +27,7 @@ from ..wx_gui import (
     gui_download,
 )
 
+from ..sys_patch.auto_patcher.auto_update import forget_root_patched_os_build
 from ..sys_patch.patchsets import (
     HardwarePatchsetDetection,
     HardwarePatchsetSettings,
@@ -466,6 +467,9 @@ class SysPatchStartFrame(wx.Frame):
             patcher = sys_patch.PatchSysVolume(self.constants.computer.real_model, self.constants, patches)
             self._last_patcher = patcher
             patcher.start_unpatch()
+            # Unsafe to restart: reverted as well, only the cleanup failed
+            if self.constants.root_patcher_succeeded is True or patcher.restart_unsafe:
+                forget_root_patched_os_build()
         except BaseException as e:
             self._internal_error = str(e).strip() or type(e).__name__
             logging.error("An internal error occurred while running the Root Patcher:\n")
