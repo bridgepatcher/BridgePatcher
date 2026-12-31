@@ -443,11 +443,13 @@ class HardwarePatchsetDetection:
         volume is in an unknown state, and patching on top of it would seal that
         state into the new snapshot. Revert first.
 
-        Only the booted volume is asked ('diskutil info /'), and only 'Broken'
-        counts: 'Sealed: No' (authenticated-root disabled, nothing changed yet) is
-        fine. With our own manifest present the seal is always broken, and
-        '_validation_check_repatching_not_possible()' decides instead - otherwise
-        the network-only first stage would block the second one (#285).
+        Only the booted snapshot/volume is asked via utilities.booted_root_seal_state()
+        (so a reverted sealed snapshot is not misread from the underlying live volume's
+        broken seal reported by 'diskutil info -plist /'), and only 'Broken' counts:
+        'Sealed: No' (authenticated-root disabled, nothing changed yet) is fine. With
+        our own manifest present the seal is always broken, and
+        '_validation_check_repatching_not_possible()' decides instead - otherwise the
+        network-only first stage would block the second one (#285).
         """
         # macOS 11.0 introduced sealed system volumes
         if self._xnu_major < os_data.big_sur.value:
@@ -456,13 +458,12 @@ class HardwarePatchsetDetection:
         if read_root_volume_manifest():
             return False
 
-        try:
-            info = plistlib.loads(subprocess.run(["/usr/sbin/diskutil", "info", "-plist", "/"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout)
-        except Exception as e:
-            logging.error(f"Failed to read the seal of the system volume: {e}")
+        seal = utilities.booted_root_seal_state()
+        if seal is None:
+            logging.error("Failed to read the seal of the system volume")
             return False
 
-        if "Broken" in str(info.get("Sealed", "")):
+        if "Broken" in seal:
             logging.error("The system volume's seal is broken without BridgePatcher patches recorded, unpatching is required")
             return True
 
