@@ -142,12 +142,12 @@ function makeThread({ github, context, core }) {
     if (isDiscussion) {
       const q = await github.graphql(`query($owner: String!, $repo: String!, $number: Int!) {
         repository(owner: $owner, name: $repo) { discussion(number: $number) { id
-          comments(last: 100) { nodes { id body author { login } } } } } }`, { owner, repo, number });
+          comments(last: 100) { nodes { id body author { __typename login } } } } } }`, { owner, repo, number });
       discussionId = q.repository.discussion.id;
       // Same shape as REST issue comments, as far as the rules use them
       cache = q.repository.discussion.comments.nodes.map(c => ({
         id: c.id, body: c.body,
-        user: { login: c.author ? c.author.login : '', type: c.author && /\[bot\]$/.test(c.author.login) ? 'Bot' : 'User' },
+        user: { login: c.author ? c.author.login : '', type: c.author && c.author.__typename === 'Bot' ? 'Bot' : 'User' },
       }));
     } else {
       cache = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
