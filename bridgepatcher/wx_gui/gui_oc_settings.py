@@ -1120,7 +1120,7 @@ class OCSettingsFrame(wx.Frame):
 
         if variable == "serial_settings" and value == "Advanced" and self.constants.serial_settings != "Advanced":
             choice = event.GetEventObject()
-            if mdm.is_build_for_this_mac(self.constants) and not gui_support.confirm_serial_change(self.frame_modal):
+            if mdm.is_build_for_this_mac(self.constants) and not gui_support.confirm_serial_change(self.frame_modal, self.constants):
                 if choice:
                     choice.SetStringSelection(self.constants.serial_settings)
                 return
@@ -1132,7 +1132,7 @@ class OCSettingsFrame(wx.Frame):
         dlg = wx.MessageDialog(self.frame_modal, "Please take caution when using serial spoofing. This should only be used on machines that were legally obtained and require reserialization.\n\nNote: new serials are only overlayed through OpenCore and are not permanently installed into ROM.\n\nMisuse of this setting can break power management and other aspects of the OS if the system does not need spoofing\n\nDortania does not condone the use of our software on stolen devices.\n\nAre you certain you want to continue?", "Warning", wx.YES_NO | wx.ICON_WARNING | wx.NO_DEFAULT)
         if dlg.ShowModal() != wx.ID_YES:
             return
-        if mdm.is_build_for_this_mac(self.constants) and not gui_support.confirm_serial_change(self.frame_modal):
+        if mdm.is_build_for_this_mac(self.constants) and not gui_support.confirm_serial_change(self.frame_modal, self.constants):
             return
 
         target_model = self.constants.custom_model or self.constants.computer.real_model

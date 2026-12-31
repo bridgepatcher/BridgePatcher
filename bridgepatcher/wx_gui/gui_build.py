@@ -318,7 +318,7 @@ class BuildFrame(wx.Frame):
         if self.constants.update_stage != gui_support.AutoUpdateStages.INACTIVE:
             # Rebuilding after an update, nobody just chose to change the serial number
             mdm.log_build_warning(self.constants)
-        elif mdm.build_changes_serial(self.constants) and not gui_support.confirm_serial_change(self.frame_modal or self):
+        elif mdm.build_changes_serial(self.constants) and not gui_support.confirm_serial_change(self.frame_modal or self, self.constants):
             self._abort_build_after_gate()
             return
 

@@ -490,6 +490,8 @@ If you plan to create the USB for another machine, please select the "Change Mod
             if app_store_link:
                 logging.warning(f"App Store: {app_store_link}")
 
-        mdm.log_build_warning(self.constants)
+        if not mdm.log_build_warning(self.constants):
+            logging.error("- OpenCore wasn't built")
+            sys.exit(1)
 
         build.BuildOpenCore(self.constants.custom_model or self.constants.computer.real_model, self.constants)

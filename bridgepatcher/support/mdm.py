@@ -9,12 +9,21 @@ from .. import constants
 
 from ..datasets import model_array
 
+# Set by the organization with a configuration profile, see docs/MDM.md
+SERIAL_POLICY_KEY = "AllowSerialNumberSpoofing"
+
 WARNING_TITLE = "This Mac is managed by an organization (MDM)"
 WARNING_TEXT  = (
     "Changing the serial number can break its management and app activations. "
     "It doesn't release the Mac from the organization.\n\n"
     "Only continue if you manage this Mac or have the organization's permission. "
     "Using this to get around MDM is not allowed and can be illegal."
+)
+
+BLOCKED_TITLE = "Not allowed by your organization"
+BLOCKED_TEXT  = (
+    "The organization that manages this Mac doesn't allow BridgePatcher to change its serial number.\n\n"
+    "Please ask your administrator if you need this."
 )
 
 
@@ -53,6 +62,33 @@ def is_enrolled() -> bool:
     return any(status.get(key, "").startswith("yes") for key in ("mdm enrollment", "enrolled via dep"))
 
 
+def serial_policy(global_constants: constants.Constants) -> bool | None:
+    """
+    What the organization decided about spoofed serial numbers
+
+    Only a value forced by a configuration profile counts, not one the user
+    set with 'defaults write'.
+
+    Returns:
+        bool | None: True if allowed, False if blocked, None if it's not configured
+    """
+    try:
+        from CoreFoundation import CFPreferencesAppValueIsForced, CFPreferencesCopyAppValue  # type: ignore # pylint: disable=no-name-in-module
+    except ImportError as error:
+        logging.warning(f"Could not check for settings from the organization: {error}")
+        return None
+
+    domain = global_constants.bundle_identifier
+    if not CFPreferencesAppValueIsForced(SERIAL_POLICY_KEY, domain):
+        return None
+
+    value = CFPreferencesCopyAppValue(SERIAL_POLICY_KEY, domain)
+    if not isinstance(value, bool):
+        logging.warning(f"Ignoring {SERIAL_POLICY_KEY} from a configuration profile, it has to be true or false")
+        return None
+    return value
+
+
 def is_build_for_this_mac(global_constants: constants.Constants) -> bool:
     """
     False when building for another model or validating, this Mac's MDM says nothing about those
@@ -84,11 +120,29 @@ def build_changes_serial(global_constants: constants.Constants) -> bool:
     )
 
 
-def log_build_warning(global_constants: constants.Constants) -> None:
+def log_build_warning(global_constants: constants.Constants) -> bool:
     """
     Only log the warning, for builds where nobody can be asked (automatic updates, command line)
+
+    Returns:
+        bool: False if the organization blocks the serial number this build would use
     """
-    if build_changes_serial(global_constants) and is_enrolled():
-        logging.warning(f"- {WARNING_TITLE}")
-        for line in WARNING_TEXT.split("\n\n"):
-            logging.warning(f"  {line}")
+    if not build_changes_serial(global_constants):
+        return True
+
+    policy = serial_policy(global_constants)
+    if policy is True:
+        logging.info("- Changing the serial number is allowed by the organization")
+        return True
+
+    if policy is False:
+        title, text = BLOCKED_TITLE, BLOCKED_TEXT
+    elif is_enrolled():
+        title, text = WARNING_TITLE, WARNING_TEXT
+    else:
+        return True
+
+    logging.warning(f"- {title}")
+    for line in text.split("\n\n"):
+        logging.warning(f"  {line}")
+    return policy is not False

@@ -1020,15 +1020,30 @@ def wait_for_thread(thread: threading.Thread, sleep_interval=None):
 _serial_change_confirmed = False
 
 
-def confirm_serial_change(parent: wx.Window) -> bool:
+def confirm_serial_change(parent: wx.Window, global_constants: constants.Constants) -> bool:
     """
     Warn if this Mac is enrolled in MDM before its serial number gets spoofed, and
     ask for an administrator password if the user wants to continue
 
+    The organization can allow or block it with a configuration profile instead,
+    see mdm.serial_policy().
+
     Returns:
-        bool: True to go on, False if the user cancelled or isn't an administrator
+        bool: True to go on, False if it's blocked, the user cancelled or isn't an administrator
     """
     global _serial_change_confirmed
+
+    policy = mdm.serial_policy(global_constants)
+    if policy is True:
+        logging.info("Changing the serial number is allowed by the organization")
+        return True
+    if policy is False:
+        logging.warning("Changing the serial number is blocked by the organization")
+        dialog = wx.MessageDialog(parent, mdm.BLOCKED_TEXT, mdm.BLOCKED_TITLE, wx.OK | wx.ICON_WARNING)
+        dialog.ShowModal()
+        dialog.Destroy()
+        return False
+
     if _serial_change_confirmed:
         return True
 
