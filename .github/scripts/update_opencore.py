@@ -50,6 +50,11 @@ The summary also lists what changed in OpenCore, for the PR:
     (SECURITY_KINDS). An advisory states the impact itself. For a commit, its message is
     quoted and the impact is the general one of that kind of bug, marked as such.
   - every commit since the shipped OpenCore.efi was built, and OpenCorePkg's changelog
+  - what wasn't updated and why: files that are already the same as in the release, files
+    of the release BridgePatcher doesn't ship, and what this script leaves alone
+A changelog entry that says it needs newer files from acidanthera/OcBinaryData is also
+reported to a maintainer: they aren't in the release, and OpenCanopy doesn't start if an
+image it requires is missing from payloads/Resources/Resources.zip.
 All of that is text from another repository: it's escaped and never decides what's
 updated. If it can't be read, the update goes on and a maintainer is told.
 
@@ -100,6 +105,7 @@ OPENCORE_DIR = "payloads/OpenCore"
 MANUAL_SCRIPT = f"{OPENCORE_DIR}/Update-OpenCore.command"
 REPO = SOURCES["OpenCorePkg"]["repo"]
 CONFIG_FILE = "payloads/Config/config.plist"
+RESOURCES_FILE = "payloads/Resources/Resources.zip"
 SAMPLE_CONFIGS = ("Docs/SampleCustom.plist", "Docs/Sample.plist")
 MISSING_KEY_RE = re.compile(r"^OCS: Missing key (\S+), context <([^>]*)>")
 # Dictionaries whose keys are device paths, GUIDs and variables, not settings
@@ -116,6 +122,18 @@ RELEASE_BOOT = f"{RELEASE_ROOT}EFI/BOOT/"
 
 # Files without a format of their own that OpenCore's folders contain
 MARKER_FILES = (".contentFlavour", ".contentVisibility")
+
+# What an OpenCore update leaves alone, whatever the release contains: what, why
+NOT_COVERED = [
+    (f"Existing settings in `{CONFIG_FILE}`", "Only new settings are added. Changing the others would change how Macs start."),
+    (f"OpenCanopy's images, labels and fonts (`{RESOURCES_FILE}`)",
+     "They aren't part of the OpenCorePkg release but of acidanthera/OcBinaryData, and no workflow updates them."),
+    ("The other UEFI drivers and the SSDTs (`payloads/Drivers`, `payloads/ACPI`)",
+     "They don't come from the OpenCorePkg release. update-efi-payloads.yml updates them."),
+    ("Kexts (`payloads/Kexts`)", "They have their own releases. update-kexts.yml updates them."),
+    ("`payloads/Tools/CreateVault`", "Its files differ from OpenCorePkg's and belong to the openssl next to them."),
+    ("IA32 builds, documentation and the other utilities in the release", "BridgePatcher doesn't ship them."),
+]
 
 FAT_MAGIC = 0xCAFEBABE
 MACHO_CPU_TYPES = {0x01000007: "x86_64", 0x0100000C: "arm64"}
@@ -207,14 +225,14 @@ def read_release(source: OpenCoreSource, path: str, label: str) -> bytes:
     return data
 
 
-def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[bytes | None, list, list]:
+def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[bytes | None, list, list, list]:
     """
     Build the new OpenCore-<variant>.zip
 
     Returns:
-        (content, changed files, files the release added), content is None if ours is up to date
+        (content, changed files, files that are the same, files the release added), content is None if ours is up to date
     """
-    changed, entries, known = [], [], set()
+    changed, same, entries, known = [], [], [], set()
     with zipfile.ZipFile(ROOT / OPENCORE_DIR / f"OpenCore-{variant}.zip") as ours:
         for info in ours.infolist():
             name = info.filename
@@ -230,15 +248,14 @@ def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[by
                 check_payload(path, data)
             elif PurePosixPath(path).name not in MARKER_FILES:
                 raise UpdateError(f"{path}: unexpected file type")
-            if data != ours.read(info):
-                changed.append(name.removeprefix(BUNDLE_ROOT))
+            (changed if data != ours.read(info) else same).append(name.removeprefix(BUNDLE_ROOT))
             entries.append((name, data, source.zip.getinfo(path).date_time))
 
     added = sorted(name for name in source.zip.namelist()
                    if name.startswith(RELEASE_ROOT) and not name.endswith("/")
                    and name not in known and PurePosixPath(name).name not in unused)
     if not changed:
-        return None, changed, added
+        return None, changed, same, added
 
     # Nothing from the runner (time, user) goes into the zip, so the same release always
     # gives the same file
@@ -255,7 +272,7 @@ def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[by
                 info.external_attr = 0o100644 << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
                 bundle.writestr(info, data, compresslevel=9)
-    return buffer.getvalue(), changed, added
+    return buffer.getvalue(), changed, same, added
 
 
 def config_xml(value, level: int) -> list:
@@ -431,6 +448,10 @@ def describe_changes(source: OpenCoreSource, shipped: str, latest: str, warnings
     advisories = read("security advisories", read_advisories, shipped, latest)
     commits = read("commits", read_commits, latest, since)
     changelog = read("changelog", changelog_entries, source, shipped, latest)
+    warnings += [(f"OpenCorePkg's changelog for {version} says: {code(entry)}. These files aren't in the release and weren't updated. "
+                  f"Check before merging that `{RESOURCES_FILE}` has them: OpenCanopy doesn't start if a required image is missing, and the "
+                  "Mac then shows OpenCore's text boot menu instead.")
+                 for version, entries in changelog or [] for entry in entries if "OcBinaryData" in entry]
     commits, more = commits if commits is not None else (None, False)
 
     def link(sha: str) -> str:
@@ -478,6 +499,34 @@ def describe_changes(source: OpenCoreSource, shipped: str, latest: str, warnings
     return lines
 
 
+def describe_unchanged(source: OpenCoreSource, rows: list, same: dict, unused: set) -> list:
+    """Markdown lines for the PR: what wasn't updated, and why"""
+    lines = ["", "### Not updated, and why", "",
+             f"**Already the same as in OpenCore {source.version}** (compared byte for byte, so there's nothing to update):", ""]
+    unchanged = []
+    for file, names in same.items():
+        if names:
+            shown = ", ".join(f"`{name}`" + (" (`BOOTx64.efi` in the release)" if name.endswith("/boot.efi") else "") for name in names)
+            unchanged.append(f"- In `{file}`: {shown}")
+    unchanged += [f"- `{file}`" for file, changed, _ in rows if not changed and file not in (*same, CONFIG_FILE, CONSTANTS_FILE)]
+    lines += unchanged or ["- nothing, every file changed"]
+
+    settled = {CONFIG_FILE: "it already has every setting this release requires",
+               CONSTANTS_FILE: f"it already says {source.version}, a nightly build has the same version number as its release"}
+    settled = [f"- `{file}`: {settled[file]}" for file, changed, _ in rows if not changed and file in settled]
+    if settled:
+        lines += ["", "**Nothing to change:**", "", *settled]
+
+    # The drivers in payloads/Drivers are listed as unused because they aren't in the OpenCore zips
+    shipped = {PurePosixPath(path).name for path in SOURCES["OpenCorePkg"]["files"]}
+    left_out = sorted({PurePosixPath(name).name for name in source.zip.namelist()
+                       if name.startswith(f"{RELEASE_ROOT}EFI/OC/")} & (unused - shipped))
+    if left_out:
+        lines += ["", f"<details><summary>{len(left_out)} drivers and tools of the release that BridgePatcher doesn't ship</summary>", "",
+                  f"They're listed as unused in {MANUAL_SCRIPT}: " + ", ".join(code(name) for name in left_out), "", "</details>"]
+    return [*lines, "", "**Not part of this update:**", "", *[f"- {what}: {why}" for what, why in NOT_COVERED]]
+
+
 def update_constants(version: str) -> bytes:
     path = ROOT / CONSTANTS_FILE
     content = path.read_bytes().decode("utf-8")
@@ -500,11 +549,11 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
 
     sources = {variant: OpenCoreSource("OpenCorePkg", {"repo": REPO}, latest, variant) for variant in VARIANTS}
     unused = unused_files()
-    rows, new_files, added = [], {}, set()
+    rows, new_files, added, same = [], {}, set(), {}
 
     for variant in VARIANTS:
         file = f"{OPENCORE_DIR}/OpenCore-{variant}.zip"
-        content, changed, extra = update_bundle(sources[variant], variant, unused)
+        content, changed, same[file], extra = update_bundle(sources[variant], variant, unused)
         added.update(extra)
         if content is not None:
             new_files[file] = content
@@ -542,6 +591,8 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
                    (f"OpenCore {latest} requires settings `{CONFIG_FILE}` didn't have: ocvalidate fails without them. They were added "
                    "switched off, unless a warning below says otherwise, so they change nothing until BridgePatcher uses them:"), "",
                    *[f"- {code(name)}: {code(' '.join(line.strip() for line in config_xml(value, 0)))}" for name, value in settings.items()], *changes]
+
+    changes += describe_unchanged(sources["RELEASE"], rows, same, unused)
 
     # Only write once every file was found and checked, so OpenCore is never half updated
     if apply:
