@@ -498,8 +498,7 @@ class StartAutomaticPatching:
 
 
     def _onWebviewNav(self, event):
-        url = event.GetURL()
-        webbrowser.open(url)
+        network_handler.open_web_link(event.GetURL(), "release notes")
 
 
     def _determine_if_versions_match(self):

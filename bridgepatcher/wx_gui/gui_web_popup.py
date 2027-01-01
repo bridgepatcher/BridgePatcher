@@ -24,11 +24,8 @@ from AppKit import (
 from Foundation import NSMakeRect, NSObject
 from WebKit import WKWebView
 
-from ..support import screen_time
+from ..support import chatgpt_navigation, screen_time
 
-
-# Exact hosts, a page can open popups to any address
-SIGN_IN_HOSTS: tuple = ("accounts.google.com",)
 
 POPUP_SIZE: tuple = (500, 650)
 
@@ -39,17 +36,6 @@ EDIT_SHORTCUTS: dict = {
     "v": "paste:",
     "x": "cut:",
 }
-
-
-def is_sign_in_url(url: str) -> bool:
-    """
-    Whether a popup is a login that has to stay inside the app
-    """
-    try:
-        parts = urlsplit(url)
-        return parts.scheme == "https" and parts.hostname in SIGN_IN_HOSTS
-    except ValueError:
-        return False
 
 
 class BridgePatcherPopupWebView(WKWebView):
@@ -68,6 +54,10 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
 
     Everything else (file uploads, JavaScript dialogs) is passed on to the delegate
     wxWidgets installed.
+
+    Don't add webView:decidePolicyForNavigationAction:decisionHandler: here. WebKit never got
+    an answer from the Python version ("Completion handler ... was not called"), so every
+    popup stayed blank. Windows that need a NavigationPolicy have to be a ChatGPTWebView.
     """
 
     # macOS can ask respondsToSelector_ before setup() ran
@@ -96,7 +86,9 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
     def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, web_view, configuration, action, features):
         address = action.request().URL()
         url = str(address.absoluteString()) if address else ""
-        if not is_sign_in_url(url):
+        page = web_view.URL()
+        opener = str(page.absoluteString()) if page else ""
+        if not chatgpt_navigation.is_popup_login_url(url, opener):
             self.open_link(url)
             return None
 

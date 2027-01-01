@@ -270,11 +270,15 @@ def open_web_link(url: str, name: str) -> None:
     """
     Open a link clicked in a wx.html2.WebView in the default browser
 
-    Only plain web links (http, https) are handed to Launch Services, never
+    Only https links are handed to Launch Services, never unencrypted http,
     file: or app URL schemes, since the page may come from the internet.
     name is only used in the log.
     """
-    if urlsplit(url).scheme not in ("http", "https"):
+    try:
+        scheme = urlsplit(url).scheme
+    except ValueError:
+        scheme = ""
+    if scheme != "https":
         logging.warning(f"- Not opening link from the {name}: {url}")
         return
     # /usr/bin/open instead of webbrowser.open(), see gui_install_oc.py
