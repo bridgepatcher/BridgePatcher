@@ -2,9 +2,9 @@ name: Hardware test gate
 
 # Fails while a pull request has the "needs hardware test" label, so a change that
 # still has to be tested on a real Mac can't be merged by accident. Automated
-# updates that can stop a Mac from booting (update-patcher-support-pkg.yml) open
-# their PRs with this label. Test the PR on a Mac, then remove the label: the
-# check runs again and passes.
+# updates that can stop a Mac from booting (update-patcher-support-pkg.yml,
+# update-opencore.yml) open their PRs with this label. Test the PR on a Mac, then
+# remove the label: the check runs again and passes.
 #
 # To block merging, add "Hardware test" as a required status check in the branch
 # protection rule (or ruleset) of main. A required check that hasn't run yet

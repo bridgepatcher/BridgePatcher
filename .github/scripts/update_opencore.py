@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""
+update_opencore.py: Update the shipped OpenCore and everything that has to match it
+
+Takes the latest official release of acidanthera/OpenCorePkg and updates, all together
+or not at all:
+  payloads/OpenCore/OpenCore-RELEASE.zip, OpenCore-DEBUG.zip
+                 OpenCore.efi, boot.efi, OpenRuntime and the other drivers and tools
+  payloads/OpenCore/ocvalidate, macserial, disklabel
+                 and their .linux versions
+  payloads/Drivers/NvmExpressDxe.efi, XhciDxe.efi
+                 (the OpenCorePkg files of update_efi_payloads.py)
+  opencore_version_non_t2 in bridgepatcher/constants.py
+
+Nightly builds: a nightly has the version number of the release it leads up to, so the
+version alone doesn't say whether the shipped OpenCore is a nightly. The files are
+compared byte for byte instead:
+  - same version as the latest release, other files: a nightly, switched to the release
+  - older version than the latest release: updated to the release, nightly or not
+  - newer version than the latest release: a nightly of a version that isn't released
+    yet. It's kept, so an update never downgrades OpenCore, and switched to the release
+    once that is out.
+
+The release zips are only used when their SHA-256 matches the digest GitHub publishes.
+They're read in memory and never extracted or run. Every file passes a format check.
+
+The OpenCore zips keep exactly the files they have now: a shipped file the release no
+longer has stops the update, and a new file in the release is reported unless
+payloads/OpenCore/Update-OpenCore.command lists it as unused.
+
+payloads/Tools/CreateVault isn't updated: its scripts and RsaTool differ from
+OpenCorePkg's and belong to the openssl next to them.
+
+The summary also lists what changed in OpenCore, for the PR:
+  - possible vulnerability fixes and their impact: the security advisories OpenCorePkg
+    published for the new version, and commits whose message describes a security bug
+    (SECURITY_KINDS). An advisory states the impact itself. For a commit, its message is
+    quoted and the impact is the general one of that kind of bug, marked as such.
+  - every commit since the shipped OpenCore.efi was built, and OpenCorePkg's changelog
+All of that is text from another repository: it's escaped and never decides what's
+updated. If it can't be read, the update goes on and a maintainer is told.
+
+Only the Python standard library is used.
+
+  update_opencore.py               update the files in place
+  update_opencore.py --check       only report, exit 1 if something is out of date
+  update_opencore.py --summary F   also write a Markdown summary to F
+
+Set ROOT_DIR to update a checkout other than the one this script is in. Set
+GITHUB_TOKEN (read-only is enough) to raise GitHub's API rate limit.
+"""
+import argparse
+import ast
+import html
+import io
+import os
+import re
+import struct
+import sys
+import urllib.parse
+import zipfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
+
+# Run with python3 -I, which leaves this folder off sys.path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from update_efi_payloads import (
+    CHECK_ERRORS,
+    CONSTANTS_FILE,
+    OPENCORE_VERSION_RE,
+    ROOT,
+    SOURCES,
+    OpenCoreSource,
+    UpdateError,
+    check_payload,
+    github_api,
+    opencore_version,
+    version_tuple,
+)
+
+OPENCORE_DIR = "payloads/OpenCore"
+MANUAL_SCRIPT = f"{OPENCORE_DIR}/Update-OpenCore.command"
+REPO = SOURCES["OpenCorePkg"]["repo"]
+VARIANTS = ("RELEASE", "DEBUG")
+UTILITIES = ("ocvalidate", "macserial", "disklabel")
+
+# Folder in our zips -> folder in the release. The first match wins.
+BUNDLE_ROOT = "OpenCore-Build/"
+CORE_SERVICES = f"{BUNDLE_ROOT}System/Library/CoreServices/"
+RELEASE_ROOT = "X64/"
+RELEASE_BOOT = f"{RELEASE_ROOT}EFI/BOOT/"
+
+# Files without a format of their own that OpenCore's folders contain
+MARKER_FILES = (".contentFlavour", ".contentVisibility")
+
+FAT_MAGIC = 0xCAFEBABE
+MACHO_CPU_TYPES = {0x01000007: "x86_64", 0x0100000C: "arm64"}
+ELF_MACHINE_X64 = 0x3E
+
+# Zip dates have no time zone. The earliest time one can stand for is that many hours
+# before the same time in UTC, so no commit is missed (a few may be listed too many).
+ZIP_DATE_MARGIN = timedelta(hours=14)
+COMMITS_PER_PAGE = 100
+MAX_COMMIT_PAGES = 5
+MAX_LISTED = 100
+
+# Commit messages that describe a security bug: pattern, kind, general impact of that kind.
+# The first match wins. Kept strict: a word like "overflow" alone also matches the HFS+
+# extents overflow file.
+SECURITY_KINDS = [
+    (r"(buffer|heap|stack|pool|memory)[- ]?(overflow|overrun|corruption)|out[- ]of[- ]bounds? (memory )?write|write (past|beyond) the end",
+     "Memory corruption",
+     ("Data OpenCore doesn't check enough, for example a crafted file, disk or NVRAM variable, can overwrite memory. That can "
+     "crash the Mac while it starts or, in the worst case, run an attacker's code before macOS starts.")),
+    (r"use[- ]after[- ]free|double[- ]free|dangling pointer",
+     "Use of freed memory",
+     ("OpenCore keeps using memory it already released. That can crash the Mac while it starts or, in the worst case, run an "
+     "attacker's code before macOS starts.")),
+    (r"out[- ]of[- ]bounds?|over-?read|read (past|beyond) the end|uninitiali[sz]ed (memory|pointer|variable|value)",
+     "Out-of-bounds or uninitialized read",
+     "OpenCore reads memory it shouldn't. That can crash the Mac while it starts, make it use wrong values or expose memory contents."),
+    (r"(integer|arithmetic|size|length|offset|multiplication|addition)[- ](overflow|underflow|wrap-?around)",
+     "Integer overflow",
+     ("A size or offset can wrap around, so later checks pass although they shouldn't. That can crash the Mac while it starts or "
+     "lead to memory corruption.")),
+    ((r"(bypass\w*|re-?enabl\w*|unsigned|forged?|skip\w*|missing|restor\w*)[^.]{0,60}(secure ?boot|signature|vault|verification)"
+     r"|(secure ?boot|signature|vault|verification)[^.]{0,60}(bypass|disabled|skipped|not (checked|verified|enforced|restored))"),
+     "Secure Boot or signature check",
+     "A check that should only let trusted files start may not run or can be bypassed, so a changed file could be started."),
+    (r"\bCVE-\d{4}-\d+|vulnerabilit|\bexploit|security (fix|issue|bug|hole|flaw)|arbitrary code|privilege escalation",
+     "Security fix",
+     "The commit says it's about security, but not what kind of bug it is. Read the commit for the impact."),
+]
+
+
+def release_path(name: str) -> str:
+    """Path in the release zip of a file in OpenCore-RELEASE.zip or OpenCore-DEBUG.zip"""
+    if name == f"{CORE_SERVICES}boot.efi":
+        return f"{RELEASE_BOOT}BOOTx64.efi"
+    if name.startswith(CORE_SERVICES):
+        return RELEASE_BOOT + name.removeprefix(CORE_SERVICES)
+    if name.startswith(f"{BUNDLE_ROOT}EFI/"):
+        return RELEASE_ROOT + name.removeprefix(BUNDLE_ROOT)
+    raise UpdateError(f"don't know where {name} comes from")
+
+
+def is_finder_metadata(name: str) -> bool:
+    return name.startswith("__MACOSX/") or PurePosixPath(name).name == ".DS_Store"
+
+
+def unused_files() -> set:
+    """UNUSED_DRIVERS and UNUSED_TOOLS of Update-OpenCore.command, read without running it"""
+    found = {}
+    for node in ast.parse((ROOT / MANUAL_SCRIPT).read_text(encoding="utf-8")).body:
+        if (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in ("UNUSED_DRIVERS", "UNUSED_TOOLS")):
+            found[node.targets[0].id] = ast.literal_eval(node.value)
+    if len(found) != 2:
+        raise UpdateError(f"Can't find UNUSED_DRIVERS and UNUSED_TOOLS in {MANUAL_SCRIPT}")
+    return {name for names in found.values() for name in names}
+
+
+def check_utility(name: str, data: bytes) -> None:
+    """Refuse a tool that isn't built for every CPU ours runs on"""
+    if name.endswith(".linux"):
+        if len(data) < 20 or data[:5] != b"\x7fELF\x02" or struct.unpack_from("<H", data, 18)[0] != ELF_MACHINE_X64:
+            raise UpdateError(f"{name}: not an x86_64 Linux program")
+        return
+    archs = set()
+    if len(data) >= 8 and struct.unpack_from(">I", data)[0] == FAT_MAGIC:
+        # Each fat_arch entry is 20 bytes and starts with the CPU type
+        count = struct.unpack_from(">I", data, 4)[0]
+        if 8 + count * 20 <= len(data):
+            archs = {MACHO_CPU_TYPES.get(struct.unpack_from(">I", data, 8 + i * 20)[0]) for i in range(count)}
+    if not archs >= {"x86_64", "arm64"}:
+        raise UpdateError(f"{name}: not a universal (x86_64 and arm64) macOS program")
+
+
+def read_release(source: OpenCoreSource, path: str, label: str) -> bytes:
+    data = source.read(path)
+    if data is None:
+        raise UpdateError(f"the release no longer has {path} (source of {label}). Check whether it was moved or dropped.")
+    return data
+
+
+def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[bytes | None, list, list]:
+    """
+    Build the new OpenCore-<variant>.zip
+
+    Returns:
+        (content, changed files, files the release added), content is None if ours is up to date
+    """
+    changed, entries, known = [], [], set()
+    with zipfile.ZipFile(ROOT / OPENCORE_DIR / f"OpenCore-{variant}.zip") as ours:
+        for info in ours.infolist():
+            name = info.filename
+            if is_finder_metadata(name):
+                continue
+            if info.is_dir():
+                entries.append((name, None, None))
+                continue
+            path = release_path(name)
+            known.add(path)
+            data = read_release(source, path, name)
+            if path.endswith(".efi"):
+                check_payload(path, data)
+            elif PurePosixPath(path).name not in MARKER_FILES:
+                raise UpdateError(f"{path}: unexpected file type")
+            if data != ours.read(info):
+                changed.append(name.removeprefix(BUNDLE_ROOT))
+            entries.append((name, data, source.zip.getinfo(path).date_time))
+
+    added = sorted(name for name in source.zip.namelist()
+                   if name.startswith(RELEASE_ROOT) and not name.endswith("/")
+                   and name not in known and PurePosixPath(name).name not in unused)
+    if not changed:
+        return None, changed, added
+
+    # Nothing from the runner (time, user) goes into the zip, so the same release always
+    # gives the same file
+    newest = max(date for _, _, date in entries if date)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        for name, data, date in entries:
+            info = zipfile.ZipInfo(name, date or newest)
+            info.create_system = 3  # Unix, for the permissions
+            if data is None:
+                info.external_attr = (0o40755 << 16) | 0x10
+                bundle.writestr(info, b"")
+            else:
+                info.external_attr = 0o100644 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                bundle.writestr(info, data, compresslevel=9)
+    return buffer.getvalue(), changed, added
+
+
+def clean(text: str, limit: int) -> str:
+    """One line of text from another repository, safe to show in our PR (no markup, mentions or issue links)"""
+    text = " ".join(str(text or "").split())
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "…"
+    text = re.sub(r"([\\`*_\[\]|~])", r"\\\1", html.escape(text, quote=False))
+    # A zero-width space keeps GitHub from notifying people and linking our own issues,
+    # redirect.github.com from adding a reference to the linked pull request
+    text = re.sub(r"([@#])(?=\w)", "\\1\u200b", text)
+    return re.sub(r"(?<![\w.])(www\.)?github\.com/", "redirect.github.com/", text)
+
+
+def read_commits(latest: str, since: str) -> tuple[list, bool]:
+    """Commits of the release since a date, newest first, and whether there are more than were read"""
+    commits = []
+    for page in range(1, MAX_COMMIT_PAGES + 1):
+        query = urllib.parse.urlencode({"sha": latest, "since": since, "per_page": COMMITS_PER_PAGE, "page": page})
+        found = github_api(f"repos/{REPO}/commits?{query}")
+        commits += [(c["sha"], *(c["commit"]["message"].strip() + "\n").split("\n", 1)) for c in found]
+        if len(found) < COMMITS_PER_PAGE:
+            return commits, False
+    return commits, True
+
+
+def read_advisories(shipped: str, latest: str) -> list:
+    """Published security advisories fixed after the shipped version (or in it, if that is a nightly of the release)"""
+    low, high = version_tuple(shipped), version_tuple(latest)
+    found = []
+    for advisory in github_api(f"repos/{REPO}/security-advisories?state=published&per_page=100"):
+        patched = [version_tuple(v) for entry in advisory.get("vulnerabilities") or []
+                   for v in re.findall(r"\d+\.\d+\.\d+", entry.get("patched_versions") or "")]
+        if any(low < v <= high or low == v == high for v in patched):
+            found.append(advisory)
+    return found
+
+
+def changelog_entries(source: OpenCoreSource, shipped: str, latest: str) -> list:
+    """(version, entries) of the versions after the shipped one in the release's own changelog"""
+    sections = re.split(r"^#### v(\d+\.\d+\.\d+)[ \t]*$", read_release(source, "Docs/Changelog.md", "the changelog").decode("utf-8"), flags=re.MULTILINE)
+    low, high = version_tuple(shipped), version_tuple(latest)
+    return [(version, re.findall(r"^- (.+)$", text, flags=re.MULTILINE))
+            for version, text in zip(sections[1::2], sections[2::2])
+            if low < version_tuple(version) <= high or low == version_tuple(version) == high]
+
+
+def describe_changes(source: OpenCoreSource, shipped: str, latest: str, warnings: list) -> list:
+    """Markdown lines for the PR: vulnerability fixes with their impact, commits and changelog"""
+    with zipfile.ZipFile(ROOT / OPENCORE_DIR / "OpenCore-RELEASE.zip") as ours:
+        built = datetime(*ours.getinfo(f"{BUNDLE_ROOT}EFI/OC/OpenCore.efi").date_time, tzinfo=UTC)
+    since = (built - ZIP_DATE_MARGIN).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def read(what, function, *args):
+        try:
+            return function(*args)
+        except CHECK_ERRORS as e:
+            warnings.append(f"The {what} of OpenCore {latest} couldn't be read, so the list of changes is incomplete: {clean(e, 300)}")
+            return None
+
+    advisories = read("security advisories", read_advisories, shipped, latest)
+    commits = read("commits", read_commits, latest, since)
+    changelog = read("changelog", changelog_entries, source, shipped, latest)
+    commits, more = commits if commits is not None else (None, False)
+
+    def link(sha: str) -> str:
+        return f"[`{sha[:8]}`](https://github.com/{REPO}/commit/{sha})"
+
+    security = []
+    for advisory in (advisories or [])[:MAX_LISTED]:
+        ids = " / ".join(clean(i, 30) for i in (advisory.get("ghsa_id"), advisory.get("cve_id")) if i)
+        security += [f"- **{clean(advisory.get('summary'), 200)}** ({ids}, severity: {clean(advisory.get('severity') or 'not stated', 20)})",
+                     f"  - **Impact (from OpenCorePkg's advisory):** {clean(advisory.get('description') or 'not stated', 1500)}"]
+    for sha, subject, body in commits or []:
+        for pattern, kind, impact in SECURITY_KINDS:
+            if re.search(pattern, " ".join(f"{subject} {body}".split()), flags=re.IGNORECASE):
+                security += [f"- **{kind}:** {clean(subject, 200)} ({link(sha)})"]
+                if body.strip():
+                    security += [f"  - **What the commit says:** {clean(body, 600)}"]
+                security += [f"  - **Impact (general for this kind of bug, not confirmed by OpenCorePkg):** {impact}"]
+                break
+
+    lines = ["", "### Vulnerability fixes", ""]
+    if security:
+        lines += [("Found in OpenCorePkg's security advisories and by searching its commit messages, so check them before you call them a "
+                  "vulnerability in the changelog."), "", *security[:MAX_LISTED]]
+    elif advisories is None or commits is None:
+        lines.append("None found, but not everything could be read (see the warnings).")
+    else:
+        lines.append("None found: OpenCorePkg published no security advisory for this update, and no commit message describes a security bug. "
+                     "A fix that doesn't mention security isn't recognized.")
+
+    if commits is not None:
+        # Commits that only update the changelog say nothing about OpenCore
+        shown = [(sha, subject) for sha, subject, _ in commits if not re.search(r"\bchangelog\b", subject, flags=re.IGNORECASE)]
+        lines += ["", "### Changes in OpenCore", "",
+                  f"Every commit in {latest} since the shipped OpenCore was built ({built:%Y-%m-%d}, the oldest ones may already be in it):", ""]
+        lines += [f"- {clean(subject, 200)} ({link(sha)})" for sha, subject in shown[:MAX_LISTED]] or ["- none"]
+        if more or len(shown) > MAX_LISTED:
+            lines.append(f"- … and more, see the [full list](https://github.com/{REPO}/commits/{latest})")
+    if changelog:
+        lines += ["", "<details><summary>OpenCorePkg's changelog</summary>"]
+        if shipped == latest:
+            lines += ["", "The whole version: the nightly build already had part of it."]
+        for version, entries in changelog:
+            lines += ["", f"**{version}**", ""] + [f"- {clean(entry, 250)}" for entry in entries[:MAX_LISTED]]
+        lines += ["", "</details>"]
+    return lines
+
+
+def update_constants(version: str) -> bytes:
+    path = ROOT / CONSTANTS_FILE
+    content = path.read_bytes().decode("utf-8")
+    matches = list(OPENCORE_VERSION_RE.finditer(content))
+    if len(matches) != 1:
+        raise UpdateError(f"Expected one opencore_version_non_t2 in {CONSTANTS_FILE}, found {len(matches)}")
+    start, end = matches[0].span(1)
+    return (content[:start] + version + content[end:]).encode("utf-8")
+
+
+def update(apply: bool) -> tuple[list, list, list, str, list]:
+    """Returns (rows, warnings, notes, headline, Markdown lines with the changes in OpenCore). rows: (file, status, what changed)."""
+    shipped = opencore_version()
+    latest = github_api(f"repos/{REPO}/releases/latest")["tag_name"]
+    if version_tuple(shipped) > version_tuple(latest):
+        return [], [], [
+            (f"BridgePatcher ships a nightly build of OpenCore {shipped}, which {REPO} hasn't released yet "
+            f"(latest release: {latest}). It's kept, and switched to the official {shipped} once that is out.")
+        ], f"OpenCore {shipped} (nightly) is newer than the latest release.", []
+
+    sources = {variant: OpenCoreSource("OpenCorePkg", {"repo": REPO}, latest, variant) for variant in VARIANTS}
+    unused = unused_files()
+    rows, new_files, added = [], {}, set()
+
+    for variant in VARIANTS:
+        file = f"{OPENCORE_DIR}/OpenCore-{variant}.zip"
+        content, changed, extra = update_bundle(sources[variant], variant, unused)
+        added.update(extra)
+        if content is not None:
+            new_files[file] = content
+        rows.append((file, content is not None, ", ".join(f"`{name}`" for name in changed)))
+
+    singles = [(f"{OPENCORE_DIR}/{tool}{suffix}", f"Utilities/{tool}/{tool}{suffix}", check_utility)
+               for tool in UTILITIES for suffix in ("", ".linux")]
+    singles += [(local, remote, check_payload) for local, remote in SOURCES["OpenCorePkg"]["files"].items()]
+    for local, remote, check in singles:
+        path = ROOT / local
+        if not path.is_file() or path.is_symlink():
+            raise UpdateError(f"{local} is missing or not a regular file")
+        data = read_release(sources["RELEASE"], remote, local)
+        check(remote, data)
+        if data != path.read_bytes():
+            new_files[local] = data
+        rows.append((local, local in new_files, ""))
+
+    if shipped != latest:
+        new_files[CONSTANTS_FILE] = update_constants(latest)
+    rows.append((CONSTANTS_FILE, shipped != latest, f"{shipped} → {latest}" if shipped != latest else ""))
+
+    warnings = [f"OpenCore {latest} has `{name}`, which BridgePatcher doesn't ship. Add it to the OpenCore zips, "
+                f"or to the unused files in {MANUAL_SCRIPT}." for name in sorted(added)]
+    # Before writing: it reads when the shipped OpenCore was built
+    changes = describe_changes(sources["RELEASE"], shipped, latest, warnings) if new_files else []
+
+    # Only write once every file was found and checked, so OpenCore is never half updated
+    if apply:
+        for local, data in new_files.items():
+            (ROOT / local).write_bytes(data)
+
+    release = sources["RELEASE"].ref_label
+    if not new_files:
+        headline = f"OpenCore {release} is up to date."
+    elif shipped != latest:
+        headline = f"Updates OpenCore {shipped} to the official release {release}."
+    elif any(OPENCORE_DIR in local for local in new_files):
+        headline = f"Switches OpenCore {shipped} from a nightly build to the official release {release}."
+    else:
+        headline = f"Updates the drivers that belong to OpenCore {release}."
+    return rows, warnings, [], headline, changes
+
+
+def write_summary(path: str, rows: list, warnings: list, notes: list, headline: str, changes: list, apply: bool) -> None:
+    outdated = "⬆️ updated" if apply else "⬆️ out of date"
+    lines = ["## OpenCore update", "", headline]
+    if rows:
+        lines += ["", "| File | Status | Changed |", "|---|---|---|"]
+        lines += [f"| {file} | {outdated if changed else '✅ up to date'} | {detail} |" for file, changed, detail in rows]
+    lines += changes
+    # Plain lines, not a quote block: the workflow reports every "> " line as a warning
+    if notes:
+        lines.append("")
+        lines += [f"ℹ️ {note}" for note in notes]
+    if warnings:
+        lines += ["", "> [!WARNING]", "> Needs a maintainer:", ">"]
+        lines += [f"> {warning}" for warning in warnings]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Update the shipped OpenCore from the latest OpenCorePkg release.")
+    parser.add_argument("--check", action="store_true", help="only report, exit 1 if something is out of date")
+    parser.add_argument("--summary", help="write a Markdown summary to this file")
+    args = parser.parse_args()
+
+    try:
+        rows, warnings, notes, headline, changes = update(apply=not args.check)
+    except CHECK_ERRORS as e:
+        print(f"::error::OpenCore couldn't be updated, nothing was changed: {e}")
+        return 2
+
+    print(headline)
+    for file, changed, detail in rows:
+        print(f"{'out of date' if changed else 'up to date':<12} {file} {detail}".rstrip())
+    for note in notes:
+        print(f"NOTE: {note}")
+    for warning in warnings:
+        print(f"WARNING: {warning}")
+    if args.summary:
+        write_summary(args.summary, rows, warnings, notes, headline, changes, apply=not args.check)
+    return 1 if args.check and any(changed for _, changed, _ in rows) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
