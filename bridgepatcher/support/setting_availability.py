@@ -38,7 +38,7 @@ def available_oc_settings(global_constants: constants.Constants) -> dict:
     # Sandy Bridge and older do not natively support XHCI and NVMe booting
     needs_boot_drivers = not properties.host_has_cpu_gen(cpu_data.CPUGen.ivy_bridge)
 
-    # The Graphics Override and FeatureUnlock menus store more than one variable each
+    # The Graphics Override menu stores more than one variable
     graphics_override = target in SOCKETED_IMAC_MODELS
 
     return {
@@ -54,8 +54,6 @@ def available_oc_settings(global_constants: constants.Constants) -> dict:
         "allow_nvme_fixing":           properties.host_has_3rd_party_nvme(),
         "allow_3rd_party_drives":      bool(global_constants.custom_model) or computer.third_party_sata_ssd is not False,
         "software_demux":              target in ["MacBookPro8,2", "MacBookPro8,3"],
-        "fu_status":                   not target_is_t2_mac,
-        "fu_arguments":                not target_is_t2_mac,
         "amd_gop_injection":           target in SOCKETED_GPU_MODELS,
         "nvidia_kepler_gop_injection": target in SOCKETED_GPU_MODELS,
         "imac_vendor":                 graphics_override,

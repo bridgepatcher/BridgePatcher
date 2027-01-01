@@ -4183,13 +4183,13 @@
         "de": "FeatureUnlock und mediaanalysisd"
       },
       "en": [
-        "- **FeatureUnlock** turns on features that Apple blocks on older Macs, such as Sidecar and AirPlay to Mac. You find it under **OpenCore → Advanced**. If your Mac isn't stable, turn it off. It doesn't work on T2 Macs.",
+        "- **FeatureUnlock** turns on features that Apple blocks on older Macs, such as Sidecar and AirPlay to Mac. You find it under **OpenCore → Advanced**. If your Mac isn't stable, turn it off. On T2 Macs, it only adds AirPlay to Mac on the Mac mini 2018.",
         "- **mediaanalysisd** looks for faces and text in your photos. On some older graphics chips it can make the Mac crash, so you can turn it off under **OpenCore → Extras**.",
         "",
         "Click **Install OpenCore** and restart after changing them."
       ],
       "de": [
-        "- **FeatureUnlock** schaltet Funktionen frei, die Apple auf älteren Macs sperrt, zum Beispiel Sidecar und AirPlay zum Mac. Du findest es unter **OpenCore → Advanced**. Falls dein Mac nicht stabil läuft, schalte es aus. Auf T2-Macs geht es nicht.",
+        "- **FeatureUnlock** schaltet Funktionen frei, die Apple auf älteren Macs sperrt, zum Beispiel Sidecar und AirPlay zum Mac. Du findest es unter **OpenCore → Advanced**. Falls dein Mac nicht stabil läuft, schalte es aus. Auf T2-Macs bringt es nur AirPlay zum Mac auf dem Mac mini 2018.",
         "- **mediaanalysisd** sucht nach Gesichtern und Text in deinen Fotos. Bei manchen älteren Grafikchips kann der Mac dadurch abstürzen. Du kannst es unter **OpenCore → Extras** ausschalten.",
         "",
         "Klicke nach einer Änderung auf **Install OpenCore** und starte neu."
