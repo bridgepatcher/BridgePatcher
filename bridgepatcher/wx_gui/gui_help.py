@@ -9,7 +9,6 @@ import webbrowser
 from urllib.parse import urlparse
 
 from .. import constants
-from ..datasets import os_data
 from ..wx_gui import gui_support
 
 logger = logging.getLogger(__name__)
@@ -112,7 +111,7 @@ class HelpFrame(wx.Frame):
     # Safety net against typos, URL shorteners or links that later come from
     # less trusted sources (config files, update manifests). Not a defence
     # against someone who can edit the source itself.
-    ALLOWED_HOSTS = {"github.com", "bridgepatcher.github.io", "www.reddit.com", "chatgpt.com"}
+    ALLOWED_HOSTS = {"github.com", "bridgepatcher.github.io", "www.reddit.com"}
 
     def _open_link(self, url: str) -> None:
         parsed = urlparse(url)
@@ -123,13 +122,4 @@ class HelpFrame(wx.Frame):
 
     # es gab zu viel Platz frei (16 Symbole frei statt 8)
     def on_chatgpt_help(self, event: wx.Event):
-        if self.constants.detected_os >= os_data.os_data.big_sur:
-            logging.info("- Launching ChatGPT (wx.html2 WebView)")
-            window = gui_support.ChatGPTWebView(self.parent_frame, size=(500, 850))
-            window.Show()
-        elif self.constants.detected_os < os_data.os_data.big_sur: # behebt eine Sicherheitslücke, die erlaubt Angreifern, Legacy-Fallback durch falsches Wert durchzuführen
-            logging.info("- Launching ChatGPT (default web browser, host predates Big Sur)")
-            logging.info("macOS Catalina, Mojave and High Sierra can't load ChatGPT in Safari and WebKit because they're too old.")
-            self._open_link(self.constants.chatgpt_link)
-        else:
-            logging.error("Failed to detect which macOS version is currently running.")
+        gui_support.open_chatgpt(self.parent_frame, self.constants, size=(500, 850))

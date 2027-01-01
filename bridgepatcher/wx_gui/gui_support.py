@@ -31,7 +31,7 @@ from ..datasets import (
     smbios_data,
 )
 
-from ..support import mdm, utilities, network_handler, reroute_payloads
+from ..support import mdm, utilities, network_handler, reroute_payloads, screen_time
 
 
 def update_dock_icon(global_constants: constants.Constants) -> None:
@@ -92,9 +92,15 @@ class ChatGPTWebView(wx.Frame):
     a VM's virtual display in particular - which otherwise makes the
     window look like it's swallowing the whole screen with no visible
     margin and nothing else reachable behind it.
+
+    Screen Time's website limits are applied, so a child can't use ChatGPT here although a
+    parent blocked it in Safari. Nothing is loaded before load() is called.
     """
     def __init__(self, parent: wx.Frame, title: str = "ChatGPT", url: str = "https://chatgpt.com", size: tuple = (1000, 700)) -> None:
         super().__init__(parent, title=title, size=size)
+
+        self.url = url
+        self.website_limits = None
 
         display_index = wx.Display.GetFromWindow(self)
         if display_index == wx.NOT_FOUND:
@@ -116,12 +122,30 @@ class ChatGPTWebView(wx.Frame):
         # hands to wx as a new window request. Without a handler wx drops it and
         # clicking the link does nothing
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self.on_new_window)
+        self.browser.Bind(wx.html2.EVT_WEBVIEW_NAVIGATED, self.on_navigated)
         self.popup_delegate = self._install_popup_delegate()
-        self.browser.LoadURL(url)
 
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
         self.Centre()
+
+    def load(self) -> bool:
+        """
+        Load ChatGPT, returns False if Screen Time's website limits can't be applied
+        """
+        try:
+            from . import gui_web_popup
+            self.website_limits = screen_time.WebsiteLimits(gui_web_popup.native_web_view(self.browser), self.url)
+        except Exception:
+            logging.exception("Failed to apply Screen Time's website limits, not opening ChatGPT in the app")
+            return False
+        self.browser.LoadURL(self.url)
+        return True
+
+    def on_navigated(self, event: wx.html2.WebViewEvent) -> None:
+        if self.website_limits:
+            self.website_limits.update()
+        event.Skip()
 
     def _install_popup_delegate(self):
         """
@@ -146,6 +170,10 @@ class ChatGPTWebView(wx.Frame):
         self.open_link(event.GetURL())
 
     def on_destroy(self, event: wx.Event) -> None:
+        # Also called for child windows, whose events propagate up to this one
+        if self.website_limits:
+            self.website_limits.remove()
+            self.website_limits = None
         # Sign-in windows are not wx windows, so wx doesn't close them with this one
         if self.popup_delegate:
             self.popup_delegate.close_windows()
@@ -153,6 +181,26 @@ class ChatGPTWebView(wx.Frame):
 
     def on_close(self, event: wx.Event) -> None:
         self.Destroy()
+
+
+def open_chatgpt(parent: wx.Frame, global_constants: constants.Constants, **kwargs) -> None:
+    """
+    Open ChatGPT for the "Ask ChatGPT" buttons, always use this instead of ChatGPTWebView
+
+    kwargs: Passed on to ChatGPTWebView
+    """
+    if global_constants.detected_os < os_data.os_data.big_sur:
+        logging.info("macOS Catalina, Mojave and High Sierra can't load ChatGPT in Safari and WebKit because they're too old.")
+    else:
+        logging.info("- Launching ChatGPT (wx.html2 WebView)")
+        window = ChatGPTWebView(parent, url=global_constants.chatgpt_link, **kwargs)
+        if window.load():
+            window.Show()
+            return
+        window.Destroy()
+
+    logging.info("- Launching ChatGPT (default web browser)")
+    network_handler.open_web_link(global_constants.chatgpt_link, "Ask ChatGPT button")
 
 
 def get_font_face():
