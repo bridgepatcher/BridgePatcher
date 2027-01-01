@@ -8,6 +8,8 @@ name: Update venv packages
 #     with only wheels for macOS 10.13 x86_64 and with only wheels for macOS 11.0 arm64
 #     (universal2 and pure Python wheels count for both), until both agree on every
 #     version, and upgrades what resolved to a newer version. It never downgrades.
+#   - leaves out dependencies BridgePatcher doesn't use, e.g. wxPython's numpy
+#     (UNUSED_DEPENDENCIES in ci_tooling/build_modules/universal2.py)
 #   - installs a package from its universal2 (10.13 or older) or pure Python wheel, or
 #     merges its separate x86_64 and arm64 wheels (wxPython since 4.2.3) into a
 #     universal2 wheel with delocate-merge

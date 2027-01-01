@@ -23,7 +23,7 @@ the app. Used by .github/workflows/update-python.yml:
                                 10.13 and an arm64 slice for macOS 11.0 (update_venv_packages.py)
           stdlib:<module>       every extension module in lib-dynload imports
           package:<module>      every top-level module of the venv's packages imports
-          pip:check             `pip check` passes
+          pip:check             `pip check` passes (UNUSED_DEPENDENCIES of universal2.py may be missing)
           project:<module>      every module of bridgepatcher and ci_tooling/build_modules imports
           compile:<file>        every project source compiles, warnings counted as errors
         With --app (BridgePatcher.app built by Build-Project.command with this Python):
@@ -272,8 +272,11 @@ def check_compile(results: dict) -> None:
 
 
 def check_pip(results: dict) -> None:
+    from update_venv_packages import pip_check_problems
+
     result = subprocess.run([sys.executable, "-m", "pip", "check"], capture_output=True, text=True, timeout=300, check=False)
-    results["pip:check"] = {"ok": result.returncode == 0, "detail": (result.stdout + result.stderr).strip()}
+    ok = result.returncode == 0 or (bool(result.stdout.strip()) and not pip_check_problems(result.stdout))
+    results["pip:check"] = {"ok": ok, "detail": (result.stdout + result.stderr).strip()}
 
 
 def check_app(results: dict, app: Path, expected: str) -> None:
