@@ -97,7 +97,7 @@ Noteworthy features of BridgePatcher:
 * System Integrity Protection, FileVault 2, .im4m Secure Boot and Vaulting
 * Support for T2 Macs
 * Recovery OS, Safe Mode and Single-user Mode booting on non-native OSes
-* Unlocks features such as Sidecar and AirPlay to Mac on older Macs (FeatureUnlock is not compatible with T2 Macs)
+* Unlocks features such as Sidecar and AirPlay to Mac on older Macs (on T2 Macs, FeatureUnlock only adds AirPlay to Mac on the Mac mini 2018)
 * Enables enhanced SATA and NVMe power management on non-Apple storage devices
 * Zero firmware patching required (ie. APFS ROM patching)
 * Graphics acceleration for both Metal and non-Metal GPUs

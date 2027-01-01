@@ -51,19 +51,20 @@ class TestStoredSettingsThatAreGreyedOut(unittest.TestCase):
 
     def test_ignored_where_greyed_out(self):
         c = self._launch("Macmini8,1", {
-            "fu_status": True, "fu_arguments": " -disable_sidecar_mac", "firewire_boot": True, "xhci_boot": True,
+            "firewire_boot": True, "xhci_boot": True,
             "amd_gop_injection": True, "imac_vendor": "AMD", "imac_model": "Polaris", "metal_build": True,
             "set_alc_usage": False,
         }, t2_chip=True)
-        for variable in ("fu_status", "firewire_boot", "xhci_boot", "amd_gop_injection", "metal_build"):
+        for variable in ("firewire_boot", "xhci_boot", "amd_gop_injection", "metal_build"):
             self.assertIs(getattr(c, variable), False, variable)
-        self.assertIsNone(c.fu_arguments)
         self.assertEqual((c.imac_vendor, c.imac_model), ("None", ""))
         self.assertIs(c.set_alc_usage, True)
 
     def test_kept_where_available(self):
         c = self._launch("Macmini8,1", {"disable_internal_ssd": True, "verbose_debug": True, "allow_oc_everywhere": True}, t2_chip=True)
         self.assertTrue(c.disable_internal_ssd and c.verbose_debug and c.allow_oc_everywhere)
+        c = self._launch("Macmini8,1", {"fu_status": True, "fu_arguments": " -disable_sidecar_mac"}, t2_chip=True)
+        self.assertEqual((c.fu_status, c.fu_arguments), (True, " -disable_sidecar_mac"))
         c = self._launch("iMac12,2", {
             "fu_status": True, "firewire_boot": True, "xhci_boot": True, "nvme_boot": True,
             "amd_gop_injection": True, "imac_vendor": "AMD", "imac_model": "Polaris", "metal_build": True,

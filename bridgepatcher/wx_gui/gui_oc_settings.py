@@ -695,9 +695,9 @@ class OCSettingsFrame(wx.Frame):
                         "Off by default. Can crash Control",
                         "Center (missing menu bar items) or",
                         "cause memory instability.",
-                        "Not compatible with T2 Macs.",
+                        "On T2 Macs, it only adds AirPlay to",
+                        "Mac on the Mac mini 2018.",
                     ],
-                    "condition": available["fu_status"],
                 },
                 "Populate FeatureUnlock Override": {
                     "type": "populate",
@@ -900,13 +900,6 @@ class OCSettingsFrame(wx.Frame):
             if isinstance(child, wx.Choice):
                 gpu_combo_box = child
                 break
-
-        if (self.constants.custom_model or self.constants.computer.real_model) in model_array.T2Macs:
-            # Never injected on T2 Macs. Only the display changes, the saved setting is kept
-            # for builds targeting other models.
-            gpu_combo_box.SetStringSelection("Disabled")
-            gpu_combo_box.Disable()
-            return
 
         gpu_combo_box.Bind(wx.EVT_CHOICE, self.fu_selection_click)
         if self.constants.fu_status is False:

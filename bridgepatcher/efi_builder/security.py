@@ -178,8 +178,8 @@ class BuildSecurity:
                 # MetalPluginClassName and MetalStatisticsName in WhateverGreen).
 
                 # 3./4. Removed boot-args (no effect on T2 Macs):
-                #  - -disable_sidecar_mac: FeatureUnlock arg, but FeatureUnlock is only injected
-                #    for models with Max OS Supported < Sonoma, i.e. never on a T2 Mac.
+                #  - -disable_sidecar_mac: FeatureUnlock arg, misc.py adds it if FeatureUnlock
+                #    is set to "Partial".
                 #  - -disable_media_analysis: not read by FeatureUnlock or the kernel.
                 #  - igfxonln=1: WhateverGreen override omitted on authentic-SMBIOS T2 builds.
                 #  - forceRenderStandby=0, nvme_shutdown_timestamp=0, ipc_control_port_options=0:

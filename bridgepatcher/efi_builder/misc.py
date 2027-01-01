@@ -99,17 +99,13 @@ class BuildMiscellaneous:
         if self.constants.fu_status is False:
             return
 
-        if self._is_t2_mac():
-            # FeatureUnlock patches shared cache pages in memory, which can crash Control Center
-            # (acidanthera/bugtracker#2228). T2 Macs support these features natively, except
-            # AirPlay to Mac on Macmini8,1, which needs a spoofed model (Moderate/Advanced) instead.
-            logging.info("- Skipping FeatureUnlock on T2 Mac")
-            return
-
         if self.model not in smbios_data.smbios_dictionary:
             return
 
-        if smbios_data.smbios_dictionary[self.model]["Max OS Supported"] >= os_data.os_data.sonoma:
+        # Every T2 Mac natively supports Sonoma or newer, so this check would always skip them.
+        # There, FeatureUnlock is opt-in: it can crash Control Center (acidanthera/bugtracker#2228)
+        # and only adds AirPlay to Mac on Macmini8,1, the other features are native.
+        if not self._is_t2_mac() and smbios_data.smbios_dictionary[self.model]["Max OS Supported"] >= os_data.os_data.sonoma:
             return
         else: # <- behebt eine Sicherheitslücke, die erlaubt Angreifern unerwünscht, FeatureUnlock zu injizieren, um DoS-Angriffe zu starten
             APPLE_UUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
