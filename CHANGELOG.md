@@ -1,4 +1,17 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2037000 - 4.0.0 beta 37
+This release fixes a vulnerability that let children get around Screen Time's website limits with the "Ask ChatGPT" window, and lets you turn on FeatureUnlock on T2 Macs again.
+
+**If you have a T2 Mac and turned on FeatureUnlock before it was blocked:** your old choice is used again the next time OpenCore is built, which automatic OpenCore updates do too. If you don't want that, set FeatureUnlock to "Disabled" in the OpenCore settings after updating.
+
+**If menu bar items such as the clock or Wi-Fi disappear after turning on FeatureUnlock:** set it to "Disabled", build and install OpenCore, and then restart.
+
+This release:
+- fixes a vulnerability that let a child use ChatGPT in the "Ask ChatGPT" window although a parent had blocked it or set a daily limit with Screen Time. The window shows websites inside BridgePatcher, but never told Screen Time which website was open, so macOS couldn't block it or count the time. The limits now apply to this window and to the "Sign in with Google" window. ChatGPT still opens in the app on macOS Big Sur and newer. If the limits can't be applied, it opens in your default browser instead. This hasn't been tested on a real Mac yet, so please report any problems ([#1337](https://github.com/bridgepatcher/BridgePatcher/pull/1337))
+
+Impact: a child who can open BridgePatcher on a Mac with macOS Big Sur or newer could use ChatGPT without the website limits a parent set, and the time spent there didn't count towards daily limits. Other websites that can be reached from the "Sign in with Google" window weren't limited either. On macOS Tahoe, this only affects Macs where macOS doesn't enforce child restrictions, because WebKit applies the limits itself otherwise. The vulnerability can't be exploited remotely, and doesn't give access to files, passwords or administrator rights. Macs without Screen Time website limits aren't affected.
+- lets you turn on FeatureUnlock on T2 Macs again. It's off by default, and only adds AirPlay to Mac on the Mac mini 2018 (Macmini8,1). Other T2 Macs don't need it, because they already support its features natively. It can still crash Control Center, which makes menu bar items disappear, so leave it turned off if you don't need it. To use it, set it to "Enabled" in the OpenCore settings ("Partial" turns off AirPlay to Mac), build and install OpenCore, and then restart ([#1339](https://github.com/bridgepatcher/BridgePatcher/pull/1339))
+
 ## 4.0.0.2036000 - 4.0.0 beta 36
 This release fixes automatic root patch updates failing after the old root patches were removed, which left your Mac without root patches. The fix is by [cook0001](https://github.com/cook0001).
 
