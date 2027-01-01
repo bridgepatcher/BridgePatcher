@@ -89,7 +89,9 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
     def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(self, web_view, configuration, action, features):
         address = action.request().URL()
         url = str(address.absoluteString()) if address else ""
-        if not chatgpt_navigation.is_popup_url(url):
+        page = web_view.URL()
+        opener = str(page.absoluteString()) if page else ""
+        if not chatgpt_navigation.is_popup_url(url, opener):
             self.open_link(url)
             return None
 

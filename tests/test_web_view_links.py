@@ -60,9 +60,17 @@ class TestNavigationPolicy(unittest.TestCase):
                             ("https://accounts.google.com/o/oauth2", True), ("https://example.com/", False),
                             ("https://whatismybrowser.com.example.com/", False), ("https://[bad/", False)):
             with self.subTest(url=url):
-                self.assertEqual(chatgpt_navigation.is_popup_url(url), inside)
+                self.assertEqual(chatgpt_navigation.is_popup_url(url, "https://chatgpt.com/"), inside)
         self.assertTrue(chatgpt_navigation.is_popup_login_url("https://accounts.google.com/"))
         self.assertFalse(chatgpt_navigation.is_popup_login_url("https://www.whatismybrowser.com/"))
+
+    def test_links_on_the_login_page_are_not_popups(self):
+        # Google's privacy and terms links are on the same host as its login
+        url = "https://accounts.google.com/TOS?loc=BG&hl=de&privacy=true"
+        self.assertFalse(chatgpt_navigation.is_popup_url(url, "https://accounts.google.com/v3/signin/accountchooser"))
+        for opener in ("https://chatgpt.com/", "https://auth.openai.com/log-in", ""):
+            with self.subTest(opener=opener):
+                self.assertTrue(chatgpt_navigation.is_popup_url("https://accounts.google.com/o/oauth2", opener))
 
 
 class TestChatGPTWindow(unittest.TestCase):

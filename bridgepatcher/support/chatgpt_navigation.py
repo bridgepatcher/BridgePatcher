@@ -34,10 +34,15 @@ def _https_host(url: str) -> str:
         return ""
 
 
-def is_popup_url(url: str) -> bool:
+def is_popup_url(url: str, opener: str) -> bool:
     """
     Whether a new window has to stay inside the app
+
+    opener: Address of the page that opens it. New windows of a login page are its help,
+    privacy and terms links, which can be on the same host as the login itself.
     """
+    if _https_host(opener) in POPUP_LOGIN_HOSTS:
+        return False
     return _https_host(url) in POPUP_LOGIN_HOSTS + BROWSER_CHECK_HOSTS
 
 
