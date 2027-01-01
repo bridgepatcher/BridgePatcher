@@ -114,9 +114,16 @@ class TestLegacyWiFiCompatPayload(unittest.TestCase):
                 self.assertEqual(info_plist["CFBundleVersion"], "1.7.3")
                 macho = zf.read("Lilu.kext/Contents/MacOS/Lilu")
 
-            magic = struct.unpack_from("<I", macho, 0)[0]
-            self.assertIn(magic, (0xFEEDFACF, 0xBEBAFECA), f"Unexpected Mach-O magic 0x{magic:x} in {lilu_zip.name}")
-            self.assertIn(b"\xf0\x83\x0c\x24\x00", macho, f"Missing seq_cst fence in {lilu_zip.name}")
+            magic = struct.unpack_from(">I", macho, 0)[0]
+            self.assertEqual(magic, 0xCAFEBABE, f"Expected universal fat Mach-O in {lilu_zip.name}, got 0x{magic:x}")
+            nfat = struct.unpack_from(">I", macho, 4)[0]
+            slices = {}
+            for i in range(nfat):
+                cputype, _cpusubtype, offset, size, _align = struct.unpack_from(">IIIII", macho, 8 + i * 20)
+                slices[cputype] = macho[offset : offset + size]
+            self.assertIn(0x01000007, slices, f"Missing x86_64 slice in {lilu_zip.name}")
+            self.assertIn(0x00000007, slices, f"Missing i386 slice in {lilu_zip.name}")
+            self.assertIn(b"\xf0\x83\x0c\x24\x00", slices[0x01000007], f"Missing x86_64 seq_cst fence in {lilu_zip.name}")
 
 
 if __name__ == "__main__":
