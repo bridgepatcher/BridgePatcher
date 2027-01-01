@@ -12,3 +12,8 @@
 # the copyright footers are kept in that repo: LICENSE.md, de/LICENSE.md, README.md,
 # de/index.md and .vitepress/config.mts.
 docs/**  ->  https://github.com/bridgepatcher/bridgepatcher.github.io
+
+# numpy, removed from the committed venv in Jan 2027 together with its own licence files:
+# only wxPython asks for it, and BridgePatcher doesn't use the parts that need it.
+.bridgepatcher-venv/lib/python3.13/site-packages/numpy/**  ->  https://github.com/numpy/numpy
+.bridgepatcher-venv/lib/python3.13/site-packages/numpy-*.dist-info/**  ->  https://github.com/numpy/numpy

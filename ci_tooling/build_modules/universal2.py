@@ -11,7 +11,8 @@ ends up with one architecture only.
     python3 -m ci_tooling.build_modules.universal2 --requirements requirements.txt
 
 1. checks that the running Python is universal2 (python.org's installer is)
-2. pip installs the requirements
+2. pip installs the requirements, without the dependencies BridgePatcher never uses
+   (UNUSED_DEPENDENCIES)
 3. finds installed distributions with a Mach-O file that misses x86_64 or arm64
 4. replaces each with that exact version as a universal2 wheel: the published one if there
    is one, otherwise the x86_64 and arm64 wheels merged with delocate-merge
@@ -22,6 +23,7 @@ ends up with one architecture only.
 only reports, for site-packages or the given paths (e.g. dist/BridgePatcher.app).
 """
 
+import re
 import sys
 import shutil
 import argparse
@@ -45,6 +47,14 @@ PLATFORM_TAGS: dict = {
     "arm64":      "macosx_11_0_arm64",
 }
 
+# {package: dependencies it declares, but BridgePatcher doesn't need}, as canonical names.
+# wxPython only uses numpy in wx.lib.plot and wx.lib.floatcanvas, which BridgePatcher doesn't
+# import. numpy's Intel wheels need SSE4.2, so it doesn't load on Macs without it.
+# Also used by .github/scripts/update_venv_packages.py and update_python.py.
+UNUSED_DEPENDENCIES: dict = {
+    "wxpython": {"numpy"},
+}
+
 
 def _print(message: str) -> None:
     print(message, flush=True)
@@ -54,6 +64,52 @@ def _pip(*args: str) -> None:
     command = [sys.executable, "-m", "pip", *args]
     _print("$ " + " ".join(command))
     subprocess.run(command, check=True)
+
+
+def _canonical_name(requirement: str) -> str:
+    """Canonical package name of a requirement ('wxPython==4.4.0' -> 'wxpython'), '' if there is none"""
+    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else ""
+
+
+def pip_check_problems(output: str) -> list:
+    """Lines of `pip check` output that report a problem, without the missing UNUSED_DEPENDENCIES"""
+    problems = []
+    for line in output.splitlines():
+        line = line.strip()
+        missing = re.fullmatch(r"(\S+) \S+ requires (\S+), which is not installed\.", line)
+        if missing and _canonical_name(missing[2]) in UNUSED_DEPENDENCIES.get(_canonical_name(missing[1]), ()):
+            continue
+        if line and line != "No broken requirements found.":
+            problems.append(line)
+    return problems
+
+
+def _install_requirements(requirement_file: Path) -> None:
+    """
+    pip install -r requirement_file, without UNUSED_DEPENDENCIES
+
+    pip can't leave out a single dependency, so the packages concerned are installed with
+    --no-deps, followed by the rest of their dependencies.
+    """
+    regular, without_deps = [], []
+    for line in requirement_file.read_text(encoding="utf-8").splitlines():
+        (without_deps if _canonical_name(line) in UNUSED_DEPENDENCIES else regular).append(line)
+
+    with tempfile.TemporaryDirectory(prefix="bridgepatcher-requirements-") as work:
+        for name, lines, options in (("regular.txt", regular, []), ("without-deps.txt", without_deps, ["--no-deps"])):
+            if not any(_canonical_name(line) for line in lines):
+                continue
+            path = Path(work) / name
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            _pip("install", *options, "-r", str(path))
+
+    importlib.invalidate_caches()
+    for package in map(_canonical_name, without_deps):
+        needed = [dependency for dependency in importlib.metadata.requires(package) or []
+                  if _canonical_name(dependency) not in UNUSED_DEPENDENCIES[package]]
+        if needed:
+            _pip("install", *needed)
 
 
 def _site_packages() -> list:
@@ -150,7 +206,7 @@ def install(requirements: list) -> None:
     check_python()
 
     for requirement_file in requirements:
-        _pip("install", "-r", str(requirement_file))
+        _install_requirements(Path(requirement_file))
     # delocate-merge fuses two single architecture wheels into a universal2 one
     _pip("install", "delocate")
 

@@ -15,7 +15,9 @@ macOS for arm64), and has to stay universal2 (x86_64 + arm64), so this script:
      directly because some only come in through markers that depend on the Mac pip
      runs on (pyobjc picks its framework packages by platform_release). Dependencies
      that only apply on macOS 10.13 x86_64 or 11.0 arm64 (markers evaluated as there,
-     not as on the Mac pip runs on) are added by name the same way,
+     not as on the Mac pip runs on) are added by name the same way. Dependencies
+     BridgePatcher doesn't use (UNUSED_DEPENDENCIES in
+     ci_tooling/build_modules/universal2.py, e.g. wxPython's numpy) are left out,
   2. upgrades every installed package that resolved to a newer version, never
      downgrades. A package with a universal2 wheel for macOS 10.13 or older (or a
      pure Python one) is installed from it; otherwise its x86_64 and arm64 wheels
@@ -25,7 +27,7 @@ macOS for arm64), and has to stay universal2 (x86_64 + arm64), so this script:
      from their source release, with MACOSX_DEPLOYMENT_TARGET=10.13,
   4. checks every Mach-O file in the venv: it needs an x86_64 slice whose minimum
      macOS is 10.13 or older and an arm64 slice whose minimum macOS is 11.0 or
-     older, and runs `pip check`.
+     older, and runs `pip check` (the dependencies left out may be missing).
      If anything fails, the script exits with an error and nothing is proposed.
 
 It also reports newer releases it can't use, and why: for a release held back by a
@@ -84,6 +86,12 @@ from packaging.utils import (
 )
 from packaging.version import InvalidVersion, Version
 from user_agent import user_agent
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ci_tooling.build_modules.universal2 import (
+    UNUSED_DEPENDENCIES,
+    pip_check_problems,
+)
 
 # The repository to update: ROOT_DIR, or the checkout this script lives in
 ROOT = Path(os.environ.get("ROOT_DIR") or Path(__file__).resolve().parents[2]).resolve()
@@ -155,6 +163,19 @@ def pip(*args: str, env: dict | None = None) -> None:
     )
 
 
+def pip_check() -> list:
+    """What `pip check` reports for the venv, apart from missing UNUSED_DEPENDENCIES."""
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "--disable-pip-version-check", "--python", str(VENV_PYTHON), "check"],
+        capture_output=True, text=True, check=False,
+    )
+    print(result.stdout + result.stderr, end="")
+    problems = pip_check_problems(result.stdout)
+    if result.returncode != 0 and not result.stdout.strip():
+        problems.append(f"it failed with exit code {result.returncode}")
+    return problems
+
+
 def pip_resolve_args(arch: str) -> list:
     """pip options that only allow wheels which run on the oldest macOS supported on arch."""
     return [
@@ -197,7 +218,10 @@ def read_requirements() -> tuple:
 
 
 def target_dependencies(item: dict, arch: str) -> set:
-    """Canonical names of what a package in pip's resolve report needs on the oldest macOS of arch."""
+    """
+    Canonical names of what a package in pip's resolve report needs on the oldest macOS of
+    arch, without its UNUSED_DEPENDENCIES.
+    """
     environment = {**default_environment(), **TARGET_MARKERS[arch]}
     extras = [""] + list(item.get("requested_extras") or [])
     needed = set()
@@ -206,7 +230,7 @@ def target_dependencies(item: dict, arch: str) -> set:
         if requirement.marker is None or any(
                 requirement.marker.evaluate({**environment, "extra": extra}) for extra in extras):
             needed.add(canonicalize_name(requirement.name))
-    return needed
+    return needed - UNUSED_DEPENDENCIES.get(canonicalize_name(item["metadata"]["name"]), set())
 
 
 def resolve(requirements: list, installed: dict, caps: dict, arch: str, workdir: Path, extra_names=()) -> tuple:
@@ -236,6 +260,10 @@ def resolve(requirements: list, installed: dict, caps: dict, arch: str, workdir:
             raise ValueError(f"pip's resolve report has no SHA-256 for {name} {version}")
         filename = urllib.parse.unquote(urllib.parse.urlsplit(item["download_info"]["url"]).path.rsplit("/", 1)[-1])
         resolved[canonicalize_name(name)] = (name, version, sha256, filename)
+    # pip resolves these as well, drop them unless something else needs them
+    used = needed | {canonicalize_name(r.name) for r in requirements}
+    for unused in set().union(*UNUSED_DEPENDENCIES.values()) - used:
+        resolved.pop(unused, None)
     return resolved, needed - resolved.keys()
 
 
@@ -779,10 +807,7 @@ def main() -> int:
             restore_script_paths(original_prefix)
             remove_data_files()
             problems = check_venv()
-            try:
-                pip("check")
-            except subprocess.CalledProcessError:
-                problems.append("`pip check` found broken dependencies (see the log)")
+            problems += [f"`pip check`: {problem}" for problem in pip_check()]
 
     if args.summary:
         write_summary(args.summary, updates, held, stale, problems)
