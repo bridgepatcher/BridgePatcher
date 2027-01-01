@@ -6,7 +6,6 @@ import wx
 import wx.html2
 import logging
 import time
-import webbrowser
 
 from ..support import image_handler
 from .. import constants
@@ -205,7 +204,7 @@ class DownloadFrame(wx.Frame):
         """
         Open links from the release notes in the browser instead of the view
         """
-        webbrowser.open(event.GetURL())
+        network_handler.open_web_link(event.GetURL(), "release notes")
 
 
     def terminate_download(self) -> None:

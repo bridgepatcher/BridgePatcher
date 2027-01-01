@@ -1,0 +1,90 @@
+name: Parental controls check
+
+# Looks for ways a child could use the patcher to get around a parent's Screen Time
+# limits, like the "Ask ChatGPT" window before #1337: web views without the limits,
+# limits that are applied too late or not updated, links that don't open in the
+# default browser, AI services used without a website, changes to Screen Time
+# itself, ... See .github/scripts/check_parental_controls.py for every rule.
+#
+# The code is only read, never imported or run, so this is safe for pull requests
+# from anyone. The check always comes from the base branch, so a PR can't change
+# what is checked.
+#
+# Pull requests fail only on findings they add, marked at the line in question. On
+# main every finding fails. There is no tracking issue on purpose: it would explain
+# to children how to get around the limits before a fix is released.
+#
+# Passing doesn't prove that there is no way around the limits, and only a Mac with
+# Screen Time can show that macOS really blocks a website.
+
+on:
+  # No `paths` filter: new code can be anywhere, and the check takes seconds
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+    paths:
+      - "bridgepatcher/**"
+      - "ci_tooling/**"
+      - "payloads/**"
+      - "tests/test_check_parental_controls.py"
+      - ".github/scripts/check_parental_controls.py"
+      - ".github/workflows/parental-controls-check.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: parental-controls-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.ref) || 'other-branches' }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # Trusted copy: the base branch for PRs, otherwise the pushed commit.
+      # The check script is always taken from here.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      # The PR (merged with its base, as GitHub tests it). Only read by the check.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: github.event_name == 'pull_request'
+        with:
+          path: pr
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Look for ways around Screen Time limits
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          script="trusted/.github/scripts/check_parental_controls.py"
+          if [ ! -f "$script" ]; then
+            # A PR whose base is older than the check
+            echo "::notice::$script doesn't exist on the base branch yet - nothing to check"
+            exit 0
+          fi
+
+          args=(--root trusted)
+          [ "$EVENT" = "pull_request" ] && args=(--root pr --baseline trusted)
+          rc=0
+          python3 "$script" "${args[@]}" --annotate --summary "$RUNNER_TEMP/summary.md" || rc=$?
+          [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" = "2" ] && echo "::error::The parental controls check could not run - see the log above"
+          exit "$rc"
+
+      # Breaks the patcher's code in known ways and makes sure the check notices
+      - name: Test the check itself
+        if: github.event_name != 'pull_request' && !cancelled()
+        working-directory: trusted
+        run: python3 -m unittest discover -s tests -p test_check_parental_controls.py

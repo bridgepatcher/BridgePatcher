@@ -129,6 +129,9 @@ SECURITY_INTRO_RE = re.compile(
 # must not become the advisory: it names the affected component of the bullets below.
 COMPONENT_RE = re.compile(r"^`?([\w.\-/]+\.[A-Za-z0-9]+)`?\s*:\s*$")
 
+# The line between a release's summary and its list of changes
+LIST_INTRO_RE = re.compile(r"^this (?:release|version|build)(?: also)?\s*:\s*$", re.IGNORECASE)
+
 # A bullet that continues the fix above it instead of starting a new one, e.g.
 # "- This is fixed by cross-checking ..." or "- Impact: ...".
 CONTINUATION_RE = re.compile(
@@ -137,17 +140,25 @@ CONTINUATION_RE = re.compile(
 )
 
 
+def is_candidate(entry):
+    """Whether an entry could be a security fix, and is worth a review."""
+    return bool(entry["security_section"] or KEYWORDS.search(entry["text"]))
+
+
 def parse_changelog(path):
     entries, version, current, component = [], None, None, None
-    heading_security = intro_security = False
+    heading_security = intro_security = heading_is_release = False
+    summary = None  # the text right below a release heading
     with open(path, encoding="utf-8") as f:
         for raw in f:
             line = raw.rstrip("\n")
             heading = re.match(r"^(#{1,6})\s+(.*)", line)
             if heading:
+                summary = None
                 level, title = len(heading.group(1)), heading.group(2).strip()
                 current, intro_security, component = None, False, None
                 hv =heading_version(title) if level == 2 else None
+                heading_is_release = bool(hv)
                 if level == 1:
                     version, heading_security = None, False
                 elif hv:
@@ -184,6 +195,9 @@ def parse_changelog(path):
                     # below it (dropped further down if there are none); file names before it
                     # belonged to other fixes.
                     component = None
+                if bullet and current is not None and current is summary \
+                        and LIST_INTRO_RE.match(current["text"].splitlines()[-1]):
+                    summary["is_summary"] = True
                 current = {
                     "version": version,
                     "first": text,
@@ -192,6 +206,9 @@ def parse_changelog(path):
                     "component": component,
                 }
                 entries.append(current)
+                if not bullet and heading_is_release:
+                    summary = current
+                heading_is_release = False
             else:  # indented sub-bullets, code, Impact:/Severity:/PoC paragraphs
                 current["text"] += "\n" + line.strip()
 
@@ -210,7 +227,11 @@ def parse_changelog(path):
         else:
             e["key"] = e["first"]
         kept.append(e)
-    entries = kept
+    # A release's summary repeats the fixes listed below it, so both would get an advisory
+    # for the same flaw. Skip it if the list has a security fix, and keep it otherwise: then
+    # the summary is the only place that mentions it.
+    listed = {e["version"] for e in kept if not e.get("is_summary") and is_candidate(e)}
+    entries = [e for e in kept if not (e.get("is_summary") and e["version"] in listed)]
     for e in entries:  # id stays based on "first", so existing advisories keep matching
         e["id"] = hashlib.sha1(f"{e['version']}|{norm(e['first'])}".encode()).hexdigest()[:16]
     return entries
@@ -476,7 +497,7 @@ def affected_from(answer, entry, related, names):
 
 
 def classify(entry, entries=(), names=None):
-    if not (entry["security_section"] or KEYWORDS.search(entry["text"])):
+    if not is_candidate(entry):
         return None
     info = {
         "is_vulnerability": True,
@@ -586,7 +607,7 @@ def main():
             continue
         ai_failures, created_or_checked = 0, created_or_checked + 1
         if not info:
-            if USE_AI and (entry["security_section"] or KEYWORDS.search(entry["text"])):
+            if USE_AI and is_candidate(entry):
                 rejected.add(entry["id"])  # AI said "not a vulnerability": don't ask again
             continue
 
