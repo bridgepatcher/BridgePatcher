@@ -16,6 +16,7 @@ import applescript
 import packaging.version
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import gui_about
 
@@ -31,7 +32,7 @@ from ..datasets import (
     smbios_data,
 )
 
-from ..support import mdm, utilities, network_handler, reroute_payloads, screen_time
+from ..support import mdm, utilities, network_handler, reroute_payloads, screen_time, chatgpt_navigation
 
 
 def update_dock_icon(global_constants: constants.Constants) -> None:
@@ -100,6 +101,8 @@ class ChatGPTWebView(wx.Frame):
         super().__init__(parent, title=title, size=size)
 
         self.url = url
+        self.base_title = title
+        self.navigation_policy = chatgpt_navigation.NavigationPolicy()
         self.website_limits = None
 
         display_index = wx.Display.GetFromWindow(self)
@@ -122,6 +125,7 @@ class ChatGPTWebView(wx.Frame):
         # hands to wx as a new window request. Without a handler wx drops it and
         # clicking the link does nothing
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self.on_new_window)
+        self.browser.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, self.on_navigating)
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NAVIGATED, self.on_navigated)
         self.popup_delegate = self._install_popup_delegate()
 
@@ -142,14 +146,31 @@ class ChatGPTWebView(wx.Frame):
         self.browser.LoadURL(self.url)
         return True
 
+    def on_navigating(self, event: wx.html2.WebViewEvent) -> None:
+        """
+        Open other websites in the default browser, which shows their address
+
+        Frames inside the page are left alone, ChatGPT needs them.
+        """
+        if not event.IsTargetMainFrame():
+            return
+        clicked = event.GetNavigationAction() == wx.html2.WEBVIEW_NAV_ACTION_USER
+        if self.navigation_policy.allows(event.GetURL(), clicked):
+            return
+        event.Veto()
+        self.open_link(event.GetURL())
+
     def on_navigated(self, event: wx.html2.WebViewEvent) -> None:
         if self.website_limits:
             self.website_limits.update()
         event.Skip()
+        # There is no address bar, so show which site is open
+        host = urlsplit(event.GetURL()).hostname
+        self.SetTitle(f"{self.base_title} - {host}" if host else self.base_title)
 
     def _install_popup_delegate(self):
         """
-        Keep "Sign in with Google" inside the app, see gui_web_popup.py
+        Keep "Sign in with Google" and whatismybrowser.com inside the app, see gui_web_popup.py
 
         Without it every popup ends up in on_new_window, and so in the default browser.
         """

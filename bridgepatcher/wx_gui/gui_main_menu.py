@@ -919,8 +919,7 @@ class MainFrame(wx.Frame):
         frame.Destroy()
 
     def _onWebviewNav(self, event):
-        url = event.GetURL()
-        webbrowser.open(url)
+        network_handler.open_web_link(event.GetURL(), "release notes")
 
     def on_show_test_info(self, event: wx.Event = None, initial_tab: int = 0):
         try:
