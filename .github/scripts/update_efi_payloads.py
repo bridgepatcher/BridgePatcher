@@ -273,6 +273,7 @@ class OpenCoreSource:
         if hashlib.sha256(content).hexdigest() != digest.removeprefix("sha256:").lower():
             raise UpdateError(f"SHA-256 of {asset_name} doesn't match the digest published on GitHub")
         self.zip = zipfile.ZipFile(io.BytesIO(content))
+        self.version = version
         self.published = release.get("published_at")
         self.ref_label = f"[{version}]({release.get('html_url', '')})"
 

@@ -11,6 +11,8 @@ or not at all:
   payloads/Drivers/NvmExpressDxe.efi, XhciDxe.efi
                  (the OpenCorePkg files of update_efi_payloads.py)
   opencore_version_non_t2 in bridgepatcher/constants.py
+  payloads/Config/config.plist
+                 settings the release added (see below)
 
 Nightly builds: a nightly has the version number of the release it leads up to, so the
 version alone doesn't say whether the shipped OpenCore is a nightly. The files are
@@ -22,11 +24,22 @@ compared byte for byte instead:
     once that is out.
 
 The release zips are only used when their SHA-256 matches the digest GitHub publishes.
-They're read in memory and never extracted or run. Every file passes a format check.
+They're read in memory, and nothing in them is run except ocvalidate, on config.plist.
+Every file passes a format check.
 
 The OpenCore zips keep exactly the files they have now: a shipped file the release no
 longer has stops the update, and a new file in the release is reported unless
 payloads/OpenCore/Update-OpenCore.command lists it as unused.
+
+ocvalidate, and with it --validate, fails if config.plist doesn't have every setting the
+release requires. The release's own ocvalidate is asked which ones are missing. They're
+added where the release's SampleCustom.plist and Sample.plist have them, switched off:
+false, empty or 0, which is how OpenCore treats a setting that's missing. Existing
+settings are never changed. These cases need a maintainer and are reported:
+  - a new number or text that isn't 0 or empty in the samples: "off" may not be 0 or
+    empty there, so it gets the sample's value
+  - anything else ocvalidate still reports afterwards, for example a setting of ours the
+    release no longer knows: it may have been renamed
 
 payloads/Tools/CreateVault isn't updated: its scripts and RsaTool differ from
 OpenCorePkg's and belong to the openssl next to them.
@@ -51,16 +64,21 @@ GITHUB_TOKEN (read-only is enough) to raise GitHub's API rate limit.
 """
 import argparse
 import ast
+import base64
 import html
 import io
 import os
+import plistlib
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 import urllib.parse
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
+from xml.sax.saxutils import escape
 
 # Run with python3 -I, which leaves this folder off sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,6 +99,12 @@ from update_efi_payloads import (
 OPENCORE_DIR = "payloads/OpenCore"
 MANUAL_SCRIPT = f"{OPENCORE_DIR}/Update-OpenCore.command"
 REPO = SOURCES["OpenCorePkg"]["repo"]
+CONFIG_FILE = "payloads/Config/config.plist"
+SAMPLE_CONFIGS = ("Docs/SampleCustom.plist", "Docs/Sample.plist")
+MISSING_KEY_RE = re.compile(r"^OCS: Missing key (\S+), context <([^>]*)>")
+# Dictionaries whose keys are device paths, GUIDs and variables, not settings
+FREE_FORM_SECTIONS = ("DeviceProperties > Add", "DeviceProperties > Delete", "NVRAM > Add", "NVRAM > Delete", "NVRAM > LegacySchema")
+
 VARIANTS = ("RELEASE", "DEBUG")
 UTILITIES = ("ocvalidate", "macserial", "disklabel")
 
@@ -232,6 +256,118 @@ def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[by
                 info.compress_type = zipfile.ZIP_DEFLATED
                 bundle.writestr(info, data, compresslevel=9)
     return buffer.getvalue(), changed, added
+
+
+def config_xml(value, level: int) -> list:
+    """Lines of a plist value in the format of check_plist_format.py"""
+    indent = "    " * level
+    if isinstance(value, bool):
+        return [f"{indent}<{str(value).lower()}/>"]
+    if isinstance(value, (dict, list)):
+        tag = "dict" if isinstance(value, dict) else "array"
+        if not value:
+            return [f"{indent}<{tag}/>"]
+        lines = [f"{indent}<{tag}>"]
+        for item in value:
+            if isinstance(value, dict):
+                lines.append(f"{indent}    <key>{escape(item)}</key>")
+                item = value[item]
+            lines += config_xml(item, level + 1)
+        return [*lines, f"{indent}</{tag}>"]
+    if isinstance(value, bytes):
+        return [f"{indent}<data>{base64.b64encode(value).decode()}</data>"]
+    if isinstance(value, int):
+        return [f"{indent}<integer>{value}</integer>"]
+    if isinstance(value, str):
+        return [f"{indent}<string>{escape(value)}</string>"]
+    raise UpdateError(f"{CONFIG_FILE}: can't write a {type(value).__name__}")
+
+
+def config_bytes(config: dict) -> bytes:
+    header = plistlib.dumps({}).decode("utf-8").split("<plist", 1)[0]
+    return (header + "\n".join(['<plist version="1.0">', *config_xml(config, 1), "</plist>"]) + "\n").encode("utf-8")
+
+
+def switched_off(sample):
+    """The value a new setting gets, from its value in the sample"""
+    if isinstance(sample, dict):
+        return {key: switched_off(value) for key, value in sample.items() if not key.startswith("#")}
+    if isinstance(sample, (bool, bytes, list)):
+        return type(sample)()
+    return sample
+
+
+def run_ocvalidate(source: OpenCoreSource, content: bytes) -> list:
+    """What the release's ocvalidate says about the structure of a config.plist (its "OCS:" lines)"""
+    tool = "Utilities/ocvalidate/ocvalidate" + ("" if sys.platform == "darwin" else ".linux")
+    data = read_release(source, tool, "the config.plist check")
+    check_utility(tool, data)
+    with tempfile.TemporaryDirectory(prefix="ocvalidate-") as folder:
+        program, config = Path(folder) / "ocvalidate", Path(folder) / "config.plist"
+        program.write_bytes(data)
+        program.chmod(0o700)
+        config.write_bytes(content)
+        # No environment: it doesn't need GITHUB_TOKEN
+        result = subprocess.run([str(program), str(config)], capture_output=True, text=True, errors="replace",
+                                env={}, timeout=60, check=False)
+    lines = (result.stdout + result.stderr).splitlines()
+    if not any("only compatible with OpenCore version" in line for line in lines):
+        raise UpdateError(f"the release's ocvalidate didn't run (exit {result.returncode})")
+    return [line.strip() for line in lines if line.startswith("OCS:")]
+
+
+def add_settings(config: dict, sample: dict, section: str, missing: set, added: dict) -> dict:
+    """config with the missing settings the sample has, each put where it belongs alphabetically"""
+    result = dict(config)
+    for key, value in sample.items():
+        name = f"{section} > {key}" if section else key
+        if key not in config:
+            # ocvalidate names the setting and the section it's in, for a list its entries' section
+            if any(key == setting and context in section.split(" > ") for setting, context in missing):
+                result[key] = added[name] = switched_off(value)
+        elif name in FREE_FORM_SECTIONS:
+            continue
+        elif isinstance(value, dict) and isinstance(config[key], dict):
+            result[key] = add_settings(config[key], value, name, missing, added)
+        elif isinstance(value, list) and isinstance(config[key], list):
+            # Every entry of a list (kexts, patches, drivers, ...) has the same settings
+            entry = {k: v for item in reversed(value) if isinstance(item, dict) for k, v in item.items()}
+            result[key] = [add_settings(item, entry, name, missing, added) if isinstance(item, dict) else item
+                           for item in config[key]]
+
+    ordered = list(config)
+    for key in sorted(result.keys() - config.keys()):
+        ordered.insert(next((i for i, other in enumerate(ordered) if other > key and not other.startswith("#")), len(ordered)), key)
+    return {key: result[key] for key in ordered}
+
+
+def update_config(source: OpenCoreSource) -> tuple[bytes | None, dict, list]:
+    """Returns (content, added settings, warnings), content is None if nothing was added"""
+    content = (ROOT / CONFIG_FILE).read_bytes()
+    found = run_ocvalidate(source, content)
+    if not found:
+        return None, {}, []
+    config = plistlib.loads(content)
+    if config_bytes(config) != content:
+        raise UpdateError(f"{CONFIG_FILE} isn't in the format this script writes (see check_plist_format.py), adding settings would reformat it")
+
+    missing = {match.groups() for line in found if (match := MISSING_KEY_RE.match(line))}
+    added = {}
+    for path in SAMPLE_CONFIGS:
+        config = add_settings(config, plistlib.loads(read_release(source, path, CONFIG_FILE)), "", missing, added)
+    new = config_bytes(config)
+
+    warnings = [f"{code(name)} is new in config.plist and set to the value of OpenCorePkg's sample ({code(repr(value))}), "
+                "which isn't 0 or empty. Check whether that's right for every Mac."
+                for name, value in added.items() if isinstance(value, (int, str)) and value]
+    left = sorted(set(run_ocvalidate(source, new)))
+    warnings += [f"ocvalidate of OpenCore {source.version} still reports for {CONFIG_FILE}: {code(line)}. This has to be fixed by hand." for line in left]
+    return (new if added else None), added, warnings
+
+
+def code(text: str) -> str:
+    """Text from another repository as a code span, which doesn't need more escaping"""
+    return "`" + " ".join(str(text).replace("`", "'").replace("|", "/").split())[:200] + "`"
 
 
 def clean(text: str, limit: int) -> str:
@@ -387,14 +523,25 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
             new_files[local] = data
         rows.append((local, local in new_files, ""))
 
+    config, settings, config_warnings = update_config(sources["RELEASE"])
+    if config is not None:
+        new_files[CONFIG_FILE] = config
+    rows.append((CONFIG_FILE, config is not None, ", ".join(code(name) for name in settings)))
+
     if shipped != latest:
         new_files[CONSTANTS_FILE] = update_constants(latest)
     rows.append((CONSTANTS_FILE, shipped != latest, f"{shipped} → {latest}" if shipped != latest else ""))
 
     warnings = [f"OpenCore {latest} has `{name}`, which BridgePatcher doesn't ship. Add it to the OpenCore zips, "
-                f"or to the unused files in {MANUAL_SCRIPT}." for name in sorted(added)]
+                f"or to the unused files in {MANUAL_SCRIPT}." for name in sorted(added)] + config_warnings
     # Before writing: it reads when the shipped OpenCore was built
     changes = describe_changes(sources["RELEASE"], shipped, latest, warnings) if new_files else []
+
+    if settings:
+        changes = ["", "### New settings in config.plist", "",
+                   (f"OpenCore {latest} requires settings `{CONFIG_FILE}` didn't have: ocvalidate fails without them. They were added "
+                   "switched off, unless a warning below says otherwise, so they change nothing until BridgePatcher uses them:"), "",
+                   *[f"- {code(name)}: {code(' '.join(line.strip() for line in config_xml(value, 0)))}" for name, value in settings.items()], *changes]
 
     # Only write once every file was found and checked, so OpenCore is never half updated
     if apply:
@@ -409,7 +556,7 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
     elif any(OPENCORE_DIR in local for local in new_files):
         headline = f"Switches OpenCore {shipped} from a nightly build to the official release {release}."
     else:
-        headline = f"Updates the drivers that belong to OpenCore {release}."
+        headline = f"Updates the files that belong to OpenCore {release}."
     return rows, warnings, [], headline, changes
 
 
