@@ -1,6 +1,7 @@
 """Unit tests for links and navigation in the app's web views."""
 
 import importlib
+import pathlib
 import unittest
 from unittest import mock
 
@@ -55,22 +56,32 @@ class TestNavigationPolicy(unittest.TestCase):
         self._go("https://www.whatismybrowser.com/")
         self.assertFalse(self._go("https://example.com/"))
 
-    def test_popups(self):
-        for url, inside in (("https://www.whatismybrowser.com/?utm_source=chatgpt.com", True),
-                            ("https://accounts.google.com/o/oauth2", True), ("https://example.com/", False),
-                            ("https://whatismybrowser.com.example.com/", False), ("https://[bad/", False)):
-            with self.subTest(url=url):
-                self.assertEqual(chatgpt_navigation.is_popup_url(url, "https://chatgpt.com/"), inside)
-        self.assertTrue(chatgpt_navigation.is_popup_login_url("https://accounts.google.com/"))
-        self.assertFalse(chatgpt_navigation.is_popup_login_url("https://www.whatismybrowser.com/"))
-
-    def test_links_on_the_login_page_are_not_popups(self):
-        # Google's privacy and terms links are on the same host as its login
-        url = "https://accounts.google.com/TOS?loc=BG&hl=de&privacy=true"
-        self.assertFalse(chatgpt_navigation.is_popup_url(url, "https://accounts.google.com/v3/signin/accountchooser"))
+    def test_login_popups(self):
+        login = "https://accounts.google.com/o/oauth2"
         for opener in ("https://chatgpt.com/", "https://auth.openai.com/log-in", ""):
             with self.subTest(opener=opener):
-                self.assertTrue(chatgpt_navigation.is_popup_url("https://accounts.google.com/o/oauth2", opener))
+                self.assertTrue(chatgpt_navigation.is_popup_login_url(login, opener))
+        for url in ("https://www.whatismybrowser.com/", "https://example.com/", "http://accounts.google.com/", "https://[bad/"):
+            with self.subTest(url=url):
+                self.assertFalse(chatgpt_navigation.is_popup_login_url(url, "https://chatgpt.com/"))
+        # Google's privacy and terms links are on the same host as its login
+        self.assertFalse(chatgpt_navigation.is_popup_login_url(
+            "https://accounts.google.com/TOS?privacy=true", "https://accounts.google.com/v3/signin/accountchooser"))
+
+    def test_browser_check_links(self):
+        for url, inside in (("https://www.whatismybrowser.com/?utm_source=chatgpt.com", True),
+                            ("https://whatismybrowser.com.example.com/", False), ("http://www.whatismybrowser.com/", False),
+                            ("https://example.com/", False), ("https://[bad/", False)):
+            with self.subTest(url=url):
+                self.assertEqual(chatgpt_navigation.is_browser_check_url(url), inside)
+
+
+class TestPopupDelegate(unittest.TestCase):
+
+    def test_no_navigation_check_in_python(self):
+        # WebKit never gets its answer, which leaves every popup blank
+        source = (pathlib.Path(__file__).parent.parent / "bridgepatcher/wx_gui/gui_web_popup.py").read_text(encoding="utf-8")
+        self.assertNotIn("def webView_decidePolicyForNavigationAction", source)
 
 
 class TestChatGPTWindow(unittest.TestCase):
@@ -96,6 +107,15 @@ class TestChatGPTWindow(unittest.TestCase):
         self.assertFalse(self._navigate("https://chatgpt.com/"))
         self.assertTrue(self._navigate("https://example.com/"))
         self.assertFalse(self._navigate("https://example.com/", main_frame=False))
+
+    def test_browser_check_opens_in_the_app(self):
+        for url, inside in (("https://www.whatismybrowser.com/", True), ("https://example.com/", False)):
+            window = mock.Mock()
+            with self.subTest(url=url), mock.patch.object(self.gui_support.wx, "CallAfter", create=True) as call_after, \
+                    mock.patch.object(self.gui_support.network_handler, "open_web_link") as open_web_link:
+                self.gui_support.ChatGPTWebView.open_link(window, url)
+                self.assertEqual(call_after.called, inside)
+                self.assertEqual(open_web_link.called, not inside)
 
     def test_title_shows_the_site(self):
         for url, title in (("https://auth.openai.com/login", "ChatGPT - auth.openai.com"), ("about:blank", "ChatGPT")):

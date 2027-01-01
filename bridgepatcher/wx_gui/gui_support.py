@@ -170,7 +170,7 @@ class ChatGPTWebView(wx.Frame):
 
     def _install_popup_delegate(self):
         """
-        Keep "Sign in with Google" and whatismybrowser.com inside the app, see gui_web_popup.py
+        Keep "Sign in with Google" inside the app, see gui_web_popup.py
 
         Without it every popup ends up in on_new_window, and so in the default browser.
         """
@@ -182,6 +182,25 @@ class ChatGPTWebView(wx.Frame):
             return None
 
     def open_link(self, url: str) -> None:
+        if chatgpt_navigation.is_browser_check_url(url):
+            # WebKit may still be waiting for the answer to its new window request
+            wx.CallAfter(self.open_browser_check, url)
+            return
+        network_handler.open_web_link(url, "ChatGPT window")
+
+    def open_browser_check(self, url: str) -> None:
+        """
+        Open whatismybrowser.com in its own window, so the chat stays open
+        """
+        # The chat can be closed before wx.CallAfter() runs
+        if not self:
+            return
+        logging.info("- Opening browser check window")
+        window = ChatGPTWebView(self, title="Browser check", url=url, size=(500, 650))
+        if window.load():
+            window.Show()
+            return
+        window.Destroy()
         network_handler.open_web_link(url, "ChatGPT window")
 
     def on_new_window(self, event: wx.html2.WebViewEvent) -> None:

@@ -22,12 +22,7 @@ from AppKit import (
     NSWindowStyleMaskTitled
 )
 from Foundation import NSMakeRect, NSObject
-from WebKit import (
-    WKNavigationActionPolicyAllow,
-    WKNavigationActionPolicyCancel,
-    WKNavigationTypeLinkActivated,
-    WKWebView
-)
+from WebKit import WKWebView
 
 from ..support import chatgpt_navigation, screen_time
 
@@ -55,11 +50,14 @@ class BridgePatcherPopupWebView(WKWebView):
 
 class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDelegate"), objc.protocolNamed("WKNavigationDelegate"), objc.protocolNamed("NSWindowDelegate")]):
     """
-    Opens sign-in and browser check popups in a window of the app, and every other popup
-    with open_link.
+    Opens sign-in popups in a window of the app, and every other popup with open_link.
 
     Everything else (file uploads, JavaScript dialogs) is passed on to the delegate
     wxWidgets installed.
+
+    Don't add webView:decidePolicyForNavigationAction:decisionHandler: here. WebKit never got
+    an answer from the Python version ("Completion handler ... was not called"), so every
+    popup stayed blank. Windows that need a NavigationPolicy have to be a ChatGPTWebView.
     """
 
     # macOS can ask respondsToSelector_ before setup() ran
@@ -71,7 +69,6 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         self.open_link = open_link
         self.windows = []
         self.website_limits = {}
-        self.navigation_policies = {}
 
     @objc.python_method
     def close_windows(self) -> None:
@@ -91,11 +88,11 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         url = str(address.absoluteString()) if address else ""
         page = web_view.URL()
         opener = str(page.absoluteString()) if page else ""
-        if not chatgpt_navigation.is_popup_url(url, opener):
+        if not chatgpt_navigation.is_popup_login_url(url, opener):
             self.open_link(url)
             return None
 
-        logging.info(f"- Opening window for {urlsplit(url).hostname}")
+        logging.info("- Opening sign-in window")
         frame = NSMakeRect(0, 0, *POPUP_SIZE)
         # WebKit only accepts a view made with the configuration it passed in
         popup = BridgePatcherPopupWebView.alloc().initWithFrame_configuration_(frame, configuration)
@@ -106,10 +103,8 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         try:
             self.website_limits[popup] = screen_time.WebsiteLimits(popup, url)
         except Exception:
-            logging.exception("Failed to apply Screen Time's website limits, not opening the window")
+            logging.exception("Failed to apply Screen Time's website limits, not opening the sign-in window")
             return None
-        if not chatgpt_navigation.is_popup_login_url(url):
-            self.navigation_policies[popup] = chatgpt_navigation.NavigationPolicy()
 
         window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             frame,
@@ -127,37 +122,6 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         self.windows.append(window)
         return popup
 
-    def webView_decidePolicyForNavigationAction_decisionHandler_(self, web_view, action, decision_handler) -> None:
-        # WebKit raises an exception if the handler isn't called
-        policy = WKNavigationActionPolicyCancel
-        try:
-            if self.allows_navigation(web_view, action):
-                policy = WKNavigationActionPolicyAllow
-        except Exception:
-            logging.exception("Failed to check a website, not opening it")
-        decision_handler(policy)
-
-    @objc.python_method
-    def allows_navigation(self, web_view, action) -> bool:
-        """
-        Open other websites in the default browser, like the "Ask ChatGPT" window
-
-        Login windows have no policy and aren't restricted.
-        """
-        if web_view not in self.navigation_policies:
-            return True
-        # No frame: a new window, which is checked when it's created
-        frame = action.targetFrame()
-        if frame is None or not frame.isMainFrame():
-            return True
-        address = action.request().URL()
-        url = str(address.absoluteString()) if address else ""
-        clicked = action.navigationType() == WKNavigationTypeLinkActivated
-        if self.navigation_policies[web_view].allows(url, clicked):
-            return True
-        self.open_link(url)
-        return False
-
     def webView_didCommitNavigation_(self, web_view, navigation) -> None:
         if web_view in self.website_limits:
             self.website_limits[web_view].update()
@@ -174,7 +138,6 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         window = notification.object()
         if window in self.windows:
             self.windows.remove(window)
-            self.navigation_policies.pop(window.contentView(), None)
             limits = self.website_limits.pop(window.contentView(), None)
             if limits:
                 limits.remove()

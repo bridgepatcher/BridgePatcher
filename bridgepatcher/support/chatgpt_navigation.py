@@ -34,23 +34,22 @@ def _https_host(url: str) -> str:
         return ""
 
 
-def is_popup_url(url: str, opener: str) -> bool:
+def is_popup_login_url(url: str, opener: str) -> bool:
     """
-    Whether a new window has to stay inside the app
+    Whether a new window is a login that needs the popup WebKit creates, which may go to
+    any website
 
     opener: Address of the page that opens it. New windows of a login page are its help,
     privacy and terms links, which can be on the same host as the login itself.
     """
-    if _https_host(opener) in POPUP_LOGIN_HOSTS:
-        return False
-    return _https_host(url) in POPUP_LOGIN_HOSTS + BROWSER_CHECK_HOSTS
+    return _https_host(url) in POPUP_LOGIN_HOSTS and _https_host(opener) not in POPUP_LOGIN_HOSTS
 
 
-def is_popup_login_url(url: str) -> bool:
+def is_browser_check_url(url: str) -> bool:
     """
-    Whether a new window is a login, which may go to any website
+    Whether a link opens in a window of the app instead of the default browser
     """
-    return _https_host(url) in POPUP_LOGIN_HOSTS
+    return _https_host(url) in BROWSER_CHECK_HOSTS
 
 
 class NavigationPolicy:
