@@ -24,6 +24,8 @@ from AppKit import (
 from Foundation import NSMakeRect, NSObject
 from WebKit import WKWebView
 
+from ..support import screen_time
+
 
 # Exact hosts, a page can open popups to any address
 SIGN_IN_HOSTS: tuple = ("accounts.google.com",)
@@ -76,6 +78,7 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         self.wx_delegate = wx_delegate
         self.open_link = open_link
         self.windows = []
+        self.website_limits = {}
 
     @objc.python_method
     def close_windows(self) -> None:
@@ -104,6 +107,12 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         popup.setCustomUserAgent_(web_view.customUserAgent())
         popup.setUIDelegate_(self)
         popup.setNavigationDelegate_(self)
+        # Other websites can be reached from the login page
+        try:
+            self.website_limits[popup] = screen_time.WebsiteLimits(popup, url)
+        except Exception:
+            logging.exception("Failed to apply Screen Time's website limits, not opening the sign-in window")
+            return None
 
         window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             frame,
@@ -122,6 +131,8 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         return popup
 
     def webView_didCommitNavigation_(self, web_view, navigation) -> None:
+        if web_view in self.website_limits:
+            self.website_limits[web_view].update()
         # There is no address bar, so show which site is asking for the password
         address = web_view.URL()
         if web_view.window() and address and address.host():
@@ -135,6 +146,16 @@ class BridgePatcherPopupDelegate(NSObject, protocols=[objc.protocolNamed("WKUIDe
         window = notification.object()
         if window in self.windows:
             self.windows.remove(window)
+            limits = self.website_limits.pop(window.contentView(), None)
+            if limits:
+                limits.remove()
+
+
+def native_web_view(web_view):
+    """
+    WKWebView of a wx.html2.WebView
+    """
+    return objc.objc_object(c_void_p=int(web_view.GetNativeBackend()))
 
 
 def install(web_view, open_link: Callable[[str], None]) -> BridgePatcherPopupDelegate:
@@ -143,7 +164,7 @@ def install(web_view, open_link: Callable[[str], None]) -> BridgePatcherPopupDel
 
     WebKit doesn't keep its delegate alive, so the caller has to hold on to the result.
     """
-    native_view = objc.objc_object(c_void_p=int(web_view.GetNativeBackend()))
+    native_view = native_web_view(web_view)
     delegate = BridgePatcherPopupDelegate.alloc().init()
     delegate.setup(native_view.UIDelegate(), open_link)
     native_view.setUIDelegate_(delegate)

@@ -12,7 +12,6 @@ import webbrowser
 
 from .. import constants
 
-from ..datasets import os_data
 
 from ..efi_builder import build
 
@@ -395,16 +394,7 @@ class BuildFrame(wx.Frame):
                     except Exception as clipboard_error:
                         logging.error(f"Failed to copy build log to clipboard: {clipboard_error}")
 
-                    if self.constants.detected_os >= os_data.os_data.big_sur:
-                        logging.info("- Launching ChatGPT (wx.html2 WebView)")
-                        chatgpt_window = gui_support.ChatGPTWebView(self, title="ChatGPT")
-                        chatgpt_window.Show()
-                    elif self.constants.detected_os < os_data.os_data.big_sur: # behebt eine Sicherheitslücke, die erlaubt Angreifern unerwartetes Fallback durchzuführen oder DoS-Angriffe zu starten
-                        logging.info("- Launching ChatGPT (default web browser, host predates Big Sur)")
-                        logging.info("macOS Catalina, Mojave and High Sierra can't load ChatGPT in Safari and WebKit because they're too old.")
-                        webbrowser.open(self.constants.chatgpt_link)
-                    else:
-                        logging.error("We couldn't determine which macOS version you are currently running.")
+                    gui_support.open_chatgpt(self, self.constants)
 
                 error_dialog.Destroy()
             except Exception as e:
