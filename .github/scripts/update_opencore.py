@@ -11,6 +11,8 @@ or not at all:
   payloads/Drivers/NvmExpressDxe.efi, XhciDxe.efi
                  (the OpenCorePkg files of update_efi_payloads.py)
   opencore_version_non_t2 in bridgepatcher/constants.py
+  payloads/Resources/Resources.zip
+                 OpenCanopy's images, labels and fonts, from acidanthera/OcBinaryData
   payloads/Config/config.plist
                  settings the release added (see below)
 
@@ -41,6 +43,16 @@ settings are never changed. These cases need a maintainer and are reported:
   - anything else ocvalidate still reports afterwards, for example a setting of ours the
     release no longer knows: it may have been renamed
 
+OpenCanopy, the graphical boot menu, doesn't start if an image it requires is missing, so
+a new OpenCore can need new files in Resources.zip. They aren't part of the release. The
+folders in RESOURCE_FOLDERS are compared with acidanthera/OcBinaryData:
+  - files that are missing are added
+  - files that are an older version of OcBinaryData's are updated
+  - everything else is kept: files OcBinaryData doesn't have (the icons of each macOS
+    version) and files that never were one of its versions, which someone changed
+This also happens while the shipped OpenCore is a nightly newer than the latest release,
+since nightlies can need new images too.
+
 payloads/Tools/CreateVault isn't updated: its scripts and RsaTool differ from
 OpenCorePkg's and belong to the openssl next to them.
 
@@ -52,9 +64,6 @@ The summary also lists what changed in OpenCore, for the PR:
   - every commit since the shipped OpenCore.efi was built, and OpenCorePkg's changelog
   - what wasn't updated and why: files that are already the same as in the release, files
     of the release BridgePatcher doesn't ship, and what this script leaves alone
-A changelog entry that says it needs newer files from acidanthera/OcBinaryData is also
-reported to a maintainer: they aren't in the release, and OpenCanopy doesn't start if an
-image it requires is missing from payloads/Resources/Resources.zip.
 All of that is text from another repository: it's escaped and never decides what's
 updated. If it can't be read, the update goes on and a maintainer is told.
 
@@ -75,6 +84,7 @@ import io
 import os
 import plistlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -93,6 +103,7 @@ from update_efi_payloads import (
     OPENCORE_VERSION_RE,
     ROOT,
     SOURCES,
+    GitSource,
     OpenCoreSource,
     UpdateError,
     check_payload,
@@ -106,6 +117,11 @@ MANUAL_SCRIPT = f"{OPENCORE_DIR}/Update-OpenCore.command"
 REPO = SOURCES["OpenCorePkg"]["repo"]
 CONFIG_FILE = "payloads/Config/config.plist"
 RESOURCES_FILE = "payloads/Resources/Resources.zip"
+RESOURCES_REPO = SOURCES["OcBinaryData"]["repo"]
+# The theme config.plist selects (Misc > Boot > PickerVariant), with the labels and fonts every theme uses
+RESOURCE_FOLDERS = ("Resources/Image/Acidanthera/GoldenGate", "Resources/Label", "Resources/Font")
+# Not for OpenCanopy: fonts of OpenCore's text console, which config.plist doesn't use
+RESOURCES_UNUSED_SUFFIX = ".hex"
 SAMPLE_CONFIGS = ("Docs/SampleCustom.plist", "Docs/Sample.plist")
 MISSING_KEY_RE = re.compile(r"^OCS: Missing key (\S+), context <([^>]*)>")
 # Dictionaries whose keys are device paths, GUIDs and variables, not settings
@@ -126,8 +142,7 @@ MARKER_FILES = (".contentFlavour", ".contentVisibility")
 # What an OpenCore update leaves alone, whatever the release contains: what, why
 NOT_COVERED = [
     (f"Existing settings in `{CONFIG_FILE}`", "Only new settings are added. Changing the others would change how Macs start."),
-    (f"OpenCanopy's images, labels and fonts (`{RESOURCES_FILE}`)",
-     "They aren't part of the OpenCorePkg release but of acidanthera/OcBinaryData, and no workflow updates them."),
+    ("Other themes, boot sounds and console fonts of acidanthera/OcBinaryData", "BridgePatcher doesn't ship them."),
     ("The other UEFI drivers and the SSDTs (`payloads/Drivers`, `payloads/ACPI`)",
      "They don't come from the OpenCorePkg release. update-efi-payloads.yml updates them."),
     ("Kexts (`payloads/Kexts`)", "They have their own releases. update-kexts.yml updates them."),
@@ -225,6 +240,29 @@ def read_release(source: OpenCoreSource, path: str, label: str) -> bytes:
     return data
 
 
+def pack(entries: list) -> bytes:
+    """
+    Zip file with the entries (name, content, date), content is None for a folder
+
+    Nothing from the runner (time, user) goes into it, so the same files always give the same
+    zip. Entries without a date get the newest one.
+    """
+    newest = max(date for _, _, date in entries if date)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        for name, data, date in entries:
+            info = zipfile.ZipInfo(name, date or newest)
+            info.create_system = 3  # Unix, for the permissions
+            if data is None:
+                info.external_attr = (0o40755 << 16) | 0x10
+                bundle.writestr(info, b"")
+            else:
+                info.external_attr = 0o100644 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                bundle.writestr(info, data, compresslevel=9)
+    return buffer.getvalue()
+
+
 def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[bytes | None, list, list, list]:
     """
     Build the new OpenCore-<variant>.zip
@@ -257,22 +295,85 @@ def update_bundle(source: OpenCoreSource, variant: str, unused: set) -> tuple[by
     if not changed:
         return None, changed, same, added
 
-    # Nothing from the runner (time, user) goes into the zip, so the same release always
-    # gives the same file
-    newest = max(date for _, _, date in entries if date)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as bundle:
-        for name, data, date in entries:
-            info = zipfile.ZipInfo(name, date or newest)
-            info.create_system = 3  # Unix, for the permissions
-            if data is None:
-                info.external_attr = (0o40755 << 16) | 0x10
-                bundle.writestr(info, b"")
-            else:
-                info.external_attr = 0o100644 << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                bundle.writestr(info, data, compresslevel=9)
-    return buffer.getvalue(), changed, same, added
+    return pack(entries), changed, same, added
+
+
+def check_resource(name: str, data: bytes) -> None:
+    """Refuse a file that isn't what OpenCanopy expects under that name"""
+    suffix = PurePosixPath(name).suffix
+    if suffix == ".icns":
+        valid = data[:4] == b"icns" and int.from_bytes(data[4:8], "big") == len(data)
+    elif suffix in (".lbl", ".l2x"):
+        # Version, width, height, then one byte per pixel
+        valid = data[:1] == b"\x01" and len(data) == 5 + int.from_bytes(data[1:3], "big") * int.from_bytes(data[3:5], "big")
+    elif suffix == ".png":
+        valid = data.startswith(b"\x89PNG\r\n\x1a\n")
+    elif suffix == ".bin":
+        valid = data.startswith(b"BMF\x03")
+    else:
+        valid = False
+    if not valid:
+        raise UpdateError(f"{RESOURCES_REPO}: {name} isn't a valid {suffix or 'resource'} file")
+
+
+def update_resources() -> tuple[bytes | None, list, list, str]:
+    """
+    Add and update OpenCanopy's files in Resources.zip
+
+    Returns:
+        (content, [(file, "added" or "updated")], lines on what was kept, upstream commit), content is None if nothing changed
+    """
+    entries, changed, own, modified, same = [], [], 0, [], 0
+    work_dir = Path(tempfile.mkdtemp(prefix="ocbinarydata-"))
+    try:
+        source = GitSource("OcBinaryData", {"repo": RESOURCES_REPO, "branch": SOURCES["OcBinaryData"]["branch"], "files": {},
+                                            "watch": list(RESOURCE_FOLDERS), "history": True}, work_dir)
+        upstream = {path for folder in RESOURCE_FOLDERS for path in source.listed(folder) if not path.endswith(RESOURCES_UNUSED_SUFFIX)}
+        if not upstream:
+            raise UpdateError(f"{RESOURCES_REPO} no longer has {', '.join(RESOURCE_FOLDERS)}")
+        with zipfile.ZipFile(ROOT / RESOURCES_FILE) as ours:
+            for info in ours.infolist():
+                name = info.filename
+                if is_finder_metadata(name):
+                    continue
+                data, date = (None if info.is_dir() else ours.read(info)), info.date_time
+                if name in upstream:
+                    upstream.discard(name)
+                    new = source.read(name)
+                    if new == data:
+                        same += 1
+                    elif source.is_older_version(name, data):
+                        check_resource(name, new)
+                        data, date = new, None
+                        changed.append((name, "updated"))
+                    else:
+                        modified.append(name)
+                elif data is not None:
+                    own += 1
+                entries.append((name, data, date))
+        for name in sorted(upstream):
+            data = source.read(name)
+            check_resource(name, data)
+            entries.append((name, data, None))
+            changed.append((name, "added"))
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    kept = [f"{same} file(s) are already the same as in {RESOURCES_REPO}"] if same else []
+    if own:
+        kept.append(f"{own} file(s) don't exist in {RESOURCES_REPO}, for example the icons of each macOS version, so they were kept")
+    if modified:
+        kept.append(", ".join(code(name) for name in modified) + f": differs from {RESOURCES_REPO} but was never one of its versions, so "
+                    "someone changed it. It was kept")
+    return (pack(entries) if changed else None), sorted(changed), kept, source.ref_label
+
+
+def describe_resources(changed: list, commit: str) -> list:
+    """Markdown lines for the PR: new and updated images, labels and fonts"""
+    return ["", "### OpenCanopy images, labels and fonts", "",
+            (f"From {RESOURCES_REPO} {commit}, for the graphical boot menu. It doesn't start if an image the new OpenCore requires is "
+             "missing:"), "",
+            *[f"- {status}: {code(name.removeprefix('Resources/'))}" for name, status in changed]]
 
 
 def config_xml(value, level: int) -> list:
@@ -448,10 +549,6 @@ def describe_changes(source: OpenCoreSource, shipped: str, latest: str, warnings
     advisories = read("security advisories", read_advisories, shipped, latest)
     commits = read("commits", read_commits, latest, since)
     changelog = read("changelog", changelog_entries, source, shipped, latest)
-    warnings += [(f"OpenCorePkg's changelog for {version} says: {code(entry)}. These files aren't in the release and weren't updated. "
-                  f"Check before merging that `{RESOURCES_FILE}` has them: OpenCanopy doesn't start if a required image is missing, and the "
-                  "Mac then shows OpenCore's text boot menu instead.")
-                 for version, entries in changelog or [] for entry in entries if "OcBinaryData" in entry]
     commits, more = commits if commits is not None else (None, False)
 
     def link(sha: str) -> str:
@@ -499,7 +596,7 @@ def describe_changes(source: OpenCoreSource, shipped: str, latest: str, warnings
     return lines
 
 
-def describe_unchanged(source: OpenCoreSource, rows: list, same: dict, unused: set) -> list:
+def describe_unchanged(source: OpenCoreSource, rows: list, same: dict, unused: set, kept: list) -> list:
     """Markdown lines for the PR: what wasn't updated, and why"""
     lines = ["", "### Not updated, and why", "",
              f"**Already the same as in OpenCore {source.version}** (compared byte for byte, so there's nothing to update):", ""]
@@ -508,7 +605,7 @@ def describe_unchanged(source: OpenCoreSource, rows: list, same: dict, unused: s
         if names:
             shown = ", ".join(f"`{name}`" + (" (`BOOTx64.efi` in the release)" if name.endswith("/boot.efi") else "") for name in names)
             unchanged.append(f"- In `{file}`: {shown}")
-    unchanged += [f"- `{file}`" for file, changed, _ in rows if not changed and file not in (*same, CONFIG_FILE, CONSTANTS_FILE)]
+    unchanged += [f"- `{file}`" for file, changed, _ in rows if not changed and file not in (*same, CONFIG_FILE, CONSTANTS_FILE, RESOURCES_FILE)]
     lines += unchanged or ["- nothing, every file changed"]
 
     settled = {CONFIG_FILE: "it already has every setting this release requires",
@@ -516,6 +613,9 @@ def describe_unchanged(source: OpenCoreSource, rows: list, same: dict, unused: s
     settled = [f"- `{file}`: {settled[file]}" for file, changed, _ in rows if not changed and file in settled]
     if settled:
         lines += ["", "**Nothing to change:**", "", *settled]
+
+    if kept:
+        lines += ["", f"**In `{RESOURCES_FILE}`:**", "", *[f"- {line}" for line in kept]]
 
     # The drivers in payloads/Drivers are listed as unused because they aren't in the OpenCore zips
     shipped = {PurePosixPath(path).name for path in SOURCES["OpenCorePkg"]["files"]}
@@ -541,11 +641,19 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
     """Returns (rows, warnings, notes, headline, Markdown lines with the changes in OpenCore). rows: (file, status, what changed)."""
     shipped = opencore_version()
     latest = github_api(f"repos/{REPO}/releases/latest")["tag_name"]
+    resources, resource_changes, kept, commit = update_resources()
+    resources_row = (RESOURCES_FILE, resources is not None, ", ".join(f"{code(PurePosixPath(name).name)} ({status})" for name, status in resource_changes))
+    resources_text = describe_resources(resource_changes, commit) if resource_changes else []
     if version_tuple(shipped) > version_tuple(latest):
-        return [], [], [
+        if apply and resources is not None:
+            (ROOT / RESOURCES_FILE).write_bytes(resources)
+        return [resources_row], [], [
             (f"BridgePatcher ships a nightly build of OpenCore {shipped}, which {REPO} hasn't released yet "
-            f"(latest release: {latest}). It's kept, and switched to the official {shipped} once that is out.")
-        ], f"OpenCore {shipped} (nightly) is newer than the latest release.", []
+             f"(latest release: {latest}). It's kept, and switched to the official {shipped} once that is out.")
+        ], (f"OpenCore {shipped} (nightly) is newer than the latest release"
+            + (", only OpenCanopy's images, labels and fonts are updated." if resource_changes else ".")), [
+            *resources_text, "", "### Not updated, and why", "", "- OpenCore itself: the shipped nightly is newer than the latest release, see below",
+            *[f"- In `{RESOURCES_FILE}`: {line}" for line in kept]]
 
     sources = {variant: OpenCoreSource("OpenCorePkg", {"repo": REPO}, latest, variant) for variant in VARIANTS}
     unused = unused_files()
@@ -577,6 +685,10 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
         new_files[CONFIG_FILE] = config
     rows.append((CONFIG_FILE, config is not None, ", ".join(code(name) for name in settings)))
 
+    if resources is not None:
+        new_files[RESOURCES_FILE] = resources
+    rows.append(resources_row)
+
     if shipped != latest:
         new_files[CONSTANTS_FILE] = update_constants(latest)
     rows.append((CONSTANTS_FILE, shipped != latest, f"{shipped} → {latest}" if shipped != latest else ""))
@@ -584,7 +696,7 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
     warnings = [f"OpenCore {latest} has `{name}`, which BridgePatcher doesn't ship. Add it to the OpenCore zips, "
                 f"or to the unused files in {MANUAL_SCRIPT}." for name in sorted(added)] + config_warnings
     # Before writing: it reads when the shipped OpenCore was built
-    changes = describe_changes(sources["RELEASE"], shipped, latest, warnings) if new_files else []
+    changes = describe_changes(sources["RELEASE"], shipped, latest, warnings) if new_files.keys() - {RESOURCES_FILE} else []
 
     if settings:
         changes = ["", "### New settings in config.plist", "",
@@ -592,7 +704,7 @@ def update(apply: bool) -> tuple[list, list, list, str, list]:
                    "switched off, unless a warning below says otherwise, so they change nothing until BridgePatcher uses them:"), "",
                    *[f"- {code(name)}: {code(' '.join(line.strip() for line in config_xml(value, 0)))}" for name, value in settings.items()], *changes]
 
-    changes += describe_unchanged(sources["RELEASE"], rows, same, unused)
+    changes = [*resources_text, *changes, *describe_unchanged(sources["RELEASE"], rows, same, unused, kept)]
 
     # Only write once every file was found and checked, so OpenCore is never half updated
     if apply:

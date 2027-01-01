@@ -79,7 +79,8 @@ OPENCORE_VERSION_RE = re.compile(r'opencore_version_non_t2\s*:\s*str\s*=\s*"(\d+
 RELEASE_TAG_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 # Where every tracked file comes from.
-#   type "git":     repo, branch (None = default branch), dir = folder in that repo
+#   type "git":     repo, branch (None = default branch), dir = folder in that repo,
+#                   history (optional) = also get the older versions of the files
 #   type "opencore": entry inside OpenCore-<version>-RELEASE.zip
 # "watch" folders (same layout as ours) are compared as a whole to report files
 # upstream added that we don't have.
@@ -210,7 +211,9 @@ class GitSource:
         self.dir = work_dir / name
         paths = sorted(set(config["files"].values()) | set(config["watch"]))
         url = f"https://github.com/{self.repo}.git"
-        clone = ["clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout"]
+        clone = ["clone", "-q", "--filter=blob:none", "--no-checkout"]
+        if not config.get("history"):
+            clone += ["--depth", "1"]
         if config["branch"]:
             clone += ["--branch", config["branch"]]
         run_git([*clone, "--", url, str(self.dir)], work_dir)
@@ -238,6 +241,14 @@ class GitSource:
 
     def changed(self, path: str) -> str | None:
         return last_change_date(self.repo, path, self.commit)
+
+    def is_older_version(self, path: str, data: bytes) -> bool:
+        # Whether path had this content in an earlier commit (needs "history"). Git's own
+        # object name is only used to recognize the content here, not to trust it.
+        name = hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+        log = run_git(["log", "--format=", "--raw", "--no-abbrev", "--no-renames", "HEAD", "--", path], self.dir)
+        # :<old mode> <new mode> <old name> <new name> <status>\t<path>
+        return any(line.split()[3] == name for line in log.splitlines() if line.startswith(":"))
 
     def listed(self, folder: str) -> set:
         return {p for p in self.modes if p.startswith(folder.rstrip("/") + "/")}

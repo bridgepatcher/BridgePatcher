@@ -9,6 +9,9 @@ name: Update OpenCore
 #   - payloads/OpenCore/ocvalidate, macserial and disklabel, with their Linux versions
 #   - payloads/Drivers/NvmExpressDxe.efi and XhciDxe.efi
 #   - opencore_version_non_t2 in bridgepatcher/constants.py
+#   - payloads/Resources/Resources.zip: images, labels and fonts of OpenCanopy (the graphical
+#     boot menu) from acidanthera/OcBinaryData. OpenCanopy doesn't start if one it requires is
+#     missing. Missing files are added, older versions updated, BridgePatcher's own kept.
 #   - payloads/Config/config.plist: settings the release added, switched off. Without them
 #     ocvalidate, and with it --validate, fails. Existing settings are never changed.
 #
@@ -99,7 +102,7 @@ jobs:
       - name: Collect the changes
         id: diff
         run: |
-          git add -A -- payloads/OpenCore payloads/Drivers payloads/Config/config.plist bridgepatcher/constants.py
+          git add -A -- payloads/OpenCore payloads/Drivers payloads/Config/config.plist payloads/Resources/Resources.zip bridgepatcher/constants.py
           if git status --porcelain --untracked-files=all | grep -qv '^M  '; then
             git status --short
             echo "::error::update_opencore.py changed something other than the existing OpenCore files."
@@ -152,7 +155,7 @@ jobs:
     uses: ./.github/workflows/test-update.yml
     with:
       artifact: opencore-update
-      allowed: '^(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|payloads/Config/config\.plist|bridgepatcher/constants\.py)$'
+      allowed: '^(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|payloads/Config/config\.plist|payloads/Resources/Resources\.zip|bridgepatcher/constants\.py)$'
 
   # Only opens a PR for an update that passed the tests. Without an update it still runs,
   # to close outdated bot PRs.
@@ -220,7 +223,7 @@ jobs:
             # The update job downloads files from another repository, so only accept changes
             # to the existing OpenCore files, only a new version number in constants.py and only
             # new lines in config.plist
-            outside=$(git diff --cached --name-status | grep -vE '^M[[:space:]]+(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|payloads/Config/config\.plist|bridgepatcher/constants\.py)$' || true)
+            outside=$(git diff --cached --name-status | grep -vE '^M[[:space:]]+(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|payloads/Config/config\.plist|payloads/Resources/Resources\.zip|bridgepatcher/constants\.py)$' || true)
             if [ -n "$outside" ]; then
               echo "::error::The update changes files it shouldn't touch:"
               echo "$outside"
@@ -274,7 +277,7 @@ jobs:
             echo
             echo "It's opened as a draft with the \`$HW_LABEL\` label, and the **Hardware test** check fails while the label is on it. After testing on a Mac, mark it ready for review and remove the label."
             echo
-            echo "Every file was copied byte for byte from the release linked above, whose zips were only used after their SHA-256 matched the digest GitHub publishes. The OpenCore zips were packed again with the same files as before."
+            echo "Every file was copied byte for byte from the release linked above, whose zips were only used after their SHA-256 matched the digest GitHub publishes. The OpenCore zips were packed again with the same files as before. OpenCanopy's images, labels and fonts come from the OcBinaryData commit linked above, if any changed."
             echo
             echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check, the malware and license checks and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
             echo
@@ -284,7 +287,7 @@ jobs:
             echo
             echo "<details><summary>Deutsch</summary>"
             echo
-            echo "Automatische Aktualisierung von OpenCore (OpenCore-RELEASE.zip, OpenCore-DEBUG.zip, ocvalidate, macserial, disklabel, NvmExpressDxe, XhciDxe, die Version in constants.py und neue, ausgeschaltete Einstellungen in config.plist) auf die neueste offizielle Version, auch von einem Nightly-Build aus. Die Änderungen in OpenCore und mögliche behobene Sicherheitslücken samt Auswirkung stehen oben auf Englisch; bei Commits ist die Auswirkung die allgemeine dieser Art von Fehler, nicht von OpenCorePkg bestätigt. Unter „Not updated, and why“ steht, was nicht aktualisiert wurde und warum, z. B. weil die Datei schon mit der offiziellen Version identisch ist. Ein fehlerhaftes OpenCore kann einen Mac am Starten hindern: bitte vor dem Mergen OpenCore mit diesem Branch bauen, installieren und auf echter Hardware (T2 und ohne T2) testen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
+            echo "Automatische Aktualisierung von OpenCore (OpenCore-RELEASE.zip, OpenCore-DEBUG.zip, ocvalidate, macserial, disklabel, NvmExpressDxe, XhciDxe, Bilder, Beschriftungen und Schriften des Bootmenüs (OpenCanopy), die Version in constants.py und neue, ausgeschaltete Einstellungen in config.plist) auf die neueste offizielle Version, auch von einem Nightly-Build aus. Die Änderungen in OpenCore und mögliche behobene Sicherheitslücken samt Auswirkung stehen oben auf Englisch; bei Commits ist die Auswirkung die allgemeine dieser Art von Fehler, nicht von OpenCorePkg bestätigt. Unter „Not updated, and why“ steht, was nicht aktualisiert wurde und warum, z. B. weil die Datei schon mit der offiziellen Version identisch ist. Ein fehlerhaftes OpenCore kann einen Mac am Starten hindern: bitte vor dem Mergen OpenCore mit diesem Branch bauen, installieren und auf echter Hardware (T2 und ohne T2) testen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
             echo "</details>"
           } > "$RUNNER_TEMP/pr.md"
 
