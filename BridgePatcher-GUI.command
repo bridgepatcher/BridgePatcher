@@ -5,6 +5,8 @@ PyInstaller Entry Point - Hardened with Full Extraction Fix
 import sys
 import logging
 
+if not sys.version_info >= (3,13):
+	sys.exit(3)
 # SECURITY FIX: Remove the current directory from the search path.
 if "" in sys.path:
     sys.path.remove("")
