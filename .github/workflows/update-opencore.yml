@@ -9,6 +9,8 @@ name: Update OpenCore
 #   - payloads/OpenCore/ocvalidate, macserial and disklabel, with their Linux versions
 #   - payloads/Drivers/NvmExpressDxe.efi and XhciDxe.efi
 #   - opencore_version_non_t2 in bridgepatcher/constants.py
+#   - payloads/Config/config.plist: settings the release added, switched off. Without them
+#     ocvalidate, and with it --validate, fails. Existing settings are never changed.
 #
 # Nightly builds are switched to the official release as soon as it's out. Both have the
 # same version number, so the files are compared, not only the version. A nightly of a
@@ -32,7 +34,7 @@ name: Update OpenCore
 #
 # The update runs in a job that can only read the repository, since it downloads files from
 # another repository. A second job applies the result, checks that it only modifies the files
-# above (and only the version in constants.py), and opens the PR from a
+# above (only the version in constants.py, and only new lines in config.plist), and opens the PR from a
 # bot/update-opencore-<hash> branch. The same update on a later run reuses the open PR; a
 # newer update replaces it, and an open bot PR is closed once main has nothing left to update.
 #
@@ -95,7 +97,7 @@ jobs:
       - name: Collect the changes
         id: diff
         run: |
-          git add -A -- payloads/OpenCore payloads/Drivers bridgepatcher/constants.py
+          git add -A -- payloads/OpenCore payloads/Drivers payloads/Config/config.plist bridgepatcher/constants.py
           if git status --porcelain --untracked-files=all | grep -qv '^M  '; then
             git status --short
             echo "::error::update_opencore.py changed something other than the existing OpenCore files."
@@ -148,7 +150,7 @@ jobs:
     uses: ./.github/workflows/test-update.yml
     with:
       artifact: opencore-update
-      allowed: '^(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|bridgepatcher/constants\.py)$'
+      allowed: '^(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|payloads/Config/config\.plist|bridgepatcher/constants\.py)$'
 
   # Only opens a PR for an update that passed the tests. Without an update it still runs,
   # to close outdated bot PRs.
@@ -214,8 +216,9 @@ jobs:
 
             git apply --index "$RUNNER_TEMP/in/opencore.patch"
             # The update job downloads files from another repository, so only accept changes
-            # to the existing OpenCore files, and only a new version number in constants.py
-            outside=$(git diff --cached --name-status | grep -vE '^M[[:space:]]+(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|bridgepatcher/constants\.py)$' || true)
+            # to the existing OpenCore files, only a new version number in constants.py and only
+            # new lines in config.plist
+            outside=$(git diff --cached --name-status | grep -vE '^M[[:space:]]+(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|payloads/Config/config\.plist|bridgepatcher/constants\.py)$' || true)
             if [ -n "$outside" ]; then
               echo "::error::The update changes files it shouldn't touch:"
               echo "$outside"
@@ -225,6 +228,10 @@ jobs:
             if ! diff <(git show HEAD:bridgepatcher/constants.py | sed -E "$version") \
                       <(git show :bridgepatcher/constants.py | sed -E "$version"); then
               echo "::error::The update changes more in constants.py than the OpenCore version."
+              exit 1
+            fi
+            if git diff --cached --numstat -- payloads/Config/config.plist | awk '$2 != 0 { bad = 1 } END { exit !bad }'; then
+              echo "::error::The update changes or removes existing lines in config.plist."
               exit 1
             fi
             git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
@@ -290,7 +297,7 @@ jobs:
             echo
             echo "<details><summary>Deutsch</summary>"
             echo
-            echo "Automatische Aktualisierung von OpenCore (OpenCore-RELEASE.zip, OpenCore-DEBUG.zip, ocvalidate, macserial, disklabel, NvmExpressDxe, XhciDxe und die Version in constants.py) auf die neueste offizielle Version, auch von einem Nightly-Build aus. Die Änderungen in OpenCore und mögliche behobene Sicherheitslücken samt Auswirkung stehen oben auf Englisch; bei Commits ist die Auswirkung die allgemeine dieser Art von Fehler, nicht von OpenCorePkg bestätigt. Ein fehlerhaftes OpenCore kann einen Mac am Starten hindern: bitte vor dem Mergen OpenCore mit diesem Branch bauen, installieren und auf echter Hardware (T2 und ohne T2) testen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
+            echo "Automatische Aktualisierung von OpenCore (OpenCore-RELEASE.zip, OpenCore-DEBUG.zip, ocvalidate, macserial, disklabel, NvmExpressDxe, XhciDxe, die Version in constants.py und neue, ausgeschaltete Einstellungen in config.plist) auf die neueste offizielle Version, auch von einem Nightly-Build aus. Die Änderungen in OpenCore und mögliche behobene Sicherheitslücken samt Auswirkung stehen oben auf Englisch; bei Commits ist die Auswirkung die allgemeine dieser Art von Fehler, nicht von OpenCorePkg bestätigt. Ein fehlerhaftes OpenCore kann einen Mac am Starten hindern: bitte vor dem Mergen OpenCore mit diesem Branch bauen, installieren und auf echter Hardware (T2 und ohne T2) testen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
             echo "</details>"
           } > "$RUNNER_TEMP/pr.md"
 
