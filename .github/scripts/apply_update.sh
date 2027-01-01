@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Applies the result of an automated update workflow (update-patcher-support-pkg.yml,
-# update-kexts.yml, update-efi-payloads.yml) to a checkout of the commit the update
-# started from, so test-update.yml can test the tree the PR would contain.
+# update-kexts.yml, update-efi-payloads.yml, update-opencore.yml) to a checkout of the
+# commit the update started from, so test-update.yml can test the tree the PR would contain.
 #
 # The update jobs read code and files from other repositories, so their result is only
 # applied if it changes nothing but the files the update is meant to change (the same
@@ -10,8 +10,9 @@
 # The input folder holds either
 #   update.bundle  commits on top of BASE_SHA (update-patcher-support-pkg.yml); only a
 #                  plain line of commits committed by github-actions[bot] is accepted
-#   one *.patch    a staged diff (update-kexts.yml, update-efi-payloads.yml); it's
-#                  applied and committed locally as github-actions[bot]
+#   one *.patch    a staged diff (update-kexts.yml, update-efi-payloads.yml,
+#                  update-opencore.yml); it's applied and committed locally as
+#                  github-actions[bot]
 #
 # Run a copy outside REPO_DIR: applying the update rewrites files there.
 #

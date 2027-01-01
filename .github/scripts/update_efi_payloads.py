@@ -244,7 +244,7 @@ class GitSource:
 
 
 class OpenCoreSource:
-    def __init__(self, name: str, config: dict, version: str):
+    def __init__(self, name: str, config: dict, version: str, variant: str = "RELEASE"):
         self.name = name
         self.repo = config["repo"]
         try:
@@ -260,7 +260,7 @@ class OpenCoreSource:
                     f"These files are checked again once {version} is released."
                 ) from e
             raise UpdateError(f"{self.repo} has no release {version} (latest release: {latest})") from e
-        asset_name = f"OpenCore-{version}-RELEASE.zip"
+        asset_name = f"OpenCore-{version}-{variant}.zip"
         asset = next((a for a in release.get("assets", []) if a.get("name") == asset_name), None)
         if asset is None:
             raise UpdateError(f"{self.repo} release {version} has no {asset_name}")

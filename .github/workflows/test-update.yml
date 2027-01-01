@@ -1,7 +1,8 @@
 name: Test an automated update
 
 # Called by the daily update workflows (update-patcher-support-pkg.yml for PatcherSupportPkg
-# and the root patch sets, update-kexts.yml, update-efi-payloads.yml for ACPI and drivers)
+# and the root patch sets, update-kexts.yml, update-efi-payloads.yml for ACPI and drivers,
+# update-opencore.yml)
 # between their update and propose jobs. Their propose job only pushes a branch and opens a
 # PR once every job here has passed, so an update that breaks the patcher, adds a kext that
 # can't load or brings in malware never becomes a PR. It's reported in the workflow's

@@ -1,0 +1,415 @@
+name: Update OpenCore
+
+# Once a day, checks whether acidanthera/OpenCorePkg has a newer official release than the
+# OpenCore BridgePatcher ships and, if so, opens a PR that updates it. It runs
+# .github/scripts/update_opencore.py, which updates everything that has to match, all
+# together or not at all:
+#   - payloads/OpenCore/OpenCore-RELEASE.zip and OpenCore-DEBUG.zip (OpenCore.efi, boot.efi,
+#     OpenRuntime and the other drivers and tools)
+#   - payloads/OpenCore/ocvalidate, macserial and disklabel, with their Linux versions
+#   - payloads/Drivers/NvmExpressDxe.efi and XhciDxe.efi
+#   - opencore_version_non_t2 in bridgepatcher/constants.py
+#
+# Nightly builds are switched to the official release as soon as it's out. Both have the
+# same version number, so the files are compared, not only the version. A nightly of a
+# version that isn't released yet is newer than every release and is kept until then.
+# Nightlies themselves are still added by hand.
+#
+# A release zip is only used when its SHA-256 matches the digest GitHub publishes. The zips
+# keep the files they have now; new files in a release are reported. The other UEFI drivers
+# and the SSDTs are updated by update-efi-payloads.yml, kexts by update-kexts.yml.
+#
+# The PR lists the files that changed, every OpenCorePkg commit since the shipped OpenCore was
+# built, OpenCorePkg's changelog, and possible vulnerability fixes with their impact (from its
+# security advisories and commit messages, see the script). For a commit, the impact is the
+# general one of that kind of bug and marked as such.
+#
+# A bad OpenCore stops a Mac from booting. That's why nothing is pushed to main: every
+# update is a PR that a maintainer tests on real hardware and merges by hand (no
+# auto-merge). Like in update-patcher-support-pkg.yml, it's opened as a draft with the
+# "needs hardware test" label, and hardware-test-gate.yml fails while the label is on it.
+# After testing on a Mac, mark the PR ready for review and remove the label.
+#
+# The update runs in a job that can only read the repository, since it downloads files from
+# another repository. A second job applies the result, checks that it only modifies the files
+# above (and only the version in constants.py), and opens the PR from a
+# bot/update-opencore-<hash> branch. The same update on a later run reuses the open PR; a
+# newer update replaces it, and an open bot PR is closed once main has nothing left to update.
+#
+# Before anything is pushed, test-update.yml tests the update (--validate, the OpenCore check
+# with the new ocvalidate, malware and license checks, ...). Only an update that passes
+# becomes a PR; one that fails is reported in the tracking issue below instead. This doesn't
+# replace the test on a real Mac.
+#
+# PRs opened with GITHUB_TOKEN don't trigger other workflows, so the required checks don't
+# start by themselves. If the bot app of the update-user-agents workflow is set up (variable
+# UA_APP_ID, secret UA_APP_PRIVATE_KEY), its token is used here as well and the checks start
+# normally. Without it, close and reopen the PR to start them.
+#
+# Anything that needs a maintainer or a failed run is kept in one tracking issue ("OpenCore
+# update check needs attention"), updated on every run and closed once a run is clean again.
+#
+# Run it by hand from the Actions tab ("Run workflow") to check right away.
+
+on:
+  schedule:
+    - cron: "53 4 * * *"   # daily, 04:53 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-opencore
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository_owner == 'bridgepatcher'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      key: ${{ steps.diff.outputs.key }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+
+      - name: Update OpenCore
+        id: update
+        env:
+          # Read-only, only raises GitHub's API rate limit
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I .github/scripts/update_opencore.py --summary "$RUNNER_TEMP/summary.md"
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '\[!WARNING\]' "$RUNNER_TEMP/summary.md"; then
+            echo "::warning::The release has files that need a maintainer, see the run summary."
+          fi
+
+      - name: Collect the changes
+        id: diff
+        run: |
+          git add -A -- payloads/OpenCore payloads/Drivers bridgepatcher/constants.py
+          if git status --porcelain --untracked-files=all | grep -qv '^M  '; then
+            git status --short
+            echo "::error::update_opencore.py changed something other than the existing OpenCore files."
+            exit 1
+          fi
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/out"
+          git diff --cached --binary > "$RUNNER_TEMP/out/opencore.patch"
+          cp "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/out/summary.md"
+          # The new files and the version identify the update. Not the patch itself: that also
+          # changes whenever something else in constants.py does, e.g. the patcher version.
+          key=$( { git diff --cached --name-only -- payloads | xargs git ls-files -s --; \
+                   grep 'opencore_version_non_t2:' bridgepatcher/constants.py; } | shasum -a 256 | cut -c1-12)
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # For the report job: the summary (if the script got that far) and whether it ran
+      - name: Save the check result
+        if: always()
+        env:
+          UPDATE_OUTCOME: ${{ steps.update.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"
+          echo "$UPDATE_OUTCOME" > "$RUNNER_TEMP/result/outcome"
+          if [ -f "$RUNNER_TEMP/summary.md" ]; then cp "$RUNNER_TEMP/summary.md" "$RUNNER_TEMP/result/summary.md"; fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: opencore-check-result
+          path: ${{ runner.temp }}/result/
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          name: opencore-update
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  # Tests the update before it can become a PR (see test-update.yml)
+  test:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test-update.yml
+    with:
+      artifact: opencore-update
+      allowed: '^(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|bridgepatcher/constants\.py)$'
+
+  # Only opens a PR for an update that passed the tests. Without an update it still runs,
+  # to close outdated bot PRs.
+  propose:
+    needs: [update, test]
+    if: >-
+      always() && needs.update.result == 'success' &&
+      (needs.test.outputs.result == 'passed' || (needs.test.result == 'skipped' && needs.update.outputs.changed != 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # Creating the "needs hardware test" label if it doesn't exist yet
+      issues: write
+    env:
+      BASE: ${{ github.event.repository.default_branch }}
+      PREFIX: bot/update-opencore-
+      # hardware-test-gate.yml fails while a PR has this label
+      HW_LABEL: needs hardware test
+      GH_REPO: ${{ github.repository }}
+      HAS_APP: ${{ vars.UA_APP_ID != '' }}
+      CHANGED: ${{ needs.update.outputs.changed }}
+      KEY: ${{ needs.update.outputs.key }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The commit the update job started from, so the patch applies cleanly
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Create a token for the bot app
+        id: app-token
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.UA_APP_ID }}
+          private-key: ${{ secrets.UA_APP_PRIVATE_KEY }}
+          # Only this repository, and only what pushing the branch and opening the PR needs
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.CHANGED == 'true'
+        with:
+          name: opencore-update
+          path: ${{ runner.temp }}/in
+
+      - name: Open a PR with the update
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          git config core.hooksPath /dev/null
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          branch=""
+          if [ "$CHANGED" = true ]; then
+            case "$KEY" in
+              *[!0-9a-f]* | "") echo "::error::Unexpected update key '$KEY'."; exit 1 ;;
+            esac
+            branch="$PREFIX$KEY"
+
+            git apply --index "$RUNNER_TEMP/in/opencore.patch"
+            # The update job downloads files from another repository, so only accept changes
+            # to the existing OpenCore files, and only a new version number in constants.py
+            outside=$(git diff --cached --name-status | grep -vE '^M[[:space:]]+(payloads/OpenCore/(OpenCore-(RELEASE|DEBUG)\.zip|(ocvalidate|macserial|disklabel)(\.linux)?)|payloads/Drivers/(NvmExpressDxe|XhciDxe)\.efi|bridgepatcher/constants\.py)$' || true)
+            if [ -n "$outside" ]; then
+              echo "::error::The update changes files it shouldn't touch:"
+              echo "$outside"
+              exit 1
+            fi
+            version='s/(opencore_version_non_t2: str  = ")[0-9]+\.[0-9]+\.[0-9]+"/\1"/'
+            if ! diff <(git show HEAD:bridgepatcher/constants.py | sed -E "$version") \
+                      <(git show :bridgepatcher/constants.py | sed -E "$version"); then
+              echo "::error::The update changes more in constants.py than the OpenCore version."
+              exit 1
+            fi
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -F - <<'EOF'
+          Update OpenCore to the latest official release
+
+          Generated by the update-opencore workflow.
+          EOF
+          fi
+
+          # Close bot PRs for any other (outdated) update
+          gh pr list --base "$BASE" --state open --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"$PREFIX\")) | \"\(.number) \(.headRefName)\"" |
+          while read -r old old_branch; do
+            [ "$old_branch" = "$branch" ] && continue
+            if [ -n "$branch" ]; then
+              msg="Superseded by a newer OpenCore update. / Durch eine neuere OpenCore-Aktualisierung ersetzt."
+            else
+              msg="✅ OpenCore on \`$BASE\` is up to date. Closing. / OpenCore auf \`$BASE\` ist aktuell. Wird geschlossen."
+            fi
+            gh pr close "$old" --comment "$msg" > /dev/null
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$old_branch" > /dev/null 2>&1 \
+              || echo "::warning::Closed #$old but couldn't delete its branch $old_branch - delete it by hand."
+            echo "Closed outdated PR #$old."
+          done
+
+          if [ -z "$branch" ]; then
+            echo "OpenCore on $BASE is up to date."
+            exit 0
+          fi
+
+          pr=$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            echo "This update is already proposed in #$pr."
+            exit 0
+          fi
+
+          # The branch may already exist from an earlier run whose PR couldn't be created.
+          # Reuse it then - pushing a new commit there would be a force push.
+          if git ls-remote --exit-code -q "$remote" "refs/heads/$branch" > /dev/null; then
+            echo "Branch $branch already exists, reusing it."
+          else
+            git push -q "$remote" "HEAD:refs/heads/$branch"
+            echo "Pushed $(git rev-parse --short HEAD) to $branch."
+          fi
+
+          {
+            echo "<!-- update-opencore -->"
+            cat "$RUNNER_TEMP/in/summary.md"
+            echo
+            echo "> [!IMPORTANT]"
+            echo "> A bad OpenCore stops a Mac from booting. Build and install OpenCore from this branch and test it on real hardware (T2 and non-T2) before merging. If you can, keep a USB drive with a working OpenCore ready. This PR is never merged automatically."
+            echo
+            echo "It's opened as a draft with the \`$HW_LABEL\` label, and the **Hardware test** check fails while the label is on it. After testing on a Mac, mark it ready for review and remove the label."
+            echo
+            echo "Every file was copied byte for byte from the release linked above, whose zips were only used after their SHA-256 matched the digest GitHub publishes. The OpenCore zips were packed again with the same files as before."
+            echo
+            echo "Before this PR was opened, the update passed the automated tests ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)): \`--validate\` on arm64 and Intel, the OpenCore check, the kext check, the malware and license checks and the other repository checks (test-update.yml). They don't replace the test on a real Mac."
+            echo
+            echo "Vor dem Öffnen dieses PRs hat die Aktualisierung die automatischen Tests bestanden (\`--validate\` auf arm64 und Intel, OpenCore-Check, Kext-Check, Malware- und Lizenz-Check und die übrigen Checks). Sie ersetzen den Test auf einem echten Mac nicht."
+            echo
+            echo "Opened by the daily update-opencore run. It's closed automatically when a newer update replaces it or \`$BASE\` is already up to date."
+            echo
+            echo "<details><summary>Deutsch</summary>"
+            echo
+            echo "Automatische Aktualisierung von OpenCore (OpenCore-RELEASE.zip, OpenCore-DEBUG.zip, ocvalidate, macserial, disklabel, NvmExpressDxe, XhciDxe und die Version in constants.py) auf die neueste offizielle Version, auch von einem Nightly-Build aus. Die Änderungen in OpenCore und mögliche behobene Sicherheitslücken samt Auswirkung stehen oben auf Englisch; bei Commits ist die Auswirkung die allgemeine dieser Art von Fehler, nicht von OpenCorePkg bestätigt. Ein fehlerhaftes OpenCore kann einen Mac am Starten hindern: bitte vor dem Mergen OpenCore mit diesem Branch bauen, installieren und auf echter Hardware (T2 und ohne T2) testen. Der PR wird als Entwurf mit dem Label \`$HW_LABEL\` geöffnet, und der Check **Hardware test** schlägt fehl, solange das Label gesetzt ist: nach dem Test auf einem Mac den PR als bereit markieren und das Label entfernen. Der PR wird nie automatisch gemergt und automatisch geschlossen, wenn eine neuere Aktualisierung ihn ersetzt oder \`$BASE\` schon aktuell ist."
+            echo "</details>"
+          } > "$RUNNER_TEMP/pr.md"
+
+          label_path="repos/$GITHUB_REPOSITORY/labels/$(jq -rn --arg l "$HW_LABEL" '$l|@uri')"
+          if ! gh api "$label_path" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/labels" -f name="$HW_LABEL" -f color=d93f0b \
+              -f description="Must be tested on a real Mac before merging (blocks hardware-test-gate.yml)" > /dev/null
+            echo "Created the label '$HW_LABEL'."
+          fi
+
+          # With GITHUB_TOKEN this needs "Allow GitHub Actions to create and approve
+          # pull requests" enabled for the organization AND the repository.
+          if ! url=$(gh pr create --draft --label "$HW_LABEL" --head "$branch" --base "$BASE" \
+                       --title "Update OpenCore" --body-file "$RUNNER_TEMP/pr.md" 2>"$RUNNER_TEMP/pr_err.txt"); then
+            cat "$RUNNER_TEMP/pr_err.txt"
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1"
+            echo "::error::Couldn't create the PR (is 'Allow GitHub Actions to create and approve pull requests' enabled in the org and repo settings?). The update is on $branch - open the PR manually: $compare"
+            exit 1
+          fi
+          echo "Opened PR ${url##*/}."
+
+          if [ "$HAS_APP" != true ]; then
+            echo "::warning::UA_APP_ID isn't set, so the required checks won't start on ${url##*/} by themselves (PRs opened with GITHUB_TOKEN don't trigger workflows). Close and reopen the PR to start them, or set up the app."
+          fi
+
+  # Keeps whatever needs a maintainer in one tracking issue
+  report:
+    needs: [update, test]
+    if: >-
+      always() && needs.update.result != 'skipped' && needs.update.result != 'cancelled' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          name: opencore-check-result
+          path: ${{ runner.temp }}/result
+
+      - name: Update tracking issue
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          UPDATE_RESULT: ${{ needs.update.result }}
+          # Not needs.test.result: that also counts a job without a runner whose fallback passed
+          TEST_RESULT: ${{ needs.test.result == 'skipped' && 'skipped' || needs.test.outputs.result || 'failed' }}
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- update-opencore-report -->';
+            const TITLE = 'OpenCore update check needs attention';
+            const { owner, repo } = context.repo;
+            const dir = `${process.env.RUNNER_TEMP}/result`;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const read = f => { try { return fs.readFileSync(`${dir}/${f}`, 'utf8').trim(); } catch { return null; } };
+
+            const outcome = read('outcome') || 'unknown';
+            const summary = read('summary.md');
+            const failed = process.env.UPDATE_RESULT !== 'success' || outcome !== 'success' || summary === null;
+            // Skipped: there was nothing to test (no update, or the update job failed)
+            const testNotRun = process.env.TEST_RESULT === 'not-run';
+            const testFailed = !testNotRun && !['passed', 'skipped'].includes(process.env.TEST_RESULT);
+            // The summary contains file names from another repository: keep only its
+            // warnings, without mentions
+            const warnings = (summary || '').split('\n')
+              .filter(l => l.startsWith('> ') && !l.startsWith('> [!') && l !== '> Needs a maintainer:')
+              .map(l => l.slice(2).replace(/@/g, '@​').slice(0, 1000));
+
+            // Only our own issue - anybody can paste the marker into an issue
+            const issues = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', creator: 'github-actions[bot]', per_page: 100 });
+            const ours = issues.filter(i => !i.pull_request && i.body && i.body.includes(MARKER));
+            const existing = ours.find(i => i.state === 'open') || ours[0];
+
+            if (!failed && !testFailed && !testNotRun && !warnings.length) {
+              if (existing && existing.state === 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body:
+                  `✅ The OpenCore update check has nothing left that needs a maintainer ([run](${runUrl})). Closing.\n\n` +
+                  `✅ Der OpenCore-Update-Check hat nichts mehr, das einen Maintainer braucht. Wird geschlossen.` });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed' });
+              }
+              return;
+            }
+
+            let body =
+              `${MARKER}\n` +
+              `Automatic report of the daily update-opencore run ([run](${runUrl})). ` +
+              `Updated on every run and closed automatically once a run is clean.\n\n` +
+              `<details><summary>Deutsch</summary>\n\n` +
+              `Automatischer Bericht des täglichen update-opencore-Laufs. Wird bei jedem Lauf ` +
+              `aktualisiert und automatisch geschlossen, sobald ein Lauf nichts mehr findet. Fehlgeschlagen = nichts wurde geändert; ` +
+              `Warnungen = die neue OpenCore-Version enthält Dateien, über die ein Maintainer entscheiden muss.\n</details>\n\n`;
+            if (failed) {
+              body += `## ❌ The check failed\n\nThe update script stopped (${outcome}), so nothing was changed and no update PR was opened. ` +
+                      `See the [run log](${runUrl}).\n\n`;
+            }
+            if (testNotRun) {
+              body += `## ⏳ The update couldn't be tested completely\n\n` +
+                `An update was found and no test failed, but at least one test didn't run, usually because GitHub had no macOS runner free. ` +
+                `Untested updates don't become a PR. The next daily run retries; to test it now, re-run the failed jobs of the [run](${runUrl}).\n\n` +
+                `Kein Test ist fehlgeschlagen, aber mindestens einer lief nicht, meist weil GitHub keinen macOS-Runner frei hatte. ` +
+                `Deshalb wurde kein PR geöffnet. Der nächste tägliche Lauf versucht es erneut.\n\n`;
+            }
+            if (testFailed) {
+              body += `## ❌ The update didn't pass the tests\n\n` +
+                `An update was found, but it failed the automated tests (test-update.yml: --validate, the OpenCore ` +
+                `check, the kext check, the malware and license checks, ...), so no PR was opened. See the [run](${runUrl}).\n\n` +
+                `Die Aktualisierung hat die automatischen Tests nicht bestanden, deshalb wurde kein PR geöffnet.\n\n`;
+            }
+            if (warnings.length) {
+              body += `## ⚠️ ${warnings.length} item(s) need a maintainer\n\n` + warnings.map(w => `- ${w}`).join('\n') + `\n`;
+            }
+
+            if (existing) {
+              if (existing.body === body && existing.state === 'open') return;
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, title: TITLE, body, state: 'open' });
+              if (existing.state !== 'open') {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `Reopened: the OpenCore update check needs attention again ([run](${runUrl})).` });
+              }
+            } else {
+              await github.rest.issues.create({ owner, repo, title: TITLE, body });
+            }
