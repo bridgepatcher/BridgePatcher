@@ -70,7 +70,7 @@ After signing in, the build checks your account against the typosquatting tracke
 ## Universal2 builds (Intel + Apple Silicon)
 By default the patcher is built as an Intel app. To build one app that runs natively on both Intel and Apple Silicon Macs:
 1. Use Python 3.13 from python.org (its installer is universal2)
-2. Install the dependencies with `python3 -m ci_tooling.build_modules.universal2 --requirements requirements.txt` instead of `pip3 install -r requirements.txt`. pip only installs the Apple Silicon (or only the Intel) version of packages such as wxPython; this command replaces them with universal2 builds
+2. Install the dependencies with `python3 -m ci_tooling.build_modules.universal2 --requirements requirements.txt` instead of `pip3 install -r requirements.txt`. pip only installs the Apple Silicon (or only the Intel) version of packages such as wxPython; this command replaces them with universal2 builds. It also leaves out numpy, which wxPython asks for but BridgePatcher doesn't use, and which doesn't run on Macs without SSE4.2
 3. Build with `python3 Build-Project.command --target-arch universal2`. Add `--use-python-openssl` to use the OpenSSL that python.org's Python ships instead of MacPorts'
 
 ## Release builds on GitHub Actions
