@@ -1,8 +1,10 @@
-"""Unit tests for the warning before a spoofed serial number is used on an MDM enrolled Mac."""
+"""Unit tests for the warning before a spoofed serial number is used on a managed Mac."""
 
 import importlib
+import pathlib
 import plistlib
 import subprocess
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -82,7 +84,7 @@ class TestMDM(unittest.TestCase):
 
     def test_enrollment_checked_once_if_unknown(self):
         constants = _constants(mdm_enrolled=None)
-        with self._profile(), mock.patch.object(self.mdm, "is_enrolled", return_value=True) as enrolled:
+        with self._profile(), mock.patch.object(self.mdm, "is_managed", return_value=True) as enrolled:
             for _ in range(2):
                 self.assertIs(self.mdm.managed_update_setting(constants, "AutoAppUpdates"), True)
         enrolled.assert_called_once_with()
@@ -126,6 +128,49 @@ class TestMDM(unittest.TestCase):
             with mock.patch.object(self.mdm.subprocess, "run", side_effect=error):
                 self.assertFalse(self.mdm.is_enrolled())
 
+    def test_assigned(self):
+        with tempfile.TemporaryDirectory() as folder:
+            found, not_found = pathlib.Path(folder, "found"), pathlib.Path(folder, "not_found")
+            with mock.patch.multiple(self.mdm, ACTIVATION_RECORD_PATH=str(found), NO_ACTIVATION_RECORD_PATH=str(not_found)):
+                self.assertFalse(self.mdm.is_assigned())
+                found.touch()
+                self.assertTrue(self.mdm.is_assigned())
+                not_found.touch()
+                self.assertFalse(self.mdm.is_assigned())
+        with mock.patch.object(self.mdm.os, "stat", side_effect=PermissionError()):
+            self.assertFalse(self.mdm.is_assigned())
+
+    def test_chrome_managed(self):
+        key = "CloudManagementEnrollmentToken"
+        with tempfile.TemporaryDirectory() as folder:
+            token = pathlib.Path(folder, key)
+            with mock.patch.object(self.mdm, "CHROME_TOKEN_PATH", str(token)):
+                for profile, expected in (({}, False), ({key: "secret"}, True), ({key: " "}, False), ({key: 1}, False)):
+                    with self.subTest(profile=profile), self._profile(**profile):
+                        self.assertIs(self.mdm.is_chrome_managed(), expected)
+                with self._profile():
+                    token.touch()
+                    self.assertFalse(self.mdm.is_chrome_managed())
+                    token.write_text("secret", encoding="utf-8")
+                    self.assertTrue(self.mdm.is_chrome_managed())
+
+    def test_chrome_policy_is_read_from_chrome(self):
+        forced = mock.Mock(return_value=False)
+        with mock.patch.dict("sys.modules", {"CoreFoundation": types.SimpleNamespace(
+            CFPreferencesAppValueIsForced=forced, CFPreferencesCopyAppValue=None)}):
+            self.mdm.is_chrome_managed()
+        forced.assert_called_once_with("CloudManagementEnrollmentToken", "com.google.Chrome")
+
+    def test_managed(self):
+        checks = ("is_enrolled", "is_assigned", "is_chrome_managed")
+        for managed in (None, *checks):
+            with self.subTest(managed=managed), \
+                 mock.patch.multiple(self.mdm, **{check: mock.Mock(return_value=check == managed) for check in checks}):
+                self.assertIs(self.mdm.is_managed(), managed is not None)
+                constants = _constants(mdm_enrolled=None)
+                with self._profile():
+                    self.assertIs(self.mdm.managed_update_setting(constants, "AutoAppUpdates"), True if managed else None)
+
     def test_build_changes_serial(self):
         both = ("C02TEST00001", "C02000000TEST0001")
         for expected, constants in (
@@ -168,7 +213,7 @@ class TestMDM(unittest.TestCase):
     def _sync(self, constants, synchronized=True, policy=None, enrolled=True):
         core_foundation = types.SimpleNamespace(CFPreferencesAppSynchronize=mock.Mock(return_value=synchronized))
         with mock.patch.dict("sys.modules", {"CoreFoundation": core_foundation}), \
-             mock.patch.object(self.mdm, "is_enrolled", return_value=enrolled), \
+             mock.patch.object(self.mdm, "is_managed", return_value=enrolled), \
              mock.patch.object(self.mdm, "serial_policy", return_value=policy):
             result = self.mdm.sync_policies(constants)
         core_foundation.CFPreferencesAppSynchronize.assert_called_once_with("com.bridgepatcher.bridgepatcher")
@@ -187,7 +232,7 @@ class TestMDM(unittest.TestCase):
     def test_failed_sync_keeps_the_last_time(self):
         constants = _constants(mdm_enrolled=None, mdm_last_sync=1.0)
         self.assertFalse(self._sync(constants, synchronized=False))
-        with mock.patch.dict("sys.modules", {"CoreFoundation": None}), mock.patch.object(self.mdm, "is_enrolled", return_value=True):
+        with mock.patch.dict("sys.modules", {"CoreFoundation": None}), mock.patch.object(self.mdm, "is_managed", return_value=True):
             self.assertFalse(self.mdm.sync_policies(constants))
         self.assertEqual(constants.mdm_last_sync, 1.0)
 
@@ -295,7 +340,7 @@ class TestMDM(unittest.TestCase):
             (False, False, True,  False),
         ):
             with self.subTest(policy=policy, enrolled=enrolled), \
-                 mock.patch.object(self.mdm, "is_enrolled", return_value=enrolled), \
+                 mock.patch.object(self.mdm, "is_managed", return_value=enrolled), \
                  mock.patch.object(self.mdm, "serial_policy", return_value=policy), \
                  mock.patch.object(self.mdm.logging, "warning") as warning:
                 self.assertEqual(self.mdm.log_build_warning(_constants(level="Advanced")), build)
@@ -319,7 +364,7 @@ class TestMDM(unittest.TestCase):
             before = vars(constants).copy()
             with self.subTest(policy=policy, before=before), \
                  mock.patch.object(self.mdm, "serial_policy", return_value=policy), \
-                 mock.patch.object(self.mdm, "is_enrolled", return_value=True), \
+                 mock.patch.object(self.mdm, "is_managed", return_value=True), \
                  mock.patch.object(self.mdm.global_settings, "GlobalEnviromentSettings") as settings:
                 self.assertEqual(self.mdm.enforce_serial_policy(constants), reset)
                 if reset:
