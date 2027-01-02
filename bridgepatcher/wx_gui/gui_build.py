@@ -178,7 +178,34 @@ class BuildFrame(gui_support.Frame):
         frame.SetSize((-1, return_button.GetPosition()[1] + return_button.GetSize()[1] + 40))
 
 
+    def _confirm_t2_firmware_update(self) -> bool:
+        """
+        Show what to check before a macOS update that can also update bridgeOS
+
+        Returns:
+            bool: True to go on (always on Macs without a T2), False for Not Now
+        """
+        notice = t2_preflight.firmware_update_notice(getattr(self.constants.computer, "real_model", None))
+        if notice == "":
+            return True
+
+        dialog = wx.MessageDialog(
+            parent=self.frame_modal or self,
+            message=notice,
+            caption="Before You Update the T2 Firmware",
+            style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        dialog.SetYesNoLabels("Continue", "Not Now")
+        response = dialog.ShowModal()
+        dialog.Destroy()
+        return response == wx.ID_YES
+
+
     def _open_app_store(self, app_store_link: str) -> None:
+        if not self._confirm_t2_firmware_update():
+            logging.info("- T2 firmware update postponed, not opening the App Store")
+            return
+
         logging.info("- Opening the App Store, not building OpenCore")
         # /usr/bin/open instead of webbrowser.open(), see gui_install_oc.py. It also
         # hands macappstores:// straight to App Store.app through Launch Services.

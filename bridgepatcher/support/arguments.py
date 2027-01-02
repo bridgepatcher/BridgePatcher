@@ -34,6 +34,7 @@ from . import (
     validation,
     updates,
     network_handler,
+    t2_preflight,
     t2_wifi_firmware,
 )
 
@@ -494,6 +495,8 @@ If you plan to create the USB for another machine, please select the "Change Mod
                 logging.warning(line)
             if app_store_link:
                 logging.warning(f"App Store: {app_store_link}")
+                for line in t2_preflight.firmware_update_notice(self.constants.computer.real_model).splitlines():
+                    logging.warning(line)
 
         if not mdm.log_build_warning(self.constants):
             logging.error("- OpenCore wasn't built")

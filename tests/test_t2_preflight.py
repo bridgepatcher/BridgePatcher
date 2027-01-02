@@ -449,5 +449,52 @@ class TestBuildFramePreflightDialogIntegration(unittest.TestCase):
         self.assertIn("update T2 bridgeOS firmware", dialogs_u[0].message)
 
 
+class TestFirmwareUpdateNotice(unittest.TestCase):
+    def _open_app_store(self, model: str, response: int | None):
+        from bridgepatcher.wx_gui import gui_build
+
+        frame = SimpleNamespace(
+            constants=SimpleNamespace(computer=SimpleNamespace(real_model=model)),
+            frame_modal=object(),
+        )
+        frame._confirm_t2_firmware_update = lambda: gui_build.BuildFrame._confirm_t2_firmware_update(frame)
+        with (
+            mock.patch.object(gui_build.wx, "MessageDialog") as dialog,
+            mock.patch.object(gui_build.subprocess, "run") as run,
+        ):
+            dialog.return_value.ShowModal.return_value = response
+            gui_build.BuildFrame._open_app_store(frame, "macappstores://test")
+        return dialog, run
+
+    def test_notice_depends_on_mac_type(self) -> None:
+        desktop = t2_preflight.firmware_update_notice("Macmini8,1")
+        self.assertIn("power outages", desktop)
+        self.assertIn("UPS", desktop)
+        self.assertNotIn("charger", desktop)
+
+        for model in ("MacBookAir8,1", "MacBookPro16,2"):
+            laptop = t2_preflight.firmware_update_notice(model)
+            self.assertIn("charger", laptop)
+            self.assertNotIn("no battery", laptop)
+
+        for model in ("iMac19,1", "MacBookPro14,1", None):
+            self.assertEqual(t2_preflight.firmware_update_notice(model), "")
+
+    def test_app_store_only_opens_after_continue_on_t2(self) -> None:
+        from bridgepatcher.wx_gui import gui_build
+
+        dialog, run = self._open_app_store("Macmini8,1", gui_build.wx.ID_YES)
+        self.assertTrue(dialog.call_args.kwargs["style"] & gui_build.wx.NO_DEFAULT)
+        run.assert_called_once()
+
+        _, run = self._open_app_store("Macmini8,1", gui_build.wx.ID_NO)
+        run.assert_not_called()
+
+    def test_no_dialog_without_t2(self) -> None:
+        dialog, run = self._open_app_store("iMac17,1", None)
+        dialog.assert_not_called()
+        run.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

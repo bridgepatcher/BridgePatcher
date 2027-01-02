@@ -456,3 +456,38 @@ def format_preflight_summary(result: T2PreflightResult) -> str:
         for item in result.warnings:
             lines.append(f"- {item}")
     return "\n".join(lines)
+
+
+def firmware_update_notice(host_model: str | None) -> str:
+    """
+    Explain what to check before a native macOS update, which can also update bridgeOS.
+
+    A power cut while the T2 is being updated can leave the Mac unbootable until it
+    is revived from a second Mac. BridgePatcher can't detect planned outages, so this
+    is a reminder and not a check. Returns "" for models without a T2.
+    """
+    if not host_model or not utilities.is_t2_mac(host_model):
+        return ""
+
+    if host_model.startswith("MacBook"):
+        power_notes = [
+            "Charge your MacBook to at least 50% and keep it connected to its charger until the update is finished.",
+        ]
+    else:
+        power_notes = [
+            (
+                "This Mac has no battery. Check that no power outages are planned in your area, and don't "
+                "update during a storm or if your power is unreliable."
+            ),
+            "If you have a UPS, connect your Mac to it.",
+        ]
+
+    notes = "\n".join(f"- {note}" for note in [*power_notes, "Back up your data first."])
+    return (
+        "Installing this macOS update can also update the T2 firmware (bridgeOS). Your Mac may shut down and "
+        "turn back on by itself. Don't unplug it or turn it off, even if the screen stays black for several "
+        "minutes.\n\n"
+        "If the power fails during the firmware update, your Mac may not start anymore until you revive it "
+        "from a second Mac.\n\n"
+        f"{notes}"
+    )
