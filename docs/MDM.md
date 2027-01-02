@@ -1,12 +1,26 @@
-# BridgePatcher on managed Macs (MDM)
+# BridgePatcher on managed Macs
 
-This page is for administrators who manage Macs with an MDM solution such as Jamf or Microsoft Intune.
+This page is for administrators who manage Macs with an MDM solution such as Jamf or Microsoft Intune, Apple School Manager, Apple Business or Google Chrome.
+
+## Which Macs count as managed
+
+One of these is enough:
+
+| Managed with | When it counts |
+| --- | --- |
+| MDM | The Mac is enrolled in MDM |
+| Apple School Manager or Apple Business | The Mac is assigned to your organization, even if it isn't enrolled in MDM yet |
+| Google Chrome | Chrome is enrolled in your Google Admin console for the whole Mac, with the `CloudManagementEnrollmentToken` policy or the file `/Library/Google/Chrome/CloudManagementEnrollmentToken` |
+
+Someone who only signs in to Chrome with a work or school account doesn't make the Mac a managed one, because it may be their own.
+
+**Apple School Manager and the Google Admin console can't change BridgePatcher's settings themselves.** Such Macs get the defaults on this page. To decide something else, the Mac needs a configuration profile with the keys below, from your MDM or installed by hand.
 
 BridgePatcher can change the serial number a Mac reports ("SMBIOS Spoof Level" set to "Advanced", or custom serial numbers). This can break management and app activations, and it doesn't release the Mac from your organization.
 
 ## What BridgePatcher does by default
 
-If a Mac is enrolled in MDM, BridgePatcher warns before it changes the serial number. To continue, an administrator password of that Mac is needed. BridgePatcher never asks for the password of your MDM or Apple Business account. If something asks for it in BridgePatcher's name, don't enter it.
+If a Mac is managed, BridgePatcher warns before it changes the serial number. To continue, an administrator password of that Mac is needed. BridgePatcher never asks for the password of your MDM or Apple Business account. If something asks for it in BridgePatcher's name, don't enter it.
 
 ## Allow or block it for your organization
 
@@ -23,7 +37,7 @@ Without this setting, the warning and the password are used. It only counts if i
 macOS receives configuration profiles from your MDM on its own. Apps can't request them, so BridgePatcher reads what has already arrived on the Mac:
 
 - when it starts, and then every hour while it's open
-- when someone clicks "Sync Policies" in Settings > Company policies. This page also shows the current policy and the last sync. It's only there on Macs enrolled in MDM
+- when someone clicks "Sync Policies" in Settings > Company policies. This page also shows the current policy and the last sync. It's only there on managed Macs
 - before every OpenCore build
 
 Nothing runs in the background while BridgePatcher is closed. If a new profile doesn't show up, check in your MDM whether the Mac has received it.
@@ -34,7 +48,7 @@ If the setting is `false`, BridgePatcher sets "SMBIOS Spoof Level" to "None" and
 
 **Before you send the profile:** a Mac that was enrolled with the changed serial number can lose its enrollment and may have to be enrolled again. Try it on one Mac first.
 
-Macs that are only enrolled in MDM, without this setting, are never reset.
+Macs that are only managed, without this setting, are never reset.
 
 ### Example
 
@@ -96,7 +110,7 @@ This profile blocks it. Most MDM solutions can upload it as a custom profile. Re
 
 ## Update settings
 
-On Macs enrolled in MDM, users can't change these settings in Settings > Software updates, unless you allow it. Without updates, attackers could use vulnerabilities that are already fixed in a newer version, so your organization should assess that risk before anyone turns them off:
+On managed Macs, users can't change these settings in Settings > Software updates, unless you allow it. Without updates, attackers could use vulnerabilities that are already fixed in a newer version, so your organization should assess that risk before anyone turns them off:
 
 | Setting in the app | What happens by default | Key to decide it yourself | Key to let users decide |
 | --- | --- | --- | --- |
@@ -121,13 +135,13 @@ For example, this turns automatic OpenCore updates off and lets users decide abo
 <true/>
 ```
 
-What a user chose earlier stays stored. It's ignored while the setting is managed, and used again once you allow changes or the Mac leaves MDM.
+What a user chose earlier stays stored. It's ignored while the setting is managed, and used again once you allow changes or the Mac isn't managed anymore.
 
 Send the profile to the device, not to single users. Parts of BridgePatcher run as root and don't see the profiles of a user.
 
 ## System Integrity Protection (SIP)
 
-By default, users can change SIP in the OpenCore settings (Security), also on Macs enrolled in MDM. Your organization can decide about it with these keys. They are in the same preference domain, and only count if they come from a configuration profile:
+By default, users can change SIP in the OpenCore settings (Security), also on managed Macs. Your organization can decide about it with these keys. They are in the same preference domain, and only count if they come from a configuration profile:
 
 | Key | Type | Value | What happens |
 | --- | --- | --- | --- |
@@ -173,4 +187,6 @@ Settings > Company policies shows if this happened. All other Macs use your valu
 
 - This is a setting BridgePatcher respects, not a security boundary. BridgePatcher is open source, so someone with administrator rights on the Mac can use a changed version. Don't give users administrator rights if they shouldn't be able to change such things.
 - If automatic OpenCore updates are turned off, a Mac keeps a changed serial number until OpenCore is built again.
-- A Mac that isn't enrolled in MDM anymore doesn't get the warning, and the setting is gone if the profile was removed.
+- macOS can keep the information that a Mac is assigned to an organization for a while after you release it in Apple School Manager or Apple Business. BridgePatcher treats it as managed until macOS updates that.
+- If you stop managing Chrome, also remove the enrollment token from the Mac. Otherwise it still counts as managed.
+- A Mac that isn't managed anymore doesn't get the warning, and the setting is gone if the profile was removed.

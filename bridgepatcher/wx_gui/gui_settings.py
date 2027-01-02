@@ -142,7 +142,7 @@ class SettingsFrame(wx.Frame):
             tabs.remove("Advanced")
         # None: opened before the sync at startup was done
         if self.constants.mdm_enrolled is None:
-            self.constants.mdm_enrolled = mdm.is_enrolled()
+            self.constants.mdm_enrolled = mdm.is_managed()
         if not self.constants.mdm_enrolled:
             tabs.remove("Company policies")
         for tab in tabs:
@@ -547,7 +547,7 @@ class SettingsFrame(wx.Frame):
                     "override_function": self.snooze_updates,
                 },
             },
-            # Only shown if this Mac is enrolled in MDM, see _generate_elements()
+            # Only shown if an organization manages this Mac, see _generate_elements()
             "Company policies": {
                 "Company policies": {
                     "type": "title",
@@ -559,7 +559,7 @@ class SettingsFrame(wx.Frame):
                         "Applies the policies your organization has",
                         "sent to this Mac. Also done every hour while",
                         "the app is open. New policies can take a while",
-                        "to arrive, as macOS gets them from the MDM.",
+                        "to arrive, as macOS has to get them first.",
                     ],
                 },
                 "Populate Policies": {

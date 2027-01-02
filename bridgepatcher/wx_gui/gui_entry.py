@@ -70,7 +70,7 @@ class PatcherApp(wx.App):
         utilities.hold_gui_lock()
 
         # Organizations can change their policies while the app stays open. Also runs
-        # once now: Settings needs to know whether this Mac is enrolled in MDM.
+        # once now: Settings needs to know whether this Mac is managed.
         self.policy_sync_timer = wx.PyTimer(self._sync_policies)
         self.policy_sync_timer.Start(self.constants.mdm_sync_interval * 1000)
         self._sync_policies()

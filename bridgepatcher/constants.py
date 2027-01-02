@@ -283,7 +283,7 @@ class Constants:
         self.update_check_interval:     int = 21600  # Seconds between automatic update checks while the app stays open, same as the update-check LaunchAgent's schedule (every 6 hours, StartCalendarInterval)
         self.unsupported_version_shown: str = ""  # Newest release the "no longer receives security updates" warning was already shown for in this session
         self.update_check_retry_interval: int = 60  # Seconds between retries of an update check that is waiting for the network or for the main menu to be idle
-        self.mdm_enrolled:              bool = None  # Whether this Mac is enrolled in MDM (None = not checked yet), see mdm.sync_policies()
+        self.mdm_enrolled:              bool = None  # Whether an organization manages this Mac (None = not checked yet), see mdm.is_managed()
         self.mdm_last_sync:             float = 0.0  # time.time() of the last successful mdm.sync_policies() in this session
         self.mdm_sync_interval:         int = 3600  # Seconds between automatic syncs of the organization's policies while the app stays open
         self.mdm_user_sip:              Optional[tuple] = None  # The user's (sip_status, custom_sip_value) while the organization decides about SIP, see mdm.apply_sip_policy()

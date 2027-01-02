@@ -3,6 +3,7 @@ mdm.py: Warn before a spoofed serial number is used on a Mac managed by an organ
 """
 
 import logging
+import os
 import re
 import subprocess
 import time
@@ -31,7 +32,7 @@ AUTO_ROOT_PATCH_UPDATES_POLICY_KEY: str = "AutoRootPatchUpdates"
 AUTO_REPATCH_POLICY_KEY:            str = "AutoRootPatchAfterMacOSUpdate"
 PRERELEASES_POLICY_KEY:             str = "IncludePrereleases"
 
-# Policy key: (name for policy_summary(), value on a Mac enrolled in MDM if the organization decided nothing)
+# Policy key: (name for policy_summary(), value on a managed Mac if the organization decided nothing, see is_managed())
 UPDATE_POLICIES: dict = {
     AUTO_APP_UPDATES_POLICY_KEY:        ("Automatic app updates", True),
     AUTO_OPENCORE_UPDATES_POLICY_KEY:   ("Automatic OpenCore updates", True),
@@ -40,6 +41,17 @@ UPDATE_POLICIES: dict = {
     AUTO_REPATCH_POLICY_KEY:            ("Automatic root patching after macOS updates", True),
     PRERELEASES_POLICY_KEY:             ("Pre-releases", False),
 }
+
+# Markers macOS creates if this Mac is assigned to an organization in Apple School Manager or
+# Apple Business, also before it's enrolled. Not documented by Apple.
+ACTIVATION_RECORD_PATH:    str = "/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord"
+NO_ACTIVATION_RECORD_PATH: str = "/var/db/ConfigurationProfiles/Settings/.cloudConfigRecordNotFound"
+
+# Enrolls Chrome in the organization's Google Admin console, set by a configuration profile or
+# this file: https://support.google.com/chrome/a/answer/9301891
+CHROME_DOMAIN:     str = "com.google.Chrome"
+CHROME_TOKEN_KEY:  str = "CloudManagementEnrollmentToken"
+CHROME_TOKEN_PATH: str = "/Library/Google/Chrome/CloudManagementEnrollmentToken"
 
 # Replaces the description of a greyed out setting in Settings > Software updates
 MANAGED_DESCRIPTION = [
@@ -57,12 +69,12 @@ SIP_TOO_STRICT_TEXT  = (
 )
 SIP_REBUILD_TEXT     = "If the booted value below is different, build and install OpenCore, and then restart."
 
-WARNING_TITLE = "This Mac is managed by an organization (MDM)"
+WARNING_TITLE = "This Mac is managed by an organization"
 WARNING_TEXT  = (
     "Changing the serial number can break its management and app activations. "
     "It doesn't release the Mac from the organization.\n\n"
     "Only continue if you manage this Mac or have the organization's permission. "
-    "Using this to get around MDM is not allowed and can be illegal."
+    "Using this to get around its management is not allowed and can be illegal."
 )
 
 BLOCKED_TITLE = "Not allowed by your organization"
@@ -123,7 +135,57 @@ def is_enrolled() -> bool:
     return any(status.get(key, "").startswith("yes") for key in ("mdm enrollment", "enrolled via dep"))
 
 
-def _forced_value(global_constants: constants.Constants, key: str) -> object:
+def _file_size(path: str) -> int | None:
+    """
+    Returns:
+        int | None: None if the file doesn't exist or can't be checked
+    """
+    try:
+        return os.stat(path).st_size
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        logging.info(f"Could not check {path}: {error}")
+        return None
+
+
+def is_assigned() -> bool:
+    """
+    Check if this Mac is assigned to an organization in Apple School Manager or Apple Business
+
+    Also finds Macs that aren't enrolled yet. Once they are, is_enrolled() finds them too.
+    'profiles show -type enrollment' isn't used, it needs root and asks Apple's servers.
+    """
+    return _file_size(ACTIVATION_RECORD_PATH) is not None and _file_size(NO_ACTIVATION_RECORD_PATH) is None
+
+
+def is_chrome_managed() -> bool:
+    """
+    Check if an organization manages Google Chrome on this Mac (Chrome Enterprise Core)
+
+    Only if the whole Mac is enrolled. Someone who just signed in to Chrome with a work
+    or school account may use their own Mac. The token itself is never logged.
+    """
+    token = _forced_value(CHROME_TOKEN_KEY, CHROME_DOMAIN)
+    return (isinstance(token, str) and token.strip() != "") or bool(_file_size(CHROME_TOKEN_PATH))
+
+
+def is_managed() -> bool:
+    """
+    Check if an organization manages this Mac: with MDM, Apple School Manager, Apple Business or Chrome
+    """
+    for name, check in (
+        ("MDM", is_enrolled),
+        ("Apple School Manager or Apple Business", is_assigned),
+        ("Google Chrome", is_chrome_managed),
+    ):
+        if check():
+            logging.info(f"This Mac is managed by an organization ({name})")
+            return True
+    return False
+
+
+def _forced_value(key: str, domain: str) -> object:
     """
     Read a setting from the organization's configuration profile
 
@@ -139,7 +201,6 @@ def _forced_value(global_constants: constants.Constants, key: str) -> object:
         logging.warning(f"Could not check for settings from the organization: {error}")
         return None
 
-    domain = global_constants.bundle_identifier
     if not CFPreferencesAppValueIsForced(key, domain):
         return None
     return CFPreferencesCopyAppValue(key, domain)
@@ -152,7 +213,7 @@ def _policy(global_constants: constants.Constants, key: str) -> bool | None:
     Returns:
         bool | None: None if it's not configured
     """
-    value = _forced_value(global_constants, key)
+    value = _forced_value(key, global_constants.bundle_identifier)
     if value is None:
         return None
     if not isinstance(value, bool):
@@ -178,7 +239,7 @@ def managed_update_setting(global_constants: constants.Constants, key: str) -> b
     In this order:
     - the organization set the value itself
     - the organization lets the user decide ("AllowChanging<key>")
-    - the default for managed Macs, if this Mac is enrolled in MDM
+    - the default for managed Macs, if this is one, see is_managed()
 
     Returns:
         bool | None: None if the user decides
@@ -193,7 +254,7 @@ def managed_update_setting(global_constants: constants.Constants, key: str) -> b
     if allowed is None:
         # None: not checked yet, see sync_policies()
         if global_constants.mdm_enrolled is None:
-            global_constants.mdm_enrolled = is_enrolled()
+            global_constants.mdm_enrolled = is_managed()
         if not global_constants.mdm_enrolled:
             return None
     return UPDATE_POLICIES[key][1]
@@ -217,7 +278,7 @@ def required_sip_value(global_constants: constants.Constants) -> int | None:
     Returns:
         int | None: None if it's not configured or not valid
     """
-    value = _forced_value(global_constants, SIP_VALUE_POLICY_KEY)
+    value = _forced_value(SIP_VALUE_POLICY_KEY, global_constants.bundle_identifier)
     if value is None:
         return None
 
@@ -339,7 +400,7 @@ def prereleases_included(global_constants: constants.Constants) -> bool:
 
 def sync_policies(global_constants: constants.Constants) -> bool:
     """
-    Read the enrollment and the organization's settings again
+    Check if this Mac is managed, and read the organization's settings again
 
     macOS gets configuration profiles from the MDM on its own, an app can't request
     them. This picks up what macOS has received so far. Nothing is changed here,
@@ -348,7 +409,7 @@ def sync_policies(global_constants: constants.Constants) -> bool:
     Returns:
         bool: False if the settings couldn't be read again
     """
-    global_constants.mdm_enrolled = is_enrolled()
+    global_constants.mdm_enrolled = is_managed()
 
     try:
         from CoreFoundation import CFPreferencesAppSynchronize  # type: ignore # pylint: disable=no-name-in-module
@@ -433,7 +494,7 @@ def enforce_serial_policy(global_constants: constants.Constants) -> bool:
     """
     Turn SMBIOS spoofing off before a build that would override the serial number, if
     the organization blocks that. Only on the organization's explicit decision: a Mac that
-    is just enrolled may be enrolled with the spoofed serial number.
+    is just managed may be enrolled with the spoofed serial number.
 
     Returns:
         bool: True if the settings were changed
@@ -471,7 +532,7 @@ def log_build_warning(global_constants: constants.Constants) -> bool:
 
     if policy is False:
         title, text = BLOCKED_TITLE, BLOCKED_TEXT
-    elif is_enrolled():
+    elif is_managed():
         title, text = WARNING_TITLE, WARNING_TEXT
     else:
         return True

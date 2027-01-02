@@ -1214,7 +1214,7 @@ _serial_change_confirmed = False
 
 def confirm_serial_change(parent: wx.Window, global_constants: constants.Constants) -> bool:
     """
-    Warn if this Mac is enrolled in MDM before its serial number gets spoofed, and
+    Warn if an organization manages this Mac before its serial number gets spoofed, and
     ask for an administrator password if the user wants to continue
 
     The organization can allow or block it with a configuration profile instead,
@@ -1239,17 +1239,17 @@ def confirm_serial_change(parent: wx.Window, global_constants: constants.Constan
     if _serial_change_confirmed:
         return True
 
-    enrolled: list = []
-    thread = threading.Thread(target=lambda: enrolled.append(mdm.is_enrolled()))
+    managed: list = []
+    thread = threading.Thread(target=lambda: managed.append(mdm.is_managed()))
     thread.start()
     wait_for_thread(thread)
 
     if not parent:
         return False
-    if enrolled != [True]:
+    if managed != [True]:
         return True
 
-    logging.warning("This Mac is enrolled in MDM, asking before changing the serial number")
+    logging.warning("This Mac is managed by an organization, asking before changing the serial number")
     dialog = wx.MessageDialog(parent, mdm.WARNING_TEXT, mdm.WARNING_TITLE, wx.YES_NO | wx.ICON_WARNING | wx.NO_DEFAULT)
     dialog.SetYesNoLabels("Continue", "Cancel")
     response = dialog.ShowModal()
@@ -1262,7 +1262,7 @@ def confirm_serial_change(parent: wx.Window, global_constants: constants.Constan
     # A password entered for something else earlier doesn't count
     utilities.release_admin_permission()
     result = utilities.get_admin_permission(
-        reason="This Mac is managed by an organization (MDM). BridgePatcher needs an administrator's permission to change its serial number."
+        reason="This Mac is managed by an organization. BridgePatcher needs an administrator's permission to change its serial number."
     )
     if result.returncode == 1:
         logging.info("- User canceled the password request")
