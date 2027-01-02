@@ -24,6 +24,7 @@ from ..support import (
     kdk_handler,
     update_channel_availability,
     endpoint_health,
+    mdm,
     t2_wifi_firmware,
     updates,
     uninstaller,
@@ -140,6 +141,11 @@ class SettingsFrame(wx.Frame):
         tabs = list(self.settings.keys())
         if not (self.constants.Experimental_Features or self.constants.True_Developer_Mode):
             tabs.remove("Advanced")
+        # None: opened before the sync at startup was done
+        if self.constants.mdm_enrolled is None:
+            self.constants.mdm_enrolled = mdm.is_enrolled()
+        if not self.constants.mdm_enrolled:
+            tabs.remove("Company policies")
         for tab in tabs:
             if tab == "Statistics" or "License":
                 panel = wx.Panel(notebook)
@@ -548,6 +554,27 @@ class SettingsFrame(wx.Frame):
                     "override_function": self.snooze_updates,
                 },
             },
+            # Only shown if this Mac is enrolled in MDM, see _generate_elements()
+            "Company policies": {
+                "Company policies": {
+                    "type": "title",
+                },
+                "Sync Policies": {
+                    "type": "button",
+                    "function": self.on_sync_policies,
+                    "description": [
+                        "Applies the policies your organization has",
+                        "sent to this Mac. Also done every hour while",
+                        "the app is open. New policies can take a while",
+                        "to arrive, as macOS gets them from the MDM.",
+                    ],
+                },
+                "Populate Policies": {
+                    "type": "populate",
+                    "function": self._populate_policies,
+                    "args": wx.Frame,
+                },
+            },
             "Statistics": {
                 "Statistics": {
                     "type": "title",
@@ -664,6 +691,12 @@ Hardware Information:
         self.app_stats = wx.TextCtrl(panel, value=lines, pos=(-1, title.GetPosition()[1] + 30), size=(712, 508), style=wx.TE_READONLY | wx.TE_MULTILINE | wx.TE_RICH2 | wx.BORDER_NONE | wx.HSCROLL | wx.VSCROLL | wx.TE_DONTWRAP)
         self.app_stats.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         self.app_stats.SetScrollbar(wx.HORIZONTAL, 0, 600, 1200)
+
+    def _populate_policies(self, panel: wx.Frame) -> None:
+        bottom = max(child.GetPosition()[1] + child.GetSize()[1] for child in panel.GetChildren())
+        self.policies_text = wx.StaticText(panel, label=mdm.policy_summary(self.constants), pos=(self.STOCK_WIDTH + 30, bottom + 20))
+        self.policies_text.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
+
     def _populate_license(self, panel: wx.Frame) -> None:
         title: wx.StaticText = None
         for child in panel.GetChildren():
@@ -839,6 +872,36 @@ Hardware Information:
         self.update_thread = threading.Thread(target=_run_check, daemon=True)
         self.update_thread.start()
         self.constants.update_thread = self.update_thread
+
+
+    def on_sync_policies(self, event: wx.Event = None) -> None:
+        """
+        Sync the policies set by the organization now and apply them
+        """
+        button = self._buttons["Sync Policies"]
+
+        def _finish(synced: bool) -> None:
+            reset = synced and mdm.enforce_serial_policy(self.constants)
+            # The user can hit Return while the sync is still running, which
+            # destroys the dialog and its controls with it
+            if button:
+                button.SetLabel("Sync Policies")
+                button.Enable()
+                self.policies_text.SetLabel(mdm.policy_summary(self.constants))
+            if synced and not reset:
+                return
+            dialog = wx.MessageDialog(
+                self.frame_modal if self.frame_modal else None,
+                mdm.SYNC_RESET_TEXT if reset else mdm.SYNC_FAILED_TEXT,
+                mdm.RESET_TITLE if reset else mdm.SYNC_FAILED_TITLE,
+                wx.OK | (wx.ICON_INFORMATION if reset else wx.ICON_ERROR),
+            )
+            dialog.ShowModal()
+            dialog.Destroy()
+
+        if gui_support.start_policy_sync(self.constants, _finish):
+            button.SetLabel("Syncing...")
+            button.Disable()
 
 
     def _toggle_developer_mode(self, variable, value, constants_variable = None) -> None:

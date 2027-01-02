@@ -97,6 +97,38 @@ class TestMDM(unittest.TestCase):
                     "AllowSerialNumberSpoofing", "com.bridgepatcher.bridgepatcher"
                 )
 
+    def _sync(self, constants, synchronized=True, policy=None, enrolled=True):
+        core_foundation = types.SimpleNamespace(CFPreferencesAppSynchronize=mock.Mock(return_value=synchronized))
+        with mock.patch.dict("sys.modules", {"CoreFoundation": core_foundation}), \
+             mock.patch.object(self.mdm, "is_enrolled", return_value=enrolled), \
+             mock.patch.object(self.mdm, "serial_policy", return_value=policy):
+            result = self.mdm.sync_policies(constants)
+        core_foundation.CFPreferencesAppSynchronize.assert_called_once_with("com.bridgepatcher.bridgepatcher")
+        return result
+
+    def test_sync_policies(self):
+        for enrolled in (True, False):
+            # Only reads, the settings are changed by enforce_serial_policy()
+            constants = _constants(level="Advanced", mdm_enrolled=None, mdm_last_sync=0.0)
+            with self.subTest(enrolled=enrolled):
+                self.assertTrue(self._sync(constants, policy=False, enrolled=enrolled))
+                self.assertIs(constants.mdm_enrolled, enrolled)
+                self.assertGreater(constants.mdm_last_sync, 0)
+                self.assertEqual(constants.serial_settings, "Advanced")
+
+    def test_failed_sync_keeps_the_last_time(self):
+        constants = _constants(mdm_enrolled=None, mdm_last_sync=1.0)
+        self.assertFalse(self._sync(constants, synchronized=False))
+        with mock.patch.dict("sys.modules", {"CoreFoundation": None}), mock.patch.object(self.mdm, "is_enrolled", return_value=True):
+            self.assertFalse(self.mdm.sync_policies(constants))
+        self.assertEqual(constants.mdm_last_sync, 1.0)
+
+    def test_policy_summary(self):
+        for policy, text in ((True, "Allowed"), (False, "Blocked"), (None, "Not set")):
+            with self.subTest(policy=policy), mock.patch.object(self.mdm, "serial_policy", return_value=policy):
+                self.assertIn(text, self.mdm.policy_summary(_constants(mdm_last_sync=1.0)))
+                self.assertIn("Not yet", self.mdm.policy_summary(_constants(mdm_last_sync=0.0)))
+
     def test_log_build_warning(self):
         for policy, enrolled, logged, build in (
             (None,  True,  True,  True),
