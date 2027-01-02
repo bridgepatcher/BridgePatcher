@@ -29,11 +29,14 @@ from ..support import chatgpt_navigation, screen_time
 
 POPUP_SIZE: tuple = (500, 650)
 
-# BridgePatcher has no Edit menu, so these shortcuts need to be handled by the view
-EDIT_SHORTCUTS: dict = {
+# BridgePatcher has no Edit menu, so these shortcuts need to be handled by the view.
+# Cmd+R and Cmd+W would reach the menu bar of the ChatGPT window behind this one
+SHORTCUTS: dict = {
     "a": "selectAll:",
     "c": "copy:",
+    "r": "reload:",
     "v": "paste:",
+    "w": "performClose:",
     "x": "cut:",
 }
 
@@ -42,7 +45,7 @@ class BridgePatcherPopupWebView(WKWebView):
 
     def performKeyEquivalent_(self, event) -> bool:
         if event.modifierFlags() & NSEventModifierFlagCommand:
-            action = EDIT_SHORTCUTS.get(event.charactersIgnoringModifiers())
+            action = SHORTCUTS.get(event.charactersIgnoringModifiers())
             if action and NSApp().sendAction_to_from_(action, None, self):
                 return True
         return objc.super(BridgePatcherPopupWebView, self).performKeyEquivalent_(event)

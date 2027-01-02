@@ -98,9 +98,10 @@ class ChatGPTWebView(wx.Frame):
     Screen Time's website limits are applied, so a child can't use ChatGPT here although a
     parent blocked it in Safari. Nothing is loaded before load() is called.
     """
-    def __init__(self, parent: wx.Frame, title: str = "ChatGPT", url: str = "https://chatgpt.com", size: tuple = (1000, 700)) -> None:
+    def __init__(self, parent: wx.Frame, global_constants: constants.Constants, title: str = "ChatGPT", url: str = "https://chatgpt.com", size: tuple = (1000, 700)) -> None:
         super().__init__(parent, title=title, size=size)
 
+        self.constants: constants.Constants = global_constants
         self.url = url
         self.base_title = title
         self.navigation_policy = chatgpt_navigation.NavigationPolicy()
@@ -129,6 +130,7 @@ class ChatGPTWebView(wx.Frame):
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, self.on_navigating)
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NAVIGATED, self.on_navigated)
         self.popup_delegate = self._install_popup_delegate()
+        self._generate_menubar()
 
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
@@ -146,6 +148,30 @@ class ChatGPTWebView(wx.Frame):
             return False
         self.browser.LoadURL(self.url)
         return True
+
+    def _generate_menubar(self) -> None:
+        """
+        Add Cmd+R and Cmd+W to the app's menu bar while this window is in front
+
+        Sign-in windows are not wx windows, they handle both in gui_web_popup.py
+        """
+        GenerateMenubar(self, self.constants).generate()
+        menubar = self.GetMenuBar()
+
+        closeItem = menubar.GetMenu(menubar.FindMenu("File")).Append(wx.ID_CLOSE, "&Close Window\tCtrl+W")
+        viewMenu = wx.Menu()
+        reloadItem = viewMenu.Append(wx.ID_REFRESH, "&Reload Page\tCtrl+R")
+        menubar.Append(viewMenu, "&View")
+
+        self.Bind(wx.EVT_MENU, lambda event: self.Close(), closeItem)
+        self.Bind(wx.EVT_MENU, self.on_reload, reloadItem)
+
+    def on_reload(self, event: wx.Event) -> None:
+        # WebKit has no page to reload if the first one never loaded, e.g. without internet
+        if self.browser.GetCurrentURL() in ("", "about:blank"):
+            self.browser.LoadURL(self.url)
+            return
+        self.browser.Reload()
 
     def on_navigating(self, event: wx.html2.WebViewEvent) -> None:
         """
@@ -197,7 +223,7 @@ class ChatGPTWebView(wx.Frame):
         if not self:
             return
         logging.info("- Opening browser check window")
-        window = ChatGPTWebView(self, title="Browser check", url=url, size=(500, 650))
+        window = ChatGPTWebView(self, self.constants, title="Browser check", url=url, size=(500, 650))
         if window.load():
             window.Show()
             return
@@ -234,7 +260,7 @@ def open_chatgpt(parent: wx.Frame, global_constants: constants.Constants, **kwar
         logging.info("macOS Catalina, Mojave and High Sierra can't load ChatGPT in Safari and WebKit because they're too old.")
     else:
         logging.info("- Launching ChatGPT (wx.html2 WebView)")
-        window = ChatGPTWebView(parent, url=global_constants.chatgpt_link, **kwargs)
+        window = ChatGPTWebView(parent, global_constants, url=global_constants.chatgpt_link, **kwargs)
         if window.load():
             window.Show()
             return
