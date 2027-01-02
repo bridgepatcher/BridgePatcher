@@ -1,5 +1,5 @@
 """
-update_channel_availability.py: Hide fork update channels whose GitHub account/repository is gone
+update_channel_availability.py: Leave fork update channels whose GitHub account/repository is gone
 
 Every channel except "official" points at somebody else's GitHub account. If that
 account is deleted, renamed (and the old name not redirected), suspended or the
@@ -8,27 +8,20 @@ the user would be stuck on a channel that can never deliver anything.
 
 refresh() checks every non-official channel once per session:
   - definitely gone (HTTP 404 / 410 / 451)  -> channel is marked offline:
-        * it disappears from the "Update Channel" dropdown
-        * if it was the selected channel, the patcher falls back to "official"
-          and stores that choice, so the next update check uses the main project
+        * if the build uses that channel, the patcher falls back to "official",
+          so the next update check uses the main project
   - reachable (HTTP 2xx, incl. GitHub's redirect after a rename) -> online
   - anything else (no internet, timeout, GitHub hiccup, 5xx, 429 ...) -> unknown,
     the channel is left untouched. A user who is simply offline must never be
-    moved away from the channel they picked.
-
-The "Update Channel" dropdown only offers forks that were confirmed reachable
-(constants.selectable_update_channels): a fork that is unchecked or unknown is
-not shown either, unless it is the selected channel. A fork whose account is
-only temporarily unavailable therefore doesn't show up as an option while it
-can't deliver anything.
+    moved away from the channel of their build.
 
 The check uses the public github.com page (HEAD) instead of api.github.com:
 the unauthenticated API answers 403 once its 60 requests/hour are used up,
 which is indistinguishable from other errors, while github.com reliably answers
 404 for a deleted account or repository.
 
-The result is NOT persisted - if the account comes back, the channel shows up
-again on the next launch (the user stays on "official" until they pick it again).
+The result is NOT persisted - if the account comes back, the channel is used
+again on the next launch.
 """
 
 import logging
@@ -36,7 +29,6 @@ import threading
 
 import requests
 
-from . import global_settings
 from . import network_handler
 
 
@@ -66,7 +58,7 @@ def _probe(repo_url: str) -> "bool | None":
     return None
 
 
-def is_channel_online(constants, channel_key: str, force: bool = False) -> bool:
+def is_channel_online(constants, channel_key: str) -> bool:
     """
     Returns False only if the channel's repository is known to be gone.
     Unknown/unreachable counts as online (see module docstring).
@@ -77,7 +69,7 @@ def is_channel_online(constants, channel_key: str, force: bool = False) -> bool:
         return False
 
     with _lock:
-        if not force and channel_key in constants.update_channel_status:
+        if channel_key in constants.update_channel_status:
             return constants.update_channel_status[channel_key] is not False
 
         result = _probe(constants.update_channels[channel_key]["repo"])
@@ -100,9 +92,6 @@ def _fall_back_if_selected(constants, channel_key: str) -> None:
     constants.update_channel = OFFICIAL_CHANNEL
     # Results of an earlier check came from the dead repository
     constants.has_checked_updates = False
-    if global_settings.GlobalEnviromentSettings().write_property("UpdateChannel", OFFICIAL_CHANNEL) is not True:
-        # Still on "official" for this session; next launch re-detects and retries
-        logging.error(f"Failed to store UpdateChannel={OFFICIAL_CHANNEL!r} after fallback")
     # installed_update_channel is intentionally left alone: if the installed
     # build came from the dead fork, update_channel_switch_pending becomes True
     # and the updater offers the newest official build, even if its version
