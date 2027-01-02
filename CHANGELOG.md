@@ -1,4 +1,10 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2041000 - 4.0.0 beta 41
+This release splits inside the Download macOS installer the Show older/beta versions into 2 seperate options: Show older versions:
+<img width="662" height="612" alt="Bildschirmfoto 2027-01-02 um 08 53 19" src="https://github.com/user-attachments/assets/3be4bb0a-c579-461e-bac8-63895a9d4a3a" />
+And show beta versions:
+<img width="662" height="612" alt="image" src="https://github.com/user-attachments/assets/f5d747cd-1323-49f5-8859-4daffe45af74" />
+
 ## 4.0.0.2040000 - 4.0.0 beta 40
 This release:
 - fixes a bug where when building OpenCore, the window was glitching out on macOS 26 Tahoe and newer, and on older versions - it opened 2 seperate windows, of which only one of them was building OpenCore.
