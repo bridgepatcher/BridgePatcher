@@ -648,6 +648,7 @@ class InstallOCFrame(gui_support.Frame):
     def on_reload_frame(self, event: wx.Event = None) -> None:
         screen_location = self.GetScreenPosition()
         self._dismiss_dialog()
+        self.Hide()
 
         frame = InstallOCFrame(
             None,
@@ -663,6 +664,7 @@ class InstallOCFrame(gui_support.Frame):
     def on_return_to_main_menu(self, event: wx.Event = None) -> None:
         screen_location = self.GetScreenPosition()
         self._dismiss_dialog()
+        self.Hide()
 
         main_menu_frame = gui_main_menu.MainFrame(
             None,
