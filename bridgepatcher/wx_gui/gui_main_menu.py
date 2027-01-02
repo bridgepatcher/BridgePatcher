@@ -514,7 +514,7 @@ class MainFrame(wx.Frame):
             logging.info("Running from source, asking instead of updating automatically")
             return False
 
-        root_patches = auto_update.auto_root_patch_updates_enabled()
+        root_patches = auto_update.auto_root_patch_updates_enabled(self.constants)
         logging.info(f"Starting automatic OpenCore{' and root patch' if root_patches else ''} updates")
         try:
             import subprocess

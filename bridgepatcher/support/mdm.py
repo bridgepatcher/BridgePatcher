@@ -17,17 +17,21 @@ SERIAL_POLICY_KEY = "AllowSerialNumberSpoofing"
 
 # Update settings the organization can decide about, see managed_update_setting().
 # "AllowChanging<key>" leaves the choice to the user.
-AUTO_APP_UPDATES_POLICY_KEY:      str = "AutoAppUpdates"
-AUTO_OPENCORE_UPDATES_POLICY_KEY: str = "AutoOpenCoreUpdates"
-AUTO_WIFI_FIRMWARE_POLICY_KEY:    str = "AutoT2WiFiFirmwareUpdates"
-PRERELEASES_POLICY_KEY:           str = "IncludePrereleases"
+AUTO_APP_UPDATES_POLICY_KEY:        str = "AutoAppUpdates"
+AUTO_OPENCORE_UPDATES_POLICY_KEY:   str = "AutoOpenCoreUpdates"
+AUTO_WIFI_FIRMWARE_POLICY_KEY:      str = "AutoT2WiFiFirmwareUpdates"
+AUTO_ROOT_PATCH_UPDATES_POLICY_KEY: str = "AutoRootPatchUpdates"
+AUTO_REPATCH_POLICY_KEY:            str = "AutoRootPatchAfterMacOSUpdate"
+PRERELEASES_POLICY_KEY:             str = "IncludePrereleases"
 
 # Policy key: (name for policy_summary(), value on a Mac enrolled in MDM if the organization decided nothing)
 UPDATE_POLICIES: dict = {
-    AUTO_APP_UPDATES_POLICY_KEY:      ("Automatic app updates", True),
-    AUTO_OPENCORE_UPDATES_POLICY_KEY: ("Automatic OpenCore updates", True),
-    AUTO_WIFI_FIRMWARE_POLICY_KEY:    ("Automatic Wi-Fi firmware updates", True),
-    PRERELEASES_POLICY_KEY:           ("Pre-releases", False),
+    AUTO_APP_UPDATES_POLICY_KEY:        ("Automatic app updates", True),
+    AUTO_OPENCORE_UPDATES_POLICY_KEY:   ("Automatic OpenCore updates", True),
+    AUTO_WIFI_FIRMWARE_POLICY_KEY:      ("Automatic Wi-Fi firmware updates", True),
+    AUTO_ROOT_PATCH_UPDATES_POLICY_KEY: ("Automatic root patch updates", True),
+    AUTO_REPATCH_POLICY_KEY:            ("Automatic root patching after macOS updates", True),
+    PRERELEASES_POLICY_KEY:             ("Pre-releases", False),
 }
 
 # Replaces the description of a greyed out setting in Settings > Software updates

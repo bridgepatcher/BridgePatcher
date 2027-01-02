@@ -103,6 +103,8 @@ On Macs enrolled in MDM, users can't change these settings in Settings > Softwar
 | Turn Off Auto App Updates | App updates are installed automatically | `AutoAppUpdates` | `AllowChangingAutoAppUpdates` |
 | Turn Off Auto OpenCore Updates | OpenCore is updated automatically | `AutoOpenCoreUpdates` | `AllowChangingAutoOpenCoreUpdates` |
 | Turn Off Auto Wi-Fi Firmware Updates (only for T2 Macs that need older firmware) | Wi-Fi firmware is updated automatically | `AutoT2WiFiFirmwareUpdates` | `AllowChangingAutoT2WiFiFirmwareUpdates` |
+| Turn Off Auto Root Patch Updates (only for Macs that use root patches) | Root patches are updated automatically | `AutoRootPatchUpdates` | `AllowChangingAutoRootPatchUpdates` |
+| Turn Off Auto Patching After macOS Updates (only for Macs that use root patches) | Root patches are installed again after a macOS update | `AutoRootPatchAfterMacOSUpdate` | `AllowChangingAutoRootPatchAfterMacOSUpdate` |
 | Include pre-releases | Pre-releases aren't offered | `IncludePrereleases` | `AllowChangingIncludePrereleases` |
 
 All keys are Booleans in the same preference domain, and only count if they come from a configuration profile:
@@ -126,6 +128,8 @@ Send the profile to the device, not to single users. Parts of BridgePatcher run 
 ## Limits
 
 - Automatic app updates are still installed if they're turned off but an online service BridgePatcher needs is gone for good, same as on other Macs.
+- Automatic root patching needs a restart. Users can choose "Later", but the Mac restarts on its own after 14 days, with a 10 minute warning.
+- A root patch update that already removed the old root patches is still finished if you turn these updates off afterwards, so the Mac isn't left without them.
 - Users can still snooze app updates for up to 14 days and change the update channel.
 
 - This is a setting BridgePatcher respects, not a security boundary. BridgePatcher is open source, so someone with administrator rights on the Mac can use a changed version. Don't give users administrator rights if they shouldn't be able to change such things.

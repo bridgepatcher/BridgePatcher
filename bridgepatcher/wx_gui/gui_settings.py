@@ -420,8 +420,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto Root Patch Updates": {
                     "type": "checkbox",
-                    "value": not auto_update.auto_root_patch_updates_enabled(),
+                    "value": not auto_update.auto_root_patch_updates_enabled(self.constants),
                     "variable": auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
+                    "policy": mdm.AUTO_ROOT_PATCH_UPDATES_POLICY_KEY,
                     # Built when the box is clicked, so it can mention an update that
                     # is already prepared (see on_checkbox())
                     "warning": self._auto_root_patch_opt_out_warning,
@@ -435,8 +436,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto Patching After macOS Updates": {
                     "type": "checkbox",
-                    "value": not auto_update.auto_root_patch_after_macos_update_enabled(),
+                    "value": not auto_update.auto_root_patch_after_macos_update_enabled(self.constants),
                     "variable": auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY,
+                    "policy": mdm.AUTO_REPATCH_POLICY_KEY,
                     "warning": (
                         "You are about to turn off automatic root patching after macOS updates.\n\n"
                         "macOS updates remove all root patches. You are asked at the next login instead, and until "

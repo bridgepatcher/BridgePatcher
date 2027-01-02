@@ -85,18 +85,20 @@ class TestMDM(unittest.TestCase):
 
     def test_managed_settings_reach_the_updaters(self):
         auto_update = importlib.import_module("bridgepatcher.sys_patch.auto_patcher.auto_update")
-        stored = {"AutoOpenCoreUpdates": False, "AutoT2WiFiFirmwareUpdates": False, "IncludePrereleases": True}
+        stored = {"AutoOpenCoreUpdates": False, "AutoT2WiFiFirmwareUpdates": False, "IncludePrereleases": True,
+                  "AutoRootPatchUpdates": False, "AutoRootPatchAfterMacOSUpdate": False}
         readers = (
             self.mdm.auto_app_updates_enabled, auto_update.auto_opencore_updates_enabled,
             auto_update.auto_t2_wifi_firmware_updates_enabled, self.mdm.prereleases_included,
+            auto_update.auto_root_patch_updates_enabled, auto_update.auto_root_patch_after_macos_update_enabled,
         )
         with mock.patch.object(self.mdm.global_settings, "GlobalEnviromentSettings") as settings:
             settings.return_value.read_property.side_effect = stored.get
             for enrolled, profile, expected in (
-                (False, {}, [False, False, False, True]),
-                (True,  {}, [True, True, True, False]),
-                (True,  {f"AllowChanging{key}": True for key in self.mdm.UPDATE_POLICIES}, [False, False, False, True]),
-                (True,  {"AutoOpenCoreUpdates": False, "IncludePrereleases": True}, [True, False, True, True]),
+                (False, {}, [False, False, False, True, False, False]),
+                (True,  {}, [True, True, True, False, True, True]),
+                (True,  {f"AllowChanging{key}": True for key in self.mdm.UPDATE_POLICIES}, [False, False, False, True, False, False]),
+                (True,  {"AutoOpenCoreUpdates": False, "IncludePrereleases": True, "AutoRootPatchUpdates": False}, [True, False, True, True, False, True]),
             ):
                 with self.subTest(enrolled=enrolled, profile=profile), self._profile(**profile):
                     constants = _constants(mdm_enrolled=enrolled, auto_update=False)
