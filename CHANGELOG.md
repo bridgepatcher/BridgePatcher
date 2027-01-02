@@ -5,8 +5,7 @@ This release gives BridgePatcher a new design with Liquid Glass on macOS 26 Taho
 **If you don't like the new design:** please tell us in [GitHub Discussions](https://github.com/bridgepatcher/BridgePatcher/discussions/new?category=general) what bothers you, and add a screenshot if you can. We'll use your feedback to decide whether to return to the old design. If you like it, let us know too. If something is broken or hard to read, please [open an issue](https://github.com/bridgepatcher/BridgePatcher/issues/new/choose) instead.
 
 **If you find the see-through windows distracting:** turn on "Reduce transparency" in the Accessibility settings of macOS, and then reopen BridgePatcher. Its windows then get a solid background again. This setting affects your whole Mac, not just BridgePatcher.
-<img width="1600" height="900" alt="image" src="https://github.com/user-attachments/assets/aa3bea65-349c-49c2-85af-0613254a4319" />
-
+<img width="1600" height="900" alt="image" src="https://github.com/user-attachments/assets/c9aa2660-a96f-49a5-b1cb-b4a2f2ab9667" />
 
 This release:
 - uses Liquid Glass for the buttons. They're round now, with an outline that makes them easier to see in Light and Dark Mode, also for people with low vision. There's also more space between them ([#1361](https://github.com/bridgepatcher/BridgePatcher/pull/1361))
