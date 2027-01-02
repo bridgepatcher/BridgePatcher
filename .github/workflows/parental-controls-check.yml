@@ -12,8 +12,8 @@ name: Parental controls check
 #
 # Pull requests fail only on findings they add, marked at the line in question. On
 # main every finding fails, and one tracking issue is opened. It's closed automatically
-# once the check passes again. The issue doesn't say what was found or where on purpose:
-# it would explain to children how to get around the limits before a fix is released.
+# once the check passes again. The issue says what was found, where and how to fix it, or
+# why the check or its own test failed. It's public, like the run's log.
 #
 # Passing doesn't prove that there is no way around the limits, and only a Mac with
 # Screen Time can show that macOS really blocks a website.
@@ -47,7 +47,9 @@ jobs:
       contents: read
     outputs:
       scan: ${{ steps.scan.outputs.rc }}
+      scan-details: ${{ steps.scan.outputs.details }}
       self-test: ${{ steps.self-test.outcome }}
+      self-test-details: ${{ steps.self-test.outputs.details }}
     steps:
       # Trusted copy: the base branch for PRs, otherwise the pushed commit.
       # The check script is always taken from here.
@@ -81,10 +83,14 @@ jobs:
           fi
 
           args=(--root trusted)
-          [ "$EVENT" = "pull_request" ] && args=(--root pr --baseline trusted)
+          issue=(--issue "$RUNNER_TEMP/issue.json")
+          # No tracking issue for PRs, and their base can have a check without --issue
+          [ "$EVENT" = "pull_request" ] && args=(--root pr --baseline trusted) && issue=()
           rc=0
-          python3 "$script" "${args[@]}" --annotate --summary "$RUNNER_TEMP/summary.md" || rc=$?
+          python3 "$script" "${args[@]}" --annotate --summary "$RUNNER_TEMP/summary.md" "${issue[@]}" || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          # JSON on a single line
+          [ -f "$RUNNER_TEMP/issue.json" ] && echo "details=$(cat "$RUNNER_TEMP/issue.json")" >> "$GITHUB_OUTPUT"
           [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
           [ "$rc" = "2" ] && echo "::error::The parental controls check could not run - see the log above"
           exit "$rc"
@@ -94,7 +100,13 @@ jobs:
         id: self-test
         if: github.event_name != 'pull_request' && !cancelled()
         working-directory: trusted
-        run: python3 -m unittest discover -s tests -p test_check_parental_controls.py
+        run: |
+          rc=0
+          python3 -m unittest discover -s tests -p test_check_parental_controls.py > "$RUNNER_TEMP/self-test.txt" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/self-test.txt"
+          # Only which test failed and why, as a JSON string on a single line
+          echo "details=$(grep -E '^(FAIL|ERROR|[A-Za-z.]*(Error|Exception)):' "$RUNNER_TEMP/self-test.txt" | sed -E 's/ \(test_check_parental_controls[^)]*\)//' | cut -c1-500 | head -n 40 | jq -Rs .)" >> "$GITHUB_OUTPUT"
+          exit "$rc"
 
   # Only for main: a manual run on another branch would otherwise file that branch's
   # result in main's tracking issue.
@@ -115,7 +127,9 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           SCAN: ${{ needs.check.outputs.scan }}
+          SCAN_DETAILS: ${{ needs.check.outputs.scan-details }}
           SELF_TEST: ${{ needs.check.outputs.self-test }}
+          SELF_TEST_DETAILS: ${{ needs.check.outputs.self-test-details }}
         with:
           script: |
             const MARKER = '<!-- parental-controls-main-report -->';
@@ -125,19 +139,30 @@ jobs:
             const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
             const { SCAN, SELF_TEST } = process.env;
 
-            // Never add what was found or where (see the top of this file)
+            // Indented, so that it belongs to the problem's list item
+            const indent = text => text.trim().split('\n').map(line => `  ${line}`).join('\n');
+            const found = JSON.parse(process.env.SCAN_DETAILS || '{}');
+            const details = lang => found[lang] ? `\n${indent(found[lang])}` : '';
+            const output = JSON.parse(process.env.SELF_TEST_DETAILS || '""').replaceAll('`', "'");
+            const testOutput = output.trim() ? `\n\n${indent(`\`\`\`text\n${output.trim()}\n\`\`\``)}` : '';
+
             const problems = [];
             if (SCAN === '1') problems.push({
-              en: '**The check found a problem in the code.** Please look at it before the next release. The details are left out here on purpose, please don\'t post them in this issue either.',
-              de: '**Der Check hat ein Problem im Code gefunden.** Bitte vor dem nächsten Release ansehen. Die Details fehlen hier absichtlich, bitte auch nicht in dieses Issue schreiben.',
+              en: '**The check found a problem in the code.** Please fix it before the next release:' + details('en'),
+              de: '**Der Check hat ein Problem im Code gefunden.** Bitte vor dem nächsten Release beheben:' + details('de'),
             });
             if (SCAN === '2') problems.push({
-              en: '**The check could not run**, so the code wasn\'t checked.',
-              de: '**Der Check konnte nicht laufen**, der Code wurde also nicht geprüft.',
+              en: '**The check could not run**, so the code wasn\'t checked.' + details('en'),
+              de: '**Der Check konnte nicht laufen**, der Code wurde also nicht geprüft.' + details('de'),
             });
-            if (SELF_TEST === 'failure') problems.push({
-              en: '**The check\'s own test failed.** Often the code it tests with has changed and `tests/test_check_parental_controls.py` has to be updated. This alone doesn\'t mean that the app has a problem.',
-              de: '**Der Test des Checks selbst ist fehlgeschlagen.** Oft hat sich der Code geändert, mit dem er testet, und `tests/test_check_parental_controls.py` muss angepasst werden. Das allein heißt nicht, dass die App ein Problem hat.',
+            // It uses the same code, so a problem above fails it too and its output says nothing new
+            if (SELF_TEST === 'failure' && SCAN !== '0') problems.push({
+              en: 'The check\'s own test failed too, usually because of the problem above.',
+              de: 'Der Test des Checks selbst ist auch fehlgeschlagen, meistens wegen des Problems oben.',
+            });
+            else if (SELF_TEST === 'failure') problems.push({
+              en: '**The check\'s own test failed.** This alone doesn\'t mean that the app has a problem. "The code has changed" below means that `tests/test_check_parental_controls.py` has to be updated. "No longer notices" or "Lists differ" means that the check would miss such a problem, or report harmless code, and has to be fixed.' + testOutput,
+              de: '**Der Test des Checks selbst ist fehlgeschlagen.** Das allein heißt nicht, dass die App ein Problem hat. "The code has changed" unten heißt, dass `tests/test_check_parental_controls.py` angepasst werden muss. "No longer notices" oder "Lists differ" heißt, dass der Check so ein Problem übersehen oder harmlosen Code melden würde und repariert werden muss.' + testOutput,
             });
             if (!problems.length && (SCAN !== '0' || SELF_TEST !== 'success')) {
               // e.g. the checkout failed: says nothing about main, so the issue stays as it is
