@@ -369,6 +369,7 @@ class StartAutomaticPatching:
         try:
             response = network_handler.NetworkUtilities().get(
                 api_url,
+                headers=updates.RELEASES_HEADERS,
                 timeout=10,
             )
             releases = response.json()
@@ -391,8 +392,7 @@ class StartAutomaticPatching:
             except version.InvalidVersion:
                 continue
 
-            body = release.get("body") or ""
-            return updates.changelog_from_release_notes(body, sha256, asset) or fallback
+            return updates.changelog_from_release_notes(updates.release_notes(release), sha256, asset) or fallback
 
         return fallback
 

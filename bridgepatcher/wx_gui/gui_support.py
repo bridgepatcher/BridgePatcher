@@ -611,6 +611,14 @@ def changelog_html(changelog: str) -> str:
         <style>
             {css_data.updater_css}
         </style>
+        <script>
+            // Offline, or the signed link of the image expired (updates.release_notes())
+            document.addEventListener("error", (event) => {{
+                if (event.target.tagName === "IMG") {{
+                    event.target.replaceWith("(Image not available, see the release on GitHub)");
+                }}
+            }}, true);
+        </script>
     </head>
     <body class="markdown-body">
         {html_markdown.replace("<a href=", "<a target='_blank' href=")}

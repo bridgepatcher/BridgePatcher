@@ -426,7 +426,28 @@ _GITHUB_IMAGE_URL = re.compile(
     r"^https://(?:github\.com/user-attachments/assets/|(?:private-)?user-images\.githubusercontent\.com/)"
     r"[A-Za-z0-9._~/%?=&+-]+$"
 )
+# Images uploaded in GitHub's release editor can't be opened at their
+# ".../user-attachments/assets/<id>" address without being signed in (404). GitHub only
+# serves them through signed links, which are valid for 5 minutes and are only in the
+# rendered notes ("body_html"). RELEASES_HEADERS asks the API for those as well.
+RELEASES_HEADERS = {"Accept": "application/vnd.github.full+json"}
+_GITHUB_ATTACHMENT_URL = re.compile(r"https://github\.com/user-attachments/assets/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")
+_SIGNED_IMAGE_URL = re.compile(r'src="(https://private-user-images\.githubusercontent\.com/[^"]+)"')
 _SAFE_LINK_URL = re.compile(r"^https://[A-Za-z0-9._~/%?=&+:#-]+$")
+
+
+def release_notes(release: dict) -> str:
+    """
+    Notes of a release requested with RELEASES_HEADERS, in Markdown, with the signed
+    links of its images. Images GitHub has no signed link for keep their address.
+    """
+    signed_urls = [html.unescape(url) for url in _SIGNED_IMAGE_URL.findall(release.get("body_html") or "")]
+    signed_urls = [url for url in signed_urls if _GITHUB_IMAGE_URL.match(url)]
+
+    def signed_url(match: re.Match) -> str:
+        return next((url for url in signed_urls if match.group(1) in url.split("?")[0]), match.group(0))
+
+    return _GITHUB_ATTACHMENT_URL.sub(signed_url, release.get("body") or "")
 
 
 def changelog_from_release_notes(body: Optional[str], sha256: Optional[str] = None, asset: Optional[str] = None) -> str:
@@ -954,7 +975,7 @@ class CheckBinaryUpdates:
             self.network_failed = True
             return None
 
-        response = network_handler.NetworkUtilities().get(repo_latest_release_url, timeout=_RELEASES_TIMEOUT)
+        response = network_handler.NetworkUtilities().get(repo_latest_release_url, headers=RELEASES_HEADERS, timeout=_RELEASES_TIMEOUT)
         if response.status_code is None:
             # network_handler.get() returns an empty Response if the request failed,
             # i.e. the connection dropped after verify_network_connection() above
@@ -1097,7 +1118,7 @@ class CheckBinaryUpdates:
                 "Version": latest_remote_version,
                 "Link": asset["browser_download_url"],
                 "Github Link": release_link,
-                "Changelog": data_set.get("body") or "",
+                "Changelog": release_notes(data_set),
                 "Channel": self.constants.update_channel,
                 "ChannelSwitch": channel_switch,
                 "Prerelease": bool(data_set.get("prerelease", False)),
@@ -1157,7 +1178,7 @@ class CheckBinaryUpdates:
                 "Version": release_version,
                 "Name": name if name.startswith(f"{tag} - ") else tag,
                 "Link": links[constants.INSTALLER_PKG_NAME],
-                "Changelog": release.get("body") or "",
+                "Changelog": release_notes(release),
                 "Release": release,
             })
         return sorted(older, key=lambda entry: entry["Version"], reverse=True)
