@@ -49,7 +49,8 @@
         "\\bgolden[ -]?gate\\b|\\bmac ?os 2[7-9]\\b",
         "\\bwindows\\b|\\bboot ?camp\\b",
         "\\b(?:sierra|mojave|catalina|big sur)\\b(?![^.\\n]{0,20}\\b(?:to|zu|auf)\\b)",
-        "\\bdowngrad\\w*"
+        "\\bdowngrad\\w*",
+        "\\b(?:how|can|could|is it possible|is there (?:a|any) way|i want to|i(?:['’]d| would) like|steps? (?:to|for)|guide|wie|kann|möglich|möchte|will ich|ich will|anleitung)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}(?:\\b(?:bridge ?os|ibridge|t2(?:[- ]?chip|[- ]security[- ]chip)?[- ]?(?:firmware|software)|firmware\\s+(?:(?:of|on|for|vom|von|des|der|auf)\\s+)?(?:(?:the|my|dem|meinem|meines)\\s+)?(?:apple\\s+)?t2)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}\\b(?:updat\\w*|upgrad\\w*|reviv\\w*|refresh\\w*|reinstall\\w*|aktualisier\\w*|wiederbeleb\\w*|geupdatet|upzudaten)|\\b(?:updat\\w*|upgrad\\w*|reviv\\w*|refresh\\w*|reinstall\\w*|aktualisier\\w*|wiederbeleb\\w*|geupdatet|upzudaten)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}\\b(?:bridge ?os|ibridge|t2(?:[- ]?chip|[- ]security[- ]chip)?[- ]?(?:firmware|software)|firmware\\s+(?:(?:of|on|for|vom|von|des|der|auf)\\s+)?(?:(?:the|my|dem|meinem|meines)\\s+)?(?:apple\\s+)?t2)\\b)"
       ],
       "title": {
         "en": "Install a newer macOS with BridgePatcher",
