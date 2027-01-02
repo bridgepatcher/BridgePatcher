@@ -29,7 +29,7 @@ from ..support import (
 )
 
 
-class MacosConfigFrame(wx.Frame):
+class MacosConfigFrame(gui_support.Frame):
     """
     Create a modal frame for macOS and root patch related settings and configerations
     """

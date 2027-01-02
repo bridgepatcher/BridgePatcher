@@ -55,6 +55,7 @@ def _load_flash_gui_standalone():
     wx_gui_mod.gui_build = types.ModuleType(f"{wx_gui_name}.gui_build")
     gui_support_mod = types.ModuleType(f"{wx_gui_name}.gui_support")
     gui_support_mod.GaugePulseCallback = object
+    gui_support_mod.Frame = _FakeFrame
     gui_support_mod.wait_for_thread = mock.MagicMock(side_effect=AssertionError("gui_support.wait_for_thread must not be called from worker thread"))
     wx_gui_mod.gui_support = gui_support_mod
 

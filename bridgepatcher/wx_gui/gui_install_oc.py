@@ -24,7 +24,7 @@ from ..wx_gui import (
     gui_t2_wifi,
 )
 
-class InstallOCFrame(wx.Frame):
+class InstallOCFrame(gui_support.Frame):
     """
     Create a frame for installing OpenCore to disk
     """

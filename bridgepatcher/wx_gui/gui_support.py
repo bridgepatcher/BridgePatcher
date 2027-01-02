@@ -240,6 +240,48 @@ class Notebook(wx.Notebook):
         super().__init__(*args, **kwargs)
 
 
+class Frame(wx.Frame):
+    """
+    wx.Frame with a frosted background on macOS 26 Tahoe and newer
+
+    Stays opaque without graphics acceleration, and if "Reduce transparency" is turned on when
+    the window opens. Not meant for sheets (wx.Dialog): macOS 26 gives them their own background.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if _glass_available():
+            self._use_frosted_background()
+
+
+    def _use_frosted_background(self) -> None:
+        try:
+            import AppKit
+            import objc
+            if AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceTransparency():
+                return
+            content = objc.objc_object(c_void_p=self.GetHandle())
+            window = content.window()
+            frame_view = content.superview()
+            if window is None or frame_view is None:
+                logging.debug("Could not use a frosted background: window isn't ready")
+                return
+
+            background = AppKit.NSVisualEffectView.alloc().initWithFrame_(frame_view.bounds())
+            background.setMaterial_(AppKit.NSVisualEffectMaterialUnderWindowBackground)
+            background.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+            background.setState_(AppKit.NSVisualEffectStateActive)
+            background.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            # Behind everything in the window, also below the title bar
+            frame_view.addSubview_positioned_relativeTo_(background, AppKit.NSWindowBelow, content)
+            # Last, so the window stays opaque if something above fails
+            window.setTitlebarAppearsTransparent_(True)
+            window.setOpaque_(False)
+            window.setBackgroundColor_(AppKit.NSColor.clearColor())
+        except Exception as error:
+            logging.warning(f"Could not use a frosted background, using a normal one: {error}")
+
+
 class ChatGPTWebView(wx.Frame):
     """
     Small floating window embedding the ChatGPT web app, used by the

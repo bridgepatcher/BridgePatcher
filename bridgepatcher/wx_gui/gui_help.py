@@ -14,7 +14,7 @@ from ..wx_gui import gui_support
 logger = logging.getLogger(__name__)
 
 
-class HelpFrame(wx.Frame):
+class HelpFrame(gui_support.Frame):
     """
     Append to main menu through a modal dialog
     """

@@ -209,7 +209,7 @@ def _collect_relevant_tcc_denials(since_timestamp: str) -> list:
     return summaries
 
 
-class macOSInstallerFlashFrame(wx.Frame):
+class macOSInstallerFlashFrame(gui_support.Frame):
 
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
         logging.info("Initializing macOS Installer Flash Frame")

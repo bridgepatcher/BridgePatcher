@@ -18,7 +18,7 @@ from ..support import (
 )
 
 
-class DownloadFrame(wx.Frame):
+class DownloadFrame(gui_support.Frame):
     """
     Update provided frame with download stats
     """

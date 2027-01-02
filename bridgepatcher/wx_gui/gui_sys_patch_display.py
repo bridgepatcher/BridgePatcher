@@ -29,7 +29,7 @@ from ..wx_gui import (
 from ..support import global_settings, t2_wifi_firmware, utilities
 
 
-class SysPatchDisplayFrame(wx.Frame):
+class SysPatchDisplayFrame(gui_support.Frame):
     """
     Create a modal frame for displaying root patches
     """

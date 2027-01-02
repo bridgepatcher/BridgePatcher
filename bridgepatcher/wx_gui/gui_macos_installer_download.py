@@ -62,7 +62,7 @@ def _extraction_complete_prompt(model: str, xnu_major: int) -> str:
     return base
 
 
-class macOSInstallerDownloadFrame(wx.Frame):
+class macOSInstallerDownloadFrame(gui_support.Frame):
     """
     Create a frame for downloading and creating macOS installers
     Uses a Modal Dialog for smoother transition from other frames

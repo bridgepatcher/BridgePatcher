@@ -37,7 +37,7 @@ from ..sys_patch.auto_patcher import auto_update
 from ..sys_patch.patchsets import detect
 
 
-class SettingsFrame(wx.Frame):
+class SettingsFrame(gui_support.Frame):
     """
     Modal-based Settings Frame
     """

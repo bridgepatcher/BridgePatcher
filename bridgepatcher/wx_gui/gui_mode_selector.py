@@ -4,7 +4,7 @@ import logging
 from .. import constants
 from . import gui_main_menu, gui_support
 
-class ModeSelectorFrame(wx.Frame):
+class ModeSelectorFrame(gui_support.Frame):
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
         logging.info("Initializing Mode Selector Frame")
         super(ModeSelectorFrame, self).__init__(parent, title=title, size=(450, 300), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))

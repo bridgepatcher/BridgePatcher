@@ -31,7 +31,7 @@ from ..datasets import (
     model_array
 )
 
-class OCSettingsFrame(wx.Frame):
+class OCSettingsFrame(gui_support.Frame):
     """
     OC Settings Frame
     """

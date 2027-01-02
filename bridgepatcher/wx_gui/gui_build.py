@@ -30,7 +30,7 @@ from ..wx_gui import (
 
 logger = logging.getLogger(__name__)
 
-class BuildFrame(wx.Frame):
+class BuildFrame(gui_support.Frame):
     """
     Create a frame for building OpenCore
     Uses a Modal Dialog for smoother transition from other frames

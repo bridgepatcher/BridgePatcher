@@ -36,7 +36,7 @@ from ..wx_gui import (
     gui_model_change,
 )
 
-class MainFrame(wx.Frame):
+class MainFrame(gui_support.Frame):
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
         logging.info("Initializing Main Menu Frame")
         super(MainFrame, self).__init__(parent, title=title, size=(700, 800), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))

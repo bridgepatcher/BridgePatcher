@@ -139,6 +139,7 @@ def _load_appledb_and_gui_download():
     gui_support_mod.font_factory = lambda *_a, **_kw: None
     gui_support_mod.GaugePulseCallback = _FakePulse
     gui_support_mod.Button = _FakeWidget
+    gui_support_mod.Frame = _FakeWidget
     wx_gui_mod.gui_support = gui_support_mod
     wx_gui_mod.gui_main_menu = types.ModuleType(f"{pkg_name}.wx_gui.gui_main_menu")
     wx_gui_mod.gui_download = types.ModuleType(f"{pkg_name}.wx_gui.gui_download")

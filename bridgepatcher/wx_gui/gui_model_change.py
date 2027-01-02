@@ -7,7 +7,7 @@ from bridgepatcher.support import defaults
 from bridgepatcher.wx_gui import gui_support
 
 from .. import constants
-class ModelPickerFrame(wx.Frame):
+class ModelPickerFrame(gui_support.Frame):
     """
     shows the Model Change Diolog, which fixes one of the biggest visual gliches in OpenCore
     """

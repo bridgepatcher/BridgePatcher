@@ -21,7 +21,7 @@ from ..sys_patch.patchsets import (
 )
 
 
-class OSUpdateFrame(wx.Frame):
+class OSUpdateFrame(gui_support.Frame):
     """
     Frame displayed while caching resources for a staged macOS update
     """

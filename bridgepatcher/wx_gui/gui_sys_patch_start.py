@@ -35,7 +35,7 @@ from ..sys_patch.patchsets import (
 )
 
 
-class SysPatchStartFrame(wx.Frame):
+class SysPatchStartFrame(gui_support.Frame):
     """
     Create a frame for root patching
     Uses a Modal Dialog for smoother transition from other frames
