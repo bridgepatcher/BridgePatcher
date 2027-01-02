@@ -35,7 +35,7 @@ from ..sys_patch.patchsets import (
 )
 
 
-class SysPatchStartFrame(wx.Frame):
+class SysPatchStartFrame(gui_support.Frame):
     """
     Create a frame for root patching
     Uses a Modal Dialog for smoother transition from other frames
@@ -347,12 +347,12 @@ class SysPatchStartFrame(wx.Frame):
         # Buttons: Reveal Log File + Return to Main Menu
         button_y = text_box.GetPosition()[1] + text_box.GetSize()[1] + 5
 
-        reveal_log_button = wx.Button(dialog, label="Reveal Log File", pos=(50, button_y), size=(140, 30))
+        reveal_log_button = gui_support.Button(dialog, label="Reveal Log File", pos=(50, button_y), size=(140, 30))
         reveal_log_button.Bind(wx.EVT_BUTTON, self.on_reveal_log_file)
         reveal_log_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         self.reveal_log_button = reveal_log_button
 
-        return_button = wx.Button(dialog, label="Return to Main Menu", pos=(200, button_y), size=(150, 30))
+        return_button = gui_support.Button(dialog, label="Return to Main Menu", pos=(200, button_y), size=(150, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         self.return_button = return_button

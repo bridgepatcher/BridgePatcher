@@ -41,7 +41,7 @@ class TestExplanationDialog(wx.Dialog):
         main_sizer.Add(subtitle_label, 0, wx.BOTTOM | wx.ALIGN_CENTER_HORIZONTAL, 10)
 
         # Notebook (Tabs) for categories
-        notebook = wx.Notebook(panel)
+        notebook = gui_support.Notebook(panel)
 
         # --- TAB 2: Boot-args & GPU Dual-Graphics ---
         tab_bootargs = wx.Panel(notebook)
@@ -90,7 +90,7 @@ class TestExplanationDialog(wx.Dialog):
 
         # Bottom Close Button
         button_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        btn_close = wx.Button(panel, label="Close", size=(120, 32))
+        btn_close = gui_support.Button(panel, label="Close", size=(120, 32))
         btn_close.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
         btn_close.Bind(wx.EVT_BUTTON, lambda event: self.EndModal(wx.ID_OK))
         button_sizer.Add(btn_close, 0, wx.ALL, 10)

@@ -107,7 +107,7 @@ def pick_older_version(parent: wx.Window, global_constants: constants.Constants,
     return True, release
 
 
-class UpdateFrame(wx.Frame):
+class UpdateFrame(gui_support.Frame):
     """
     Create a frame for updating the patcher
     """
@@ -212,7 +212,7 @@ class UpdateFrame(wx.Frame):
         logging.info(f"Update URL: {url}")
         logging.info(f"Update Version: {version_label}")
 
-        self.frame: wx.Frame = wx.Frame(
+        self.frame: wx.Frame = gui_support.Frame(
             parent=parent if parent else self,
             title=self.title,
             size=(350, 130),

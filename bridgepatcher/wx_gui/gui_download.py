@@ -18,7 +18,7 @@ from ..support import (
 )
 
 
-class DownloadFrame(wx.Frame):
+class DownloadFrame(gui_support.Frame):
     """
     Update provided frame with download stats
     """
@@ -90,7 +90,7 @@ class DownloadFrame(wx.Frame):
                 button_y = changelog_view.GetPosition()[1] + changelog_view.GetSize()[1] + 15
 
         if self.allow_cancel:
-            return_button = wx.Button(frame, label="Cancel", pos=(-1, button_y))
+            return_button = gui_support.Button(frame, label="Cancel", pos=(-1, button_y))
             return_button.Bind(wx.EVT_BUTTON, lambda event: self.terminate_download())
             return_button.Centre(wx.HORIZONTAL)
         else:

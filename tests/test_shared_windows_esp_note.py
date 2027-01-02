@@ -67,6 +67,7 @@ def _load_install_and_gui_modules():
     for name in ("gui_main_menu", "gui_support", "gui_sys_patch_display", "gui_t2_wifi"):
         stub = types.ModuleType(f"{pkg}.wx_gui.{name}")
         stub.GaugePulseCallback = object
+        stub.Frame = type("Frame", (), {})
         sys.modules[f"{pkg}.wx_gui.{name}"] = stub
         setattr(wx_gui_mod, name, stub)
 

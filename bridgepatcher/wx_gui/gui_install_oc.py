@@ -24,7 +24,7 @@ from ..wx_gui import (
     gui_t2_wifi,
 )
 
-class InstallOCFrame(wx.Frame):
+class InstallOCFrame(gui_support.Frame):
     """
     Create a frame for installing OpenCore to disk
     """
@@ -188,30 +188,30 @@ class InstallOCFrame(wx.Frame):
             logging.info("Available disks:")
             for disk in self.available_disks:
                 logging.info(f"- {self.available_disks[disk]['disk']} - {self.available_disks[disk]['name']} - {self.available_disks[disk]['size']}")
-                disk_button = wx.Button(dialog, label=f"{self.available_disks[disk]['disk']} - {self.available_disks[disk]['name']} - {self.available_disks[disk]['size']}", size=(longest_label ,30), pos=(-1, gpt_note.GetPosition()[1] + gpt_note.GetSize()[1] + 5 + spacer))
+                disk_button = gui_support.Button(dialog, label=f"{self.available_disks[disk]['disk']} - {self.available_disks[disk]['name']} - {self.available_disks[disk]['size']}", size=(longest_label ,30), pos=(-1, gpt_note.GetPosition()[1] + gpt_note.GetSize()[1] + 5 + spacer))
                 disk_button.Centre(wx.HORIZONTAL)
                 disk_button.Bind(wx.EVT_BUTTON, lambda event, disk=disk: self._display_volumes(disk, self.available_disks))
                 if disk_root == self.available_disks[disk]['disk'] or items == 1:
                     disk_button.SetDefault()
-                spacer += 25
+                spacer += 35
 
             if disk_root:
                 disk_label = wx.StaticText(dialog, label="Note: Blue represent the disk OpenCore is currently booted from", pos=(-1, disk_button.GetPosition()[1] + disk_button.GetSize()[1] + 5))
                 disk_label.SetFont(gui_support.font_factory(10, wx.FONTWEIGHT_NORMAL))
                 disk_label.Centre(wx.HORIZONTAL)
             else:
-                disk_label = wx.StaticText(dialog, label="", pos=(-1, disk_button.GetPosition()[1] + 15))
+                disk_label = wx.StaticText(dialog, label="", pos=(-1, disk_button.GetPosition()[1] + 20))
                 disk_label.SetFont(gui_support.font_factory(10, wx.FONTWEIGHT_NORMAL))
         else:
             disk_label = wx.StaticText(dialog, label="Failed to find any applicable disks", pos=(-1, gpt_note.GetPosition()[1] + gpt_note.GetSize()[1] + 5))
             disk_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_BOLD))
             disk_label.Centre(wx.HORIZONTAL)
 
-        search_button = wx.Button(dialog, label="Search for disks again", size=(150,30), pos=(-1, disk_label.GetPosition()[1] + disk_label.GetSize()[1] + 5))
+        search_button = gui_support.Button(dialog, label="Search for disks again", size=(150,30), pos=(-1, disk_label.GetPosition()[1] + disk_label.GetSize()[1] + 5))
         search_button.Centre(wx.HORIZONTAL)
         search_button.Bind(wx.EVT_BUTTON, self.on_reload_frame)
 
-        return_button = wx.Button(dialog, label="Return to Main Menu", size=(150,30), pos=(-1, search_button.GetPosition()[1] + search_button.GetSize()[1]))
+        return_button = gui_support.Button(dialog, label="Return to Main Menu", size=(150,30), pos=(-1, search_button.GetPosition()[1] + search_button.GetSize()[1] + 5))
         return_button.Centre(wx.HORIZONTAL)
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
 
@@ -258,8 +258,9 @@ class InstallOCFrame(wx.Frame):
         for partition in partitions:
             blocked_reason = partitions[partition].get('blocked_reason')
             logging.info(f"- {partitions[partition]['partition']} - {partitions[partition]['name']} - {partitions[partition]['size']}" + (f" (blocked: {blocked_reason})" if blocked_reason else ""))
-            disk_button = wx.Button(dialog, label=f"{partitions[partition]['partition']} - {partitions[partition]['name']} - {partitions[partition]['size']}", size=(longest_label, 30))
+            disk_button = gui_support.Button(dialog, label=f"{partitions[partition]['partition']} - {partitions[partition]['name']} - {partitions[partition]['size']}", size=(longest_label, 30))
             sizer.Add(disk_button, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.LEFT | wx.RIGHT, 10)
+            sizer.AddSpacer(5)
             if blocked_reason:
                 # T2 Macs: EFI partition shared with Linux - OpenCore needs its own partition
                 disk_button.Disable()
@@ -281,11 +282,11 @@ class InstallOCFrame(wx.Frame):
             shared_esp_note.Wrap(content_width - 30)
             sizer.Add(shared_esp_note, 0, wx.TOP | wx.LEFT | wx.RIGHT, 15)
 
-            search_button = wx.Button(dialog, label="Search for disks again", size=(170, 30))
+            search_button = gui_support.Button(dialog, label="Search for disks again", size=(170, 30))
             search_button.Bind(wx.EVT_BUTTON, self.on_reload_frame)
             sizer.Add(search_button, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.TOP, 15)
 
-        return_button = wx.Button(dialog, label="Return to Main Menu", size=(150, 30))
+        return_button = gui_support.Button(dialog, label="Return to Main Menu", size=(150, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         sizer.Add(return_button, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.TOP, 5 if blocked_reasons else 10)
         sizer.AddSpacer(20)
@@ -316,7 +317,7 @@ class InstallOCFrame(wx.Frame):
         text_box.Centre(wx.HORIZONTAL)
         self.text_box = text_box
 
-        return_button = wx.Button(dialog, label="Return to Main Menu", size=(150,30), pos=(-1, text_box.GetPosition()[1] + text_box.GetSize()[1] + 10))
+        return_button = gui_support.Button(dialog, label="Return to Main Menu", size=(150,30), pos=(-1, text_box.GetPosition()[1] + text_box.GetSize()[1] + 10))
         return_button.Centre(wx.HORIZONTAL)
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         return_button.Disable()
@@ -471,9 +472,9 @@ class InstallOCFrame(wx.Frame):
                 msg_text = wx.StaticText(error_dialog, label=error_msg)
                 msg_text.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
 
-                btn_report = wx.Button(error_dialog, id=wx.ID_OK, label="Report Issue")
-                btn_chatgpt = wx.Button(error_dialog, id=wx.ID_ANY, label="Ask ChatGPT")
-                btn_close  = wx.Button(error_dialog, id=wx.ID_CANCEL, label="Close")
+                btn_report = gui_support.Button(error_dialog, id=wx.ID_OK, label="Report Issue")
+                btn_chatgpt = gui_support.Button(error_dialog, id=wx.ID_ANY, label="Ask ChatGPT")
+                btn_close  = gui_support.Button(error_dialog, id=wx.ID_CANCEL, label="Close")
 
                 # Define a custom return code identifier for ChatGPT tracking
                 CHATGPT_CLICKED_ID = 10001

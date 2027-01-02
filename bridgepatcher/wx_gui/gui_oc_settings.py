@@ -31,7 +31,7 @@ from ..datasets import (
     model_array
 )
 
-class OCSettingsFrame(wx.Frame):
+class OCSettingsFrame(gui_support.Frame):
     """
     OC Settings Frame
     """
@@ -66,7 +66,7 @@ class OCSettingsFrame(wx.Frame):
         and relies on 'self._settings()' for populating
         """
 
-        notebook = wx.Notebook(frame)
+        notebook = gui_support.Notebook(frame)
         notebook.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
 
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -87,7 +87,7 @@ class OCSettingsFrame(wx.Frame):
         bot_sizer = wx.BoxSizer(wx.HORIZONTAL)
 
         # Add Save OpenCore Button
-        save_oc_button = wx.Button(frame, label="Save OpenCore", pos=(-1, -1), size=(120, 30))
+        save_oc_button = gui_support.Button(frame, label="Save OpenCore", pos=(-1, -1), size=(120, 30))
         save_oc_button.Bind(wx.EVT_BUTTON, self.on_save)
         save_oc_button.SetToolTip("Builds and Saves OpenCore to the filesystem")
         save_oc_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
@@ -97,7 +97,7 @@ class OCSettingsFrame(wx.Frame):
         bot_sizer.AddSpacer(20)
 
         # Add Build OpenCore Button
-        build_oc_button = wx.Button(frame, label="Install OpenCore", pos=(-1, -1), size=(120, 30))
+        build_oc_button = gui_support.Button(frame, label="Install OpenCore", pos=(-1, -1), size=(120, 30))
         build_oc_button.Bind(wx.EVT_BUTTON, self.on_build_and_install)
         # Deliberately NOT SetDefault(): wx fires the default button on Return from anywhere
         # in the dialog, including from any wx.TextCtrl without TE_PROCESS_ENTER (the custom
@@ -116,7 +116,7 @@ class OCSettingsFrame(wx.Frame):
         bot_sizer.AddSpacer(20)
 
         # Add return button
-        return_button = wx.Button(frame, label="Return", pos=(-1, -1), size=(110, 30))
+        return_button = gui_support.Button(frame, label="Return", pos=(-1, -1), size=(110, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         sizer.Add(return_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
@@ -256,7 +256,7 @@ class OCSettingsFrame(wx.Frame):
                     height += title.GetSize()[1] + 10
 
                     # Add combobox, and description underneath
-                    choice = wx.Choice(panel, pos=(width + 25, 10 + height), choices=setting_info["choices"], size = (150,-1))
+                    choice = gui_support.Choice(panel, pos=(width + 25, 10 + height), choices=setting_info["choices"], size = (150,-1))
                     choice.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                     choice.SetSelection(choice.FindString(setting_info["value"]))
                     if "override_function" in setting_info:
@@ -265,7 +265,7 @@ class OCSettingsFrame(wx.Frame):
                         choice.Bind(wx.EVT_CHOICE, lambda event, variable=setting: self.on_choice(event, variable))
                     height += 10
                 elif setting_info["type"] == "button":
-                    button = wx.Button(panel, label=setting, pos=(width + 25, 10 + height), size = (200,-1))
+                    button = gui_support.Button(panel, label=setting, pos=(width + 25, 10 + height), size = (200,-1))
                     button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                     button.Bind(wx.EVT_BUTTON, lambda event, tab=tab, variable=setting: self.settings[tab][variable]["function"](event))
                     height += 10
@@ -1338,7 +1338,7 @@ class OCSettingsFrame(wx.Frame):
 
         # Button: Reset SIP - restores the recommended value (0x803 on T2 Macs)
         sip_grid_bottom = max(checkbox.GetPosition()[1] + checkbox.GetSize()[1] for checkbox in self.sip_checkboxes)
-        reset_sip_button = wx.Button(panel, label="Reset SIP", pos=(25, sip_grid_bottom + 15), size=(200, -1))
+        reset_sip_button = gui_support.Button(panel, label="Reset SIP", pos=(25, sip_grid_bottom + 15), size=(200, -1))
         reset_sip_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         reset_sip_button.SetToolTip("Restore SIP to the recommended value for this Mac")
         reset_sip_button.Bind(wx.EVT_BUTTON, self.on_reset_sip)
@@ -1393,7 +1393,7 @@ class OCSettingsFrame(wx.Frame):
         self.custom_board_serial_number_textbox = custom_board_serial_number_textbox
 
         # Button: Generate Serial Number (below)
-        generate_serial_number_button = wx.Button(panel, label=f"Generate S/N: {self.constants.custom_model or self.constants.computer.real_model}", pos=(title.GetPosition()[0] - 30, custom_board_serial_number_label.GetPosition()[1] + 60), size=(200, 25))
+        generate_serial_number_button = gui_support.Button(panel, label=f"Generate S/N: {self.constants.custom_model or self.constants.computer.real_model}", pos=(title.GetPosition()[0] - 30, custom_board_serial_number_label.GetPosition()[1] + 60), size=(200, 25))
         generate_serial_number_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         generate_serial_number_button.Bind(wx.EVT_BUTTON, self.on_generate_serial_number)
 

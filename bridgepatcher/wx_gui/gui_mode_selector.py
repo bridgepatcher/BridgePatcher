@@ -2,9 +2,9 @@ import wx
 import logging
 
 from .. import constants
-from . import gui_main_menu
+from . import gui_main_menu, gui_support
 
-class ModeSelectorFrame(wx.Frame):
+class ModeSelectorFrame(gui_support.Frame):
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
         logging.info("Initializing Mode Selector Frame")
         super(ModeSelectorFrame, self).__init__(parent, title=title, size=(450, 300), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
@@ -37,8 +37,8 @@ class ModeSelectorFrame(wx.Frame):
         vbox.Add(sub_lbl, flag=wx.ALIGN_CENTER | wx.TOP | wx.BOTTOM, border=10)
 
         # Buttons
-        btn_matteo = wx.Button(panel, label="Matteo - Tahoe Experimental\n(Custom UI & Experimental Patches)", size=(350, 60))
-        btn_albert = wx.Button(panel, label="Albert T2 - Upstream\n(Standard UI & Upstream Defaults)", size=(350, 60))
+        btn_matteo = gui_support.Button(panel, label="Matteo - Tahoe Experimental\n(Custom UI & Experimental Patches)", size=(350, 60))
+        btn_albert = gui_support.Button(panel, label="Albert T2 - Upstream\n(Standard UI & Upstream Defaults)", size=(350, 60))
 
         btn_matteo.Bind(wx.EVT_BUTTON, self.on_matteo_click)
         btn_albert.Bind(wx.EVT_BUTTON, self.on_albert_click)

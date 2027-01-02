@@ -6,6 +6,7 @@ import wx
 import wx.html2
 import sys
 import time
+import ctypes
 import logging
 import plistlib
 import threading
@@ -64,6 +65,246 @@ def update_dock_icon(global_constants: constants.Constants) -> None:
         app.setApplicationIconImage_(None)
     except Exception:
         logging.exception("Failed to update Dock icon")
+
+
+# wxWidgets' classes that need AppKit's own drawing method, and the AppKit class they're based on
+RESTORE_DRAWING_CLASSES = {
+    "wxNSButton":      "NSButton",
+    "wxNSPopUpButton": "NSPopUpButton",
+    "wxNSTabView":     "NSTabView",
+}
+
+
+def _restore_drawing() -> None:
+    """
+    Use AppKit's own drawing method in wxWidgets' button, dropdown menu and tab classes again
+
+    wxWidgets replaces drawRect: in them. On macOS 26, AppKit then only draws the title of glass
+    buttons, and tabs in their old look. wxWidgets leaves it alone for tabs itself if it's built
+    with the macOS 26 SDK, which wxPython 4.4.0 isn't. Its version only matters for controls
+    that draw themselves, which BridgePatcher doesn't have. Only changes the classes in this
+    process.
+    """
+    import objc
+
+    runtime = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    for name, arguments in {
+        "objc_getClass":            [ctypes.c_char_p],
+        "sel_registerName":         [ctypes.c_char_p],
+        "class_getInstanceMethod":  [ctypes.c_void_p, ctypes.c_void_p],
+        "method_getImplementation": [ctypes.c_void_p],
+        "method_setImplementation": [ctypes.c_void_p, ctypes.c_void_p],
+    }.items():
+        function = getattr(runtime, name)
+        function.restype = ctypes.c_void_p
+        function.argtypes = arguments
+
+    selector = runtime.sel_registerName(b"drawRect:")
+    for wx_class, appkit_class in RESTORE_DRAWING_CLASSES.items():
+        # wxWidgets adds its methods when the class gets its first message
+        objc.lookUpClass(wx_class).alloc().init()
+        wx_method = runtime.class_getInstanceMethod(runtime.objc_getClass(wx_class.encode()), selector)
+        appkit_method = runtime.class_getInstanceMethod(runtime.objc_getClass(appkit_class.encode()), selector)
+        if not wx_method or not appkit_method:
+            raise RuntimeError(f"drawRect: of {wx_class} not found")
+        # The same method if wxWidgets doesn't replace it (anymore)
+        if wx_method != appkit_method:
+            runtime.method_setImplementation(wx_method, runtime.method_getImplementation(appkit_method))
+
+
+@functools.lru_cache(maxsize=1)
+def _glass_available() -> bool:
+    """
+    Whether controls can use the macOS 26 look, prepares wxWidgets' classes for it
+    """
+    try:
+        import AppKit
+        # The glass style was added together with this class
+        if not hasattr(AppKit, "NSGlassEffectView"):
+            return False
+        # Without a Metal device, e.g. before root patching, the CPU would have to draw the glass
+        if not _host_has_metal_device():
+            return False
+        _restore_drawing()
+        return True
+    except Exception as error:
+        logging.warning(f"Could not enable the macOS 26 look, using normal controls: {error}")
+        return False
+
+
+def adaptive_gray(light: int, dark: int) -> wx.Colour:
+    """
+    One gray for Light Mode and another for Dark Mode, both from 0 (black) to 255 (white)
+    """
+    gray = dark if wx.SystemSettings.GetAppearance().IsDark() else light
+    return wx.Colour(gray, gray, gray)
+
+
+def secondary_text_colour() -> wx.Colour:
+    """
+    Gray for less important text on windows, at least 4.5:1 even on a frosted background over
+    bright colors (WCAG 2.2, 1.4.3)
+    """
+    return adaptive_gray(light=85, dark=200)
+
+
+def _draw_outline(control: wx.Control) -> None:
+    """
+    Thin gray outline, otherwise the glass can't be seen on the white windows of Light Mode
+
+    Its contrast to the app's backgrounds is at least 3:1, also on a frosted one over bright
+    colors. WCAG 2.2 (1.4.11) asks for that, so people with low vision can find the controls too.
+    """
+    def _on_appearance_changed(event: wx.Event) -> None:
+        event.Skip()
+        _update_outline(control)
+
+    control.Bind(wx.EVT_SYS_COLOUR_CHANGED, _on_appearance_changed)
+    _update_outline(control)
+
+
+def _update_outline(control: wx.Control) -> None:
+    try:
+        import objc
+        from Quartz.CoreGraphics import CGColorCreateSRGB
+        view = objc.objc_object(c_void_p=control.GetHandle())
+        view.setWantsLayer_(True)
+        layer = view.layer()
+        layer.setCornerRadius_(view.bounds().size.height / 2)
+        layer.setBorderWidth_(1)
+        gray = adaptive_gray(light=110, dark=160).Red() / 255
+        layer.setBorderColor_(CGColorCreateSRGB(gray, gray, gray, 1))
+    except Exception as error:
+        logging.debug(f"Could not draw the outline of a control: {error}")
+
+
+class Button(wx.Button):
+    """
+    wx.Button drawn with the Liquid Glass material on macOS 26 Tahoe and newer
+
+    wxWidgets always picks the standard push button style, also in an app built for macOS 26.
+    Before macOS 26, without graphics acceleration, and for multi-line, borderless and help
+    buttons, nothing changes.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        # Before the first button exists, AppKit may remember how a class draws
+        _glass_available()
+        super().__init__(*args, **kwargs)
+        if self._use_glass_style():
+            # wx.Button sized itself for the standard style
+            self.InvalidateBestSize()
+            self.SetInitialSize(kwargs.get("size", wx.DefaultSize))
+            _draw_outline(self)
+
+
+    def SetLabel(self, label: str) -> None:
+        # wxWidgets sets the standard style again with every new label
+        super().SetLabel(label)
+        self._use_glass_style()
+
+
+    def _use_glass_style(self) -> bool:
+        """
+        Returns:
+            bool: True if the button uses the glass style now
+        """
+        if not _glass_available():
+            return False
+        try:
+            import AppKit
+            import objc
+            handle = self.GetHandle()
+            if not handle:
+                return False
+            view = objc.objc_object(c_void_p=handle)
+            if view.bezelStyle() != AppKit.NSBezelStyleRounded:
+                return False
+            view.setBezelStyle_(AppKit.NSBezelStyleGlass)
+            view.setBorderShape_(AppKit.NSControlBorderShapeCapsule)
+            return True
+        except Exception as error:
+            logging.debug(f"Could not use the glass button style: {error}")
+            return False
+
+
+class Choice(wx.Choice):
+    """
+    wx.Choice with the round shape and outline of the glass buttons, see Button
+
+    macOS 26 keeps its gray fill for dropdown menus, even with the glass style.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        available = _glass_available()
+        super().__init__(*args, **kwargs)
+        if not available:
+            return
+        try:
+            import AppKit
+            import objc
+            view = objc.objc_object(c_void_p=self.GetHandle())
+            view.setBezelStyle_(AppKit.NSBezelStyleGlass)
+            view.setBorderShape_(AppKit.NSControlBorderShapeCapsule)
+        except Exception as error:
+            logging.debug(f"Could not use the round shape for a dropdown menu: {error}")
+            return
+        # wx.Choice sized itself for the standard style
+        self.InvalidateBestSize()
+        self.SetInitialSize(kwargs.get("size", wx.DefaultSize))
+        _draw_outline(self)
+
+
+class Notebook(wx.Notebook):
+    """
+    wx.Notebook with the tabs of macOS 26 on macOS 26 Tahoe and newer, see _restore_drawing()
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        _glass_available()
+        super().__init__(*args, **kwargs)
+
+
+class Frame(wx.Frame):
+    """
+    wx.Frame with a frosted background on macOS 26 Tahoe and newer
+
+    Stays opaque without graphics acceleration, and if "Reduce transparency" is turned on when
+    the window opens. Not meant for sheets (wx.Dialog): macOS 26 gives them their own background.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if _glass_available():
+            self._use_frosted_background()
+
+
+    def _use_frosted_background(self) -> None:
+        try:
+            import AppKit
+            import objc
+            if AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceTransparency():
+                return
+            content = objc.objc_object(c_void_p=self.GetHandle())
+            window = content.window()
+            if window is None:
+                logging.debug("Could not use a frosted background: window isn't ready")
+                return
+
+            background = AppKit.NSVisualEffectView.alloc().initWithFrame_(content.bounds())
+            # Text stays readable on it. More transparent ones (popover, HUD) make it unreadable.
+            background.setMaterial_(AppKit.NSVisualEffectMaterialSidebar)
+            background.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+            background.setState_(AppKit.NSVisualEffectStateActive)
+            background.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            # Behind everything else in the content. Not in the view around it: that moves the
+            # title over the close button.
+            content.addSubview_positioned_relativeTo_(background, AppKit.NSWindowBelow, None)
+            # Last, so the window stays opaque if something above fails
+            window.setOpaque_(False)
+            window.setBackgroundColor_(AppKit.NSColor.clearColor())
+        except Exception as error:
+            logging.warning(f"Could not use a frosted background, using a normal one: {error}")
 
 
 class ChatGPTWebView(wx.Frame):
@@ -178,7 +419,7 @@ class ChatGPTWebView(wx.Frame):
             ("→", "Forward", self.on_forward, self.browser.CanGoForward),
             ("↻", "Reload Page", self.on_reload, None),
         ):
-            button = wx.Button(self, label=label, size=(40, -1))
+            button = Button(self, label=label, size=(40, -1))
             button.SetToolTip(tooltip)
             button.Bind(wx.EVT_BUTTON, on_click)
             if is_available:
@@ -502,7 +743,8 @@ _active_pulses: set = set()
 def _host_has_metal_device() -> bool:
     try:
         import Metal
-        return Metal.MTLCreateSystemDefaultDevice() is not None
+        # Not MTLCreateSystemDefaultDevice(): it can switch Macs with two GPUs to the discrete one
+        return bool(Metal.MTLCopyAllDevices())
     except Exception as error:
         logging.debug(f"Could not query Metal device, assuming Metal is available: {error}")
         return True

@@ -14,6 +14,7 @@ slice comes first. This module walks the actual load commands instead.
 
 import struct
 from pathlib import Path
+from collections.abc import Callable
 
 
 FAT_MAGIC:    int = 0xCAFEBABE
@@ -143,19 +144,36 @@ def replace_version(path: Path, kind: str, find: str, replace: str) -> list:
 
     Returns a list of human readable changes, empty when nothing matched.
     """
+    find_value = encode_version(find)
+    return _set_version(path, kind, replace, lambda value: value == find_value)
+
+
+def raise_version(path: Path, kind: str, minimum: str) -> list:
+    """
+    In every slice of path, set the "minos" or "sdk" field to minimum where it is lower.
+
+    Returns a list of human readable changes, empty when every slice already reports it.
+    """
+    minimum_value = encode_version(minimum)
+    return _set_version(path, kind, minimum, lambda value: value < minimum_value)
+
+
+def _set_version(path: Path, kind: str, replace: str, matches: Callable[[int], bool]) -> list:
+    """Set the version field to replace in every slice whose current value matches"""
     path = Path(path)
     data = bytearray(path.read_bytes())
-    find_value, replace_value = encode_version(find), encode_version(replace)
+    replace_value = encode_version(replace)
 
     changes = []
     for _, slice_offset, _ in _slices(bytes(data)):
         for field_offset, field_kind, cputype in _version_fields(data, slice_offset):
             if field_kind != kind:
                 continue
-            if struct.unpack_from("<I", data, field_offset)[0] != find_value:
+            value = struct.unpack_from("<I", data, field_offset)[0]
+            if not matches(value):
                 continue
             struct.pack_into("<I", data, field_offset, replace_value)
-            changes.append(f"{CPU_NAMES.get(cputype, hex(cputype))}: {kind} {find} -> {replace}")
+            changes.append(f"{CPU_NAMES.get(cputype, hex(cputype))}: {kind} {decode_version(value)} -> {replace}")
 
     if changes:
         path.write_bytes(bytes(data))

@@ -36,7 +36,7 @@ from ..wx_gui import (
     gui_model_change,
 )
 
-class MainFrame(wx.Frame):
+class MainFrame(gui_support.Frame):
     def __init__(self, parent: wx.Frame, title: str, global_constants: constants.Constants, screen_location: tuple = None):
         logging.info("Initializing Main Menu Frame")
         super(MainFrame, self).__init__(parent, title=title, size=(700, 800), style=wx.DEFAULT_FRAME_STYLE & ~(wx.RESIZE_BORDER | wx.MAXIMIZE_BOX))
@@ -100,8 +100,12 @@ class MainFrame(wx.Frame):
                 logo.Centre(wx.HORIZONTAL)
                 self._logo_icon_path = icon_path
             gui_support.update_dock_icon(self.constants)
+            version_label = getattr(self, "version_label", None)
+            if version_label:
+                version_label.SetForegroundColour(gui_support.secondary_text_colour())
+                version_label.Refresh()
         except Exception:
-            logging.exception("Failed to update app icon after appearance change")
+            logging.exception("Failed to update the main menu after appearance change")
 
 
     def _generate_elements(self) -> None:
@@ -128,7 +132,8 @@ class MainFrame(wx.Frame):
         version_label = wx.StaticText(self, label=f"Version {display_version}", pos=(-1, title_label.GetPosition()[1] + 32))
         version_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         version_label.Centre(wx.HORIZONTAL)
-        version_label.SetForegroundColour(wx.Colour(128, 128, 128))
+        version_label.SetForegroundColour(gui_support.secondary_text_colour())
+        self.version_label = version_label
 
         # Model label
         try:
@@ -138,15 +143,15 @@ class MainFrame(wx.Frame):
                 dev_label.Centre(wx.HORIZONTAL)
                 dev_label.SetForegroundColour(wx.Colour(100, 196, 102))
 
-                model_Button = wx.Button(self, label=f"Model: {self.constants.custom_model or self.constants.computer.real_model}", pos=(-1, version_label.GetPosition()[1] + 40))
+                model_Button = gui_support.Button(self, label=f"Model: {self.constants.custom_model or self.constants.computer.real_model}", pos=(-1, version_label.GetPosition()[1] + 40))
             else:
-                model_Button = wx.Button(self, label=f"Model: {self.constants.custom_model or self.constants.computer.real_model}", pos=(-1, version_label.GetPosition()[1] + 30))
+                model_Button = gui_support.Button(self, label=f"Model: {self.constants.custom_model or self.constants.computer.real_model}", pos=(-1, version_label.GetPosition()[1] + 30))
         except Exception as e:
             logging.error("We couldn't verify whether Experimental Mode is on or off due to a critical bug.")
             logging.info("Please, report this bug.")
             logging.exception("The error is the following:")
             logging.info("Since we couldn't verify this, we'll assume Experimental Mode is disabled.")
-            model_Button = wx.Button(self, label=f"Model: {self.constants.custom_model or self.constants.computer.real_model}", pos=(-1, version_label.GetPosition()[1] + 30))
+            model_Button = gui_support.Button(self, label=f"Model: {self.constants.custom_model or self.constants.computer.real_model}", pos=(-1, version_label.GetPosition()[1] + 30))
 
         model_Button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         model_Button.Centre(wx.HORIZONTAL)
@@ -187,7 +192,7 @@ class MainFrame(wx.Frame):
         DESCRIPTION_MAX_WIDTH = 270
 
         button_x = 25
-        button_y = self.model_button.GetPosition()[1] + 30
+        button_y = self.model_button.GetPosition()[1] + 40
         rollover = (len(menu_buttons) + 1) // 2
         index = 0
         max_height = 0
@@ -198,7 +203,7 @@ class MainFrame(wx.Frame):
                 if "OpenCore" in button_name or "EXPERIMENTAL" in button_name:
                     icon.SetSize((68, 68))
 
-            button = wx.Button(self, label=button_name, pos=(button_x + 68, button_y), size=(205, 30))
+            button = gui_support.Button(self, label=button_name, pos=(button_x + 68, button_y), size=(205, 30))
             button.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
             button.Bind(wx.EVT_BUTTON, lambda event, f=button_function["function"]: f(event))
 
@@ -224,11 +229,11 @@ class MainFrame(wx.Frame):
 
             # Info / Details button right next to each entry
             if "info_tab" in button_function:
-                info_btn = wx.Button(self, label="ℹ️", pos=(button_x + 278, button_y), size=(36, 30))
+                info_btn = gui_support.Button(self, label="ℹ️", pos=(button_x + 278, button_y), size=(36, 30))
                 info_btn.SetToolTip("Click to read the detailed explanation of this option and its parameters.")
                 info_btn.Bind(wx.EVT_BUTTON, lambda event, tab=button_function["info_tab"]: self.on_show_test_info(event, tab))
 
-            description_label = wx.StaticText(self, label='\n'.join(button_function["description"]), pos=(button_x + 72, button.GetPosition()[1] + 33))
+            description_label = wx.StaticText(self, label='\n'.join(button_function["description"]), pos=(button_x + 72, button.GetPosition()[1] + 37))
             description_label.SetFont(gui_support.font_factory(10, wx.FONTWEIGHT_NORMAL))
             # These labels are absolutely positioned: the left column starts at x+72 and the
             # right column's icon at 360, so anything wider than this runs underneath the
@@ -237,7 +242,7 @@ class MainFrame(wx.Frame):
             description_label.Wrap(DESCRIPTION_MAX_WIDTH)
 
             # Maintain spacing - grows if a wrapped description needs more than two lines
-            row_height = max(85, 33 + description_label.GetSize()[1] + 20)
+            row_height = max(85, 37 + description_label.GetSize()[1] + 20)
             button_y += row_height
 
             if button_y > max_height:
@@ -246,7 +251,7 @@ class MainFrame(wx.Frame):
             index += 1
             if index == rollover:
                 button_x = 360
-                button_y = self.model_button.GetPosition()[1] + 30
+                button_y = self.model_button.GetPosition()[1] + 40
 
         # --- COPYRIGHT ---
         copy_label = wx.StaticText(self, label=self.constants.copyright_date, pos=(-1, max_height + 25))
@@ -297,7 +302,7 @@ class MainFrame(wx.Frame):
         warning_label.SetToolTip(self._end_of_life_message())
         warning_label.Centre(wx.HORIZONTAL)
 
-        download_button = wx.Button(self, label="Download OpenCore Legacy Patcher from Dortania", pos=(-1, banner_y + 24), size=(360, 30))
+        download_button = gui_support.Button(self, label="Download OpenCore Legacy Patcher from Dortania", pos=(-1, banner_y + 24), size=(360, 30))
         download_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         download_button.SetToolTip(project_status.DORTANIA_RELEASES_URL)
         download_button.Bind(wx.EVT_BUTTON, self.on_download_dortania_patcher)
@@ -859,7 +864,7 @@ class MainFrame(wx.Frame):
         self.web_view.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._onWebviewNav)
         self.web_view.EnableContextMenu(False)
 
-        self.close_button = wx.Button(panel, label="Switch Later" if channel_switch else "Update Later")
+        self.close_button = gui_support.Button(panel, label="Switch Later" if channel_switch else "Update Later")
         self.close_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(wx.ID_CANCEL))
         def on_older_version(event: wx.Event) -> None:
             # Cancelling returns to this dialog
@@ -868,9 +873,9 @@ class MainFrame(wx.Frame):
             if install:
                 frame.EndModal(ID_OLDER if older_release else ID_UPDATE)
 
-        self.view_button = wx.Button(panel, ID_GITHUB, label="View on GitHub")
+        self.view_button = gui_support.Button(panel, ID_GITHUB, label="View on GitHub")
         self.view_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_GITHUB))
-        self.install_button = wx.Button(panel, label="Switch Now" if channel_switch else "Update Now")
+        self.install_button = gui_support.Button(panel, label="Switch Now" if channel_switch else "Update Now")
         self.install_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_UPDATE))
         self.install_button.SetDefault()
 
@@ -878,7 +883,7 @@ class MainFrame(wx.Frame):
         buttonsizer.Add(self.close_button, 0, wx.ALIGN_CENTRE | wx.RIGHT, 5)
         buttonsizer.AddStretchSpacer(1)  # push "Update Later" to the far left
         if older_releases:
-            older_button = wx.Button(panel, ID_OLDER, label="Older Versions...")
+            older_button = gui_support.Button(panel, ID_OLDER, label="Older Versions...")
             older_button.Bind(wx.EVT_BUTTON, on_older_version)
             buttonsizer.Add(older_button, 0, wx.ALIGN_CENTRE | wx.LEFT|wx.RIGHT, 5)
         buttonsizer.Add(self.view_button, 0, wx.ALIGN_CENTRE | wx.LEFT|wx.RIGHT, 5)
