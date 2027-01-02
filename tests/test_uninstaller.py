@@ -22,6 +22,7 @@ SHA256    = hashlib.sha256(PACKAGE).hexdigest()
 CONSTANTS = types.SimpleNamespace(
     update_channels={"official": {"repo": "https://github.com/o/r/"}, "fork": {"repo": "https://github.com/f/r/"}},
     update_channel="fork", installed_update_channel="official", patcher_version="1.2.3",
+    bundle_identifier="com.bridgepatcher.bridgepatcher", mdm_enrolled=False,
 )
 
 
