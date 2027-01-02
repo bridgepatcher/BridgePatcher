@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from . import global_settings, network_handler
+from . import global_settings, mdm, network_handler
 from .. import constants
 
 
@@ -153,7 +153,7 @@ def _network_is_up() -> bool:
 
 def _updates_restricted(global_constants: constants.Constants, settings: global_settings.GlobalEnviromentSettings) -> bool:
     snoozed = settings.read_property("NextUpdateCheck") not in [None, "", "None"]
-    return snoozed or global_constants.auto_update is False
+    return snoozed or not mdm.auto_app_updates_enabled(global_constants)
 
 
 def _expire_snooze(global_constants: constants.Constants, settings: global_settings.GlobalEnviromentSettings) -> None:

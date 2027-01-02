@@ -106,6 +106,7 @@ from ...support  import (
     notifications,
     system_lock,
     t2_wifi_firmware,
+    mdm,
 )
 from ..patchsets import (
     HardwarePatchsetDetection,
@@ -260,18 +261,26 @@ def auto_root_patch_after_macos_update_enabled() -> bool:
     return global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY) is not False
 
 
-def auto_opencore_updates_enabled() -> bool:
+def auto_opencore_updates_enabled(global_constants: constants.Constants) -> bool:
     """
-    Whether OpenCore is updated automatically (Settings > App)
+    Whether OpenCore is updated automatically (Settings > App). The organization's decision
+    comes first on a managed Mac.
     """
-    return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_UPDATES_KEY) is not False
+    return mdm.update_setting(
+        global_constants, mdm.AUTO_OPENCORE_UPDATES_POLICY_KEY,
+        global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_UPDATES_KEY) is not False
+    )
 
 
-def auto_t2_wifi_firmware_updates_enabled() -> bool:
+def auto_t2_wifi_firmware_updates_enabled(global_constants: constants.Constants) -> bool:
     """
-    Whether missing or outdated T2 Wi-Fi firmware is staged automatically (Settings > Software updates)
+    Whether missing or outdated T2 Wi-Fi firmware is staged automatically (Settings > Software
+    updates). The organization's decision comes first on a managed Mac.
     """
-    return global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
+    return mdm.update_setting(
+        global_constants, mdm.AUTO_WIFI_FIRMWARE_POLICY_KEY,
+        global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
+    )
 
 
 def forget_root_patched_os_build() -> None:
@@ -765,7 +774,7 @@ class AutomaticUpdates:
         """
         self.opencore_wait_for_root_patches = False
 
-        if not auto_opencore_updates_enabled():
+        if not auto_opencore_updates_enabled(self.constants):
             logging.info("- Automatic OpenCore updates are turned off")
             return False
 
@@ -801,7 +810,7 @@ class AutomaticUpdates:
         # Lazy imports: efi_builder and the installer pull in most of the app, and
         # sys_patch (which imports this package) must not depend on them
         from ...efi_builder import build
-        from ...support     import install, mdm
+        from ...support     import install
 
         if not self._wait_for_payloads():
             return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
@@ -902,7 +911,7 @@ class AutomaticUpdates:
         spec = t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer)
         if spec is None or self.constants.detected_os < os_data.os_data.tahoe:
             return False
-        if not auto_t2_wifi_firmware_updates_enabled():
+        if not auto_t2_wifi_firmware_updates_enabled(self.constants):
             logging.info("- Automatic Wi-Fi firmware updates are turned off")
             return False
 
@@ -1084,7 +1093,7 @@ class AutomaticUpdates:
         if not detection.can_unpatch:
             return None, "The root patches can't be reverted on this Mac right now."
         if self.restart_needs_new_opencore():
-            if auto_opencore_updates_enabled():
+            if auto_opencore_updates_enabled(self.constants):
                 reason = self._opencore_target()[1]
             else:
                 reason = "Automatic OpenCore updates are turned off in Settings"
@@ -1107,7 +1116,7 @@ class AutomaticUpdates:
                     "Root patching now requires OpenCore with CoreTrustAnchor.kext. "
                     "Build and install OpenCore from BridgePatcher, restart, then update the root patches."
                 )
-            if auto_opencore_updates_enabled():
+            if auto_opencore_updates_enabled(self.constants):
                 reason = self._opencore_target()[1]
             else:
                 reason = "Automatic OpenCore updates are turned off in Settings"

@@ -94,7 +94,39 @@ This profile blocks it. Most MDM solutions can upload it as a custom profile. Re
 </plist>
 ```
 
+## Update settings
+
+On Macs enrolled in MDM, users can't change these settings in Settings > Software updates, unless you allow it. Without updates, attackers could use vulnerabilities that are already fixed in a newer version, so your organization should assess that risk before anyone turns them off:
+
+| Setting in the app | What happens by default | Key to decide it yourself | Key to let users decide |
+| --- | --- | --- | --- |
+| Turn Off Auto App Updates | App updates are installed automatically | `AutoAppUpdates` | `AllowChangingAutoAppUpdates` |
+| Turn Off Auto OpenCore Updates | OpenCore is updated automatically | `AutoOpenCoreUpdates` | `AllowChangingAutoOpenCoreUpdates` |
+| Turn Off Auto Wi-Fi Firmware Updates (only for T2 Macs that need older firmware) | Wi-Fi firmware is updated automatically | `AutoT2WiFiFirmwareUpdates` | `AllowChangingAutoT2WiFiFirmwareUpdates` |
+| Include pre-releases | Pre-releases aren't offered | `IncludePrereleases` | `AllowChangingIncludePrereleases` |
+
+All keys are Booleans in the same preference domain, and only count if they come from a configuration profile:
+
+- **Decide it yourself:** `true` turns automatic updates or pre-releases on, `false` turns them off. Users can't change it, even if the other key is `true`.
+- **Let users decide:** `true` lets them change the setting in the app.
+
+For example, this turns automatic OpenCore updates off and lets users decide about pre-releases. Add it to the `mcx_preference_settings` of the profile above:
+
+```xml
+<key>AutoOpenCoreUpdates</key>
+<false/>
+<key>AllowChangingIncludePrereleases</key>
+<true/>
+```
+
+What a user chose earlier stays stored. It's ignored while the setting is managed, and used again once you allow changes or the Mac leaves MDM.
+
+Send the profile to the device, not to single users. Parts of BridgePatcher run as root and don't see the profiles of a user.
+
 ## Limits
+
+- Automatic app updates are still installed if they're turned off but an online service BridgePatcher needs is gone for good, same as on other Macs.
+- Users can still snooze app updates for up to 14 days and change the update channel.
 
 - This is a setting BridgePatcher respects, not a security boundary. BridgePatcher is open source, so someone with administrator rights on the Mac can use a changed version. Don't give users administrator rights if they shouldn't be able to change such things.
 - If automatic OpenCore updates are turned off, a Mac keeps a changed serial number until OpenCore is built again.

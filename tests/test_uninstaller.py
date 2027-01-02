@@ -98,7 +98,7 @@ class TestFindUpdate(unittest.TestCase):
         checker.check_binary_updates.return_value = update
         with mock.patch.object(updates, "CheckBinaryUpdates", return_value=checker), \
              mock.patch.object(updates, "unsupported_version_message", return_value="unsupported"), \
-             mock.patch.object(uninstaller.global_settings, "GlobalEnviromentSettings") as settings:
+             mock.patch.object(uninstaller.mdm.global_settings, "GlobalEnviromentSettings") as settings:
             settings.return_value.read_property.return_value = prereleases
             result = uninstaller.find_update(CONSTANTS)
         # Ignores a snooze: the user is waiting for an answer

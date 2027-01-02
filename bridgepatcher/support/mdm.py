@@ -15,6 +15,28 @@ from . import global_settings
 # Set by the organization with a configuration profile, see docs/MDM.md
 SERIAL_POLICY_KEY = "AllowSerialNumberSpoofing"
 
+# Update settings the organization can decide about, see managed_update_setting().
+# "AllowChanging<key>" leaves the choice to the user.
+AUTO_APP_UPDATES_POLICY_KEY:      str = "AutoAppUpdates"
+AUTO_OPENCORE_UPDATES_POLICY_KEY: str = "AutoOpenCoreUpdates"
+AUTO_WIFI_FIRMWARE_POLICY_KEY:    str = "AutoT2WiFiFirmwareUpdates"
+PRERELEASES_POLICY_KEY:           str = "IncludePrereleases"
+
+# Policy key: (name for policy_summary(), value on a Mac enrolled in MDM if the organization decided nothing)
+UPDATE_POLICIES: dict = {
+    AUTO_APP_UPDATES_POLICY_KEY:      ("Automatic app updates", True),
+    AUTO_OPENCORE_UPDATES_POLICY_KEY: ("Automatic OpenCore updates", True),
+    AUTO_WIFI_FIRMWARE_POLICY_KEY:    ("Automatic Wi-Fi firmware updates", True),
+    PRERELEASES_POLICY_KEY:           ("Pre-releases", False),
+}
+
+# Replaces the description of a greyed out setting in Settings > Software updates
+MANAGED_DESCRIPTION = [
+    "Can't be changed on this managed Mac. Ask",
+    "your administrator if you need this.",
+]
+PRERELEASES_MANAGED_TEXT = "Whether pre-releases are included is decided by the organization that manages this Mac."
+
 WARNING_TITLE = "This Mac is managed by an organization (MDM)"
 WARNING_TEXT  = (
     "Changing the serial number can break its management and app activations. "
@@ -81,15 +103,15 @@ def is_enrolled() -> bool:
     return any(status.get(key, "").startswith("yes") for key in ("mdm enrollment", "enrolled via dep"))
 
 
-def serial_policy(global_constants: constants.Constants) -> bool | None:
+def _policy(global_constants: constants.Constants, key: str) -> bool | None:
     """
-    What the organization decided about spoofed serial numbers
+    Read a setting from the organization's configuration profile
 
     Only a value forced by a configuration profile counts, not one the user
     set with 'defaults write'.
 
     Returns:
-        bool | None: True if allowed, False if blocked, None if it's not configured
+        bool | None: None if it's not configured
     """
     try:
         from CoreFoundation import CFPreferencesAppValueIsForced, CFPreferencesCopyAppValue  # type: ignore # pylint: disable=no-name-in-module
@@ -98,14 +120,78 @@ def serial_policy(global_constants: constants.Constants) -> bool | None:
         return None
 
     domain = global_constants.bundle_identifier
-    if not CFPreferencesAppValueIsForced(SERIAL_POLICY_KEY, domain):
+    if not CFPreferencesAppValueIsForced(key, domain):
         return None
 
-    value = CFPreferencesCopyAppValue(SERIAL_POLICY_KEY, domain)
+    value = CFPreferencesCopyAppValue(key, domain)
     if not isinstance(value, bool):
-        logging.warning(f"Ignoring {SERIAL_POLICY_KEY} from a configuration profile, it has to be true or false")
+        logging.warning(f"Ignoring {key} from a configuration profile, it has to be true or false")
         return None
     return value
+
+
+def serial_policy(global_constants: constants.Constants) -> bool | None:
+    """
+    What the organization decided about spoofed serial numbers
+
+    Returns:
+        bool | None: True if allowed, False if blocked, None if it's not configured
+    """
+    return _policy(global_constants, SERIAL_POLICY_KEY)
+
+
+def managed_update_setting(global_constants: constants.Constants, key: str) -> bool | None:
+    """
+    Value of an update setting the user can't change, see UPDATE_POLICIES
+
+    In this order:
+    - the organization set the value itself
+    - the organization lets the user decide ("AllowChanging<key>")
+    - the default for managed Macs, if this Mac is enrolled in MDM
+
+    Returns:
+        bool | None: None if the user decides
+    """
+    value = _policy(global_constants, key)
+    if value is not None:
+        return value
+
+    allowed = _policy(global_constants, f"AllowChanging{key}")
+    if allowed is True:
+        return None
+    if allowed is None:
+        # None: not checked yet, see sync_policies()
+        if global_constants.mdm_enrolled is None:
+            global_constants.mdm_enrolled = is_enrolled()
+        if not global_constants.mdm_enrolled:
+            return None
+    return UPDATE_POLICIES[key][1]
+
+
+def update_setting(global_constants: constants.Constants, key: str, user_value: bool) -> bool:
+    """
+    Value to use for an update setting. The user's own choice stays stored, and is used
+    again once the setting isn't managed anymore.
+    """
+    managed = managed_update_setting(global_constants, key)
+    return user_value if managed is None else managed
+
+
+def auto_app_updates_enabled(global_constants: constants.Constants) -> bool:
+    """
+    Whether app updates are installed without asking (Settings > Software updates)
+    """
+    return update_setting(global_constants, AUTO_APP_UPDATES_POLICY_KEY, global_constants.auto_update is not False)
+
+
+def prereleases_included(global_constants: constants.Constants) -> bool:
+    """
+    Whether update checks also look for pre-releases (Settings > Software updates)
+    """
+    return update_setting(
+        global_constants, PRERELEASES_POLICY_KEY,
+        global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is True
+    )
 
 
 def sync_policies(global_constants: constants.Constants) -> bool:
@@ -151,7 +237,12 @@ def policy_summary(global_constants: constants.Constants) -> str:
     if global_constants.mdm_last_sync:
         last_sync = time.strftime("%Y-%m-%d %H:%M", time.localtime(global_constants.mdm_last_sync))
 
-    return f"Changing the serial number: {policy}\nLast sync: {last_sync}"
+    lines = [f"Changing the serial number: {policy}"]
+    for key, (name, _) in UPDATE_POLICIES.items():
+        managed = {True: "On", False: "Off", None: "You decide"}[managed_update_setting(global_constants, key)]
+        lines.append(f"{name}: {managed}")
+
+    return "\n".join([*lines, f"Last sync: {last_sync}"])
 
 
 def is_build_for_this_mac(global_constants: constants.Constants) -> bool:
