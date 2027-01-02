@@ -131,6 +131,7 @@ class ChatGPTWebView(wx.Frame):
         self.browser.Bind(wx.html2.EVT_WEBVIEW_NAVIGATED, self.on_navigated)
         self.popup_delegate = self._install_popup_delegate()
         self._generate_menubar()
+        self._generate_navigation_buttons()
 
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
@@ -165,6 +166,39 @@ class ChatGPTWebView(wx.Frame):
 
         self.Bind(wx.EVT_MENU, lambda event: self.Close(), closeItem)
         self.Bind(wx.EVT_MENU, self.on_reload, reloadItem)
+
+    def _generate_navigation_buttons(self) -> None:
+        """
+        Back, forward and reload buttons above the page
+        """
+        button_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        for label, tooltip, on_click, is_available in (
+            ("←", "Back", self.on_back, self.browser.CanGoBack),
+            ("→", "Forward", self.on_forward, self.browser.CanGoForward),
+            ("↻", "Reload Page", self.on_reload, None),
+        ):
+            button = wx.Button(self, label=label, size=(40, -1))
+            button.SetToolTip(tooltip)
+            button.Bind(wx.EVT_BUTTON, on_click)
+            if is_available:
+                # Not EVT_WEBVIEW_NAVIGATED: ChatGPT switches between chats without loading a page
+                button.Bind(wx.EVT_UPDATE_UI, lambda event, is_available=is_available: event.Enable(is_available()))
+            button_sizer.Add(button, 0, wx.RIGHT, 5)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(button_sizer, 0, wx.ALL, 5)
+        sizer.Add(self.browser, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+        self.Layout()
+
+    def on_back(self, event: wx.Event) -> None:
+        # The button can still be enabled for a moment after the last page
+        if self.browser.CanGoBack():
+            self.browser.GoBack()
+
+    def on_forward(self, event: wx.Event) -> None:
+        if self.browser.CanGoForward():
+            self.browser.GoForward()
 
     def on_reload(self, event: wx.Event) -> None:
         # WebKit has no page to reload if the first one never loaded, e.g. without internet

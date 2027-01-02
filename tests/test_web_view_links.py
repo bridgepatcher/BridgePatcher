@@ -136,6 +136,16 @@ class TestChatGPTWindow(unittest.TestCase):
                 self.assertEqual(window.browser.Reload.called, not loads_again)
                 self.assertEqual(window.browser.LoadURL.called, loads_again)
 
+    def test_back_and_forward(self):
+        for available in (True, False):
+            with self.subTest(available=available):
+                window = mock.Mock()
+                window.browser.CanGoBack.return_value = window.browser.CanGoForward.return_value = available
+                self.gui_support.ChatGPTWebView.on_back(window, mock.Mock())
+                self.gui_support.ChatGPTWebView.on_forward(window, mock.Mock())
+                self.assertEqual(window.browser.GoBack.called, available)
+                self.assertEqual(window.browser.GoForward.called, available)
+
 
 class TestReleaseNotesLinks(unittest.TestCase):
 
