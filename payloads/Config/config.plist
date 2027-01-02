@@ -3408,6 +3408,8 @@
                 <string></string>
                 <key>BoardRevision</key>
                 <data></data>
+                <key>ChassisType</key>
+                <string></string>
                 <key>DevicePathsSupported</key>
                 <integer>0</integer>
                 <key>FSBFrequency</key>
@@ -3435,6 +3437,8 @@
             <dict>
                 <key>AdviseFeatures</key>
                 <true/>
+                <key>DeviceColors</key>
+                <data></data>
                 <key>MLB</key>
                 <string></string>
                 <key>MaxBIOSVersion</key>
