@@ -213,7 +213,19 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
         self.progress_bar.Hide()
         self._display_available_installers()
 
-    def _display_available_installers(self, event: wx.Event = None, show_full: bool = False) -> None:
+    def _filter_installers(self, show_older: bool, show_betas: bool) -> list:
+        """
+        List the latest release of each macOS version, plus older releases and/or betas
+        Release Candidates count as betas, see products_appledb.py
+        """
+        latest = self.available_installers_latest or []
+        return [
+            item for item in self.available_installers or []
+            if (show_betas if item["Beta"] else show_older or item in latest)
+        ]
+
+    def _display_available_installers(self, event: wx.Event = None, show_older: bool = False, show_betas: bool = False) -> None:
+        show_full = show_older or show_betas
         bundles = [wx.BitmapBundle.FromBitmaps(icon) for icon in self.icons]
 
         if self.frame_modal:
@@ -236,9 +248,8 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
         self.list.InsertColumn(3, "Size", width=75)
         self.list.InsertColumn(4, "Release Date", width=100)
 
-        installers = self.available_installers_latest if show_full is False else self.available_installers
         # Catalog is sorted oldest to newest, show the newest macOS version at the top
-        installers = list(reversed(installers or []))
+        installers = list(reversed(self._filter_installers(show_older, show_betas)))
         if show_full is False:
             self.frame_modal.SetSize((480, 370))
 
@@ -247,7 +258,7 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
                 locale.setlocale(locale.LC_TIME, '')
             except Exception:
                 pass
-            logging.info(f"Available installers from AppleDB ({'All entries' if show_full else 'Latest only'}):")
+            logging.info(f"Available installers from AppleDB (Older versions: {show_older}, Betas: {show_betas}):")
             for item in installers:
                 index = self.list.InsertItem(self.list.GetItemCount(), f"{item['Title']}")
                 self.list.SetItemImage(index, self._macos_version_to_icon(int(item['Build'][:2])))
@@ -286,10 +297,12 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
 
-        self.showolderversions_checkbox = wx.CheckBox(self.frame_modal, label="Show Older/Beta Versions", pos=(-1, -1))
-        if show_full is True:
-            self.showolderversions_checkbox.SetValue(True)
-        self.showolderversions_checkbox.Bind(wx.EVT_CHECKBOX, lambda event: self._display_available_installers(event, self.showolderversions_checkbox.GetValue()))
+        self.showolderversions_checkbox = wx.CheckBox(self.frame_modal, label="Show Older Versions", pos=(-1, -1))
+        self.showolderversions_checkbox.SetValue(show_older)
+        self.showbetaversions_checkbox = wx.CheckBox(self.frame_modal, label="Show Beta Versions", pos=(-1, -1))
+        self.showbetaversions_checkbox.SetValue(show_betas)
+        for checkbox in (self.showolderversions_checkbox, self.showbetaversions_checkbox):
+            checkbox.Bind(wx.EVT_CHECKBOX, lambda event: self._display_available_installers(event, self.showolderversions_checkbox.GetValue(), self.showbetaversions_checkbox.GetValue()))
 
         rectbox = wx.StaticBox(self.frame_modal, -1)
         rectsizer = wx.StaticBoxSizer(rectbox, wx.HORIZONTAL)
@@ -297,7 +310,8 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
         rectsizer.Add(self.select_button, 0, wx.EXPAND | wx.LEFT, 5)
 
         checkboxsizer = wx.BoxSizer(wx.HORIZONTAL)
-        checkboxsizer.Add(self.showolderversions_checkbox, 0, wx.ALIGN_CENTRE | wx.RIGHT, 5)
+        checkboxsizer.Add(self.showolderversions_checkbox, 0, wx.ALIGN_CENTRE | wx.RIGHT, 15)
+        checkboxsizer.Add(self.showbetaversions_checkbox, 0, wx.ALIGN_CENTRE, 0)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.AddSpacer(10)

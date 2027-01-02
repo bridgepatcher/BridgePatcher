@@ -305,6 +305,39 @@ class TestAppleDbCatalogFetchHandling(unittest.TestCase):
         callbacks = self._run_catalog_fetch_with_payload(valid_payload)
         self.assertEqual(callbacks, ["_on_fetch_success"])
 
+    def test_older_and_beta_versions_are_filtered_separately(self) -> None:
+        def _firmware(build: str, version: str, **flags) -> dict:
+            url = f"https://swcdn.apple.com/content/downloads/{build}/InstallAssistant.pkg"
+            source = {"type": "installassistant", "deviceMap": ["MacPro7,1"], "links": [{"url": url, "active": True}]}
+            return {"build": build, "version": version, "deviceMap": ["MacPro7,1"], "sources": [source], **flags}
+
+        payload = [
+            _firmware("24G80", "15.6"),
+            _firmware("24G90", "15.6.1"),
+            _firmware("25A100", "26.0 beta", beta=True),
+            _firmware("25A354", "26.0"),
+            _firmware("25B77", "26.1"),
+            _firmware("25C50", "26.2 RC", rc=True),
+        ]
+        with mock.patch.object(
+            self.adb_mod.network_handler.NetworkUtilities, "get", return_value=_FakeResponse(payload)
+        ):
+            catalog = self.adb_mod.AppleDBProducts(self.consts_cls())
+
+        frame = self.gui_mod.macOSInstallerDownloadFrame(None, "Download", self.consts_cls())
+        frame.available_installers = catalog.products
+        frame.available_installers_latest = catalog.latest_products
+
+        for show_older, show_betas, expected in (
+            (False, False, ["24G90", "25B77"]),
+            (True, False, ["24G80", "24G90", "25A354", "25B77"]),
+            (False, True, ["24G90", "25A100", "25B77", "25C50"]),
+            (True, True, ["24G80", "24G90", "25A100", "25A354", "25B77", "25C50"]),
+        ):
+            with self.subTest(show_older=show_older, show_betas=show_betas):
+                builds = [item["Build"] for item in frame._filter_installers(show_older, show_betas)]
+                self.assertEqual(builds, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
