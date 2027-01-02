@@ -523,6 +523,13 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
         frames = [self, self.frame_modal]
         screen_pos = self.GetScreenPosition() if self else None
 
+        # Only hide these for now: the Flash Frame searches for installers and opens its
+        # sheet while it's being created, and the main menu would stay visible behind it.
+        gui_support.end_window_modal(self.frame_modal)
+        for frame in [self.frame_modal, self, self.parent]:
+            if frame:
+                frame.Hide()
+
         # Create (and show - macOSInstallerFlashFrame.__init__ already calls
         # Show()) the next frame BEFORE tearing down these ones. wx.App's
         # default SetExitOnFrameDelete(True) quits the whole app the instant
@@ -558,10 +565,9 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
         # it fired immediately after the Flash Frame was created above - ending
         # the whole app's event loop before the user ever got to see that frame
         # (matches the "Installer(s) found" log line being followed straight by
-        # "Cleaning up wxPython GUI"). Hide it and defer destruction to real app
-        # exit instead, same pattern as on_download() above.
+        # "Cleaning up wxPython GUI"). It's already hidden, defer destruction to real
+        # app exit instead, same pattern as on_download() above.
         if self.parent:
-            self.parent.Hide()
             gui_support.register_orphaned_frame(self.parent)
             gui_support.bind_orphaned_frame_cleanup(flash_frame)
 
