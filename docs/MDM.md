@@ -130,7 +130,7 @@ Send the profile to the device, not to single users. Parts of BridgePatcher run 
 - Automatic app updates are still installed if they're turned off but an online service BridgePatcher needs is gone for good, same as on other Macs.
 - Automatic root patching needs a restart. Users can choose "Later", but the Mac restarts on its own after 14 days, with a 10 minute warning.
 - A root patch update that already removed the old root patches is still finished if you turn these updates off afterwards, so the Mac isn't left without them.
-- Users can still snooze app updates for up to 14 days and change the update channel.
+- Users can still snooze app updates for up to 14 days.
 
 - This is a setting BridgePatcher respects, not a security boundary. BridgePatcher is open source, so someone with administrator rights on the Mac can use a changed version. Don't give users administrator rights if they shouldn't be able to change such things.
 - If automatic OpenCore updates are turned off, a Mac keeps a changed serial number until OpenCore is built again.

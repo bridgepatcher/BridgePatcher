@@ -22,7 +22,6 @@ from ..support import (
     global_settings,
     subprocess_wrapper,
     kdk_handler,
-    update_channel_availability,
     endpoint_health,
     mdm,
     t2_wifi_firmware,
@@ -60,7 +59,6 @@ class SettingsFrame(wx.Frame):
         "MacBookPro_TeraScale_2_Accel",
         "ShouldNukeKDKs",
         "Tahoe_UI_Render",
-        "UpdateChannel",
         auto_update.AUTO_OPENCORE_UPDATES_KEY,
         auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY,
         auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
@@ -514,21 +512,6 @@ class SettingsFrame(wx.Frame):
                         "Level is set to \"Advanced\".",
                     ],
                     "condition": self.constants.serial_settings == "Advanced",
-                },
-                "Update Channel": {
-                    "type": "choice",
-                    # Only forks confirmed reachable this session are offered,
-                    # plus the selected one (see constants.selectable_update_channels
-                    # and support/update_channel_availability.py)
-                    "choices": [channel["label"] for channel in self.constants.selectable_update_channels.values()],
-                    "value": self.constants.update_channel_label,
-                    "variable": "UpdateChannel",
-                    "width": 200,
-                    "override_function": self.on_update_channel,
-                    "description": [
-                        "Choose which GitHub repository updates",
-                        "are downloaded from.",
-                    ],
                 },
                 "Include pre-releases": {
                     "type": "checkbox",
@@ -1024,7 +1007,7 @@ Hardware Information:
             (
                 "Reset all BridgePatcher settings to their defaults?\n\n"
                 "This includes the OpenCore settings (also SIP, custom serial numbers and the remembered serial number), the macOS settings, "
-                "the patches you unchecked in Configure Patches, the update channel and Experimental Features. "
+                "the patches you unchecked in Configure Patches and Experimental Features. "
                 "Automatic updates are turned on again and an active update snooze ends.\n\n"
                 "The OpenCore and root patches already installed on this Mac aren't changed. "
                 "The defaults apply to them the next time you install OpenCore or root patch.\n\n"
@@ -1243,92 +1226,6 @@ Hardware Information:
                 "Auto Updates Required",
                 wx.OK | wx.ICON_INFORMATION
             )
-
-    def on_update_channel(self, event: wx.Event) -> None:
-        """
-        Switch the update channel (official T2 repository or a fork).
-        Only the updater follows the channel - issues/discussion links stay official.
-        """
-        choice_box = event.GetEventObject()
-        label = choice_box.GetStringSelection()
-        new_channel = next((key for key, channel in self.constants.update_channels.items() if channel["label"] == label), None)
-        if new_channel is None:
-            logging.error(f"Unknown update channel selected: {label!r}")
-            return
-        if new_channel == self.constants.update_channel:
-            return
-
-        # The dropdown may have been built before the launch check finished -
-        # check the picked fork now (force: a cached "unknown" from an earlier
-        # offline moment must not let a dead repository through).
-        if not update_channel_availability.is_channel_online(self.constants, new_channel, force=True):
-            dead_index = choice_box.FindString(label)
-            if dead_index != wx.NOT_FOUND:
-                choice_box.Delete(dead_index)
-            selection = choice_box.FindString(self.constants.update_channel_label)
-            if selection != wx.NOT_FOUND:
-                choice_box.SetSelection(selection)
-            wx.MessageDialog(
-                self.frame_modal,
-                (
-                    f"The \"{label}\" channel is no longer available - its GitHub repository could not be found.\n\n"
-                    f"Updates stay on \"{self.constants.update_channel_label}\"."
-                ),
-                "Update Channel Unavailable", wx.OK | wx.ICON_WARNING
-            ).ShowModal()
-            return
-
-        previous_channel = self.constants.update_channel
-
-        # The channel has to persist on its own, the moment it is picked.
-        # Nothing else in the app ever writes "UpdateChannel": the updater only
-        # writes "UpdateChannelInstalled" once a build of the new channel is
-        # actually installed. So if this single write is dropped - an
-        # unwritable/root-owned settings plist is the common case, see
-        # global_settings._file_is_accessible() - the selection lives only in
-        # this process: defaults.py finds no stored value on the next launch and
-        # falls back to the "official" default in constants.py, while the user
-        # was told the switch had happened. Writing first and only then updating
-        # constants keeps the GUI, memory and disk in agreement, and a failed
-        # write puts the dropdown back instead of reverting silently later.
-        if global_settings.GlobalEnviromentSettings().write_property("UpdateChannel", new_channel) is not True:
-            logging.error(f"Failed to store update channel {new_channel!r}, staying on {previous_channel!r}")
-            selection = choice_box.FindString(self.constants.update_channel_label)
-            if selection != wx.NOT_FOUND:
-                choice_box.SetSelection(selection)
-            wx.MessageDialog(
-                self.frame_modal,
-                (
-                    f"The update channel could not be saved, so it stays on \"{self.constants.update_channel_label}\".\n\n"
-                    "This usually means the settings file cannot be written by your user, "
-                    "normally because a previous run as root left it behind. "
-                    "Run this in Terminal and restart the app:\n\n"
-                    f"sudo rm '{global_settings.SETTINGS_PLIST_PATH}'"
-                ),
-                "Update Channel Not Saved", wx.OK | wx.ICON_WARNING
-            ).ShowModal()
-            return
-
-        self.constants.update_channel = new_channel
-        # Forget the result of an earlier check - it belongs to the old repository
-        self.constants.has_checked_updates = False
-        logging.info(f"Update channel changed: {previous_channel} -> {new_channel} ({self.constants.update_repo_link})")
-
-        if self.constants.update_channel_switch_pending:
-            message = (
-                f"Updates will now be downloaded from:\n{self.constants.update_repo_link}\n\n"
-                "Use \"Check for updates\" to switch to the newest stable build of this channel, "
-                + (
-                    "(tick \"Include pre-releases\" first to also consider alpha/beta builds). "
-                    if mdm.managed_update_setting(self.constants, mdm.PRERELEASES_POLICY_KEY) is None else
-                    f"({mdm.PRERELEASES_MANAGED_TEXT}) "
-                ) +
-                "You will always be asked before a build from another channel is installed, "
-                "since it may have a lower version number than the one you are running."
-            )
-        else:
-            message = f"Updates will now be downloaded from:\n{self.constants.update_repo_link}"
-        wx.MessageDialog(self.frame_modal, message, "Update Channel Changed", wx.OK | wx.ICON_INFORMATION).ShowModal()
 
     def snooze_updates(self, event: wx.Event = None, value: int = None, *args, **kwargs) -> None:
         """

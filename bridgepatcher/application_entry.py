@@ -284,9 +284,8 @@ class BridgePatcher:
             if mdm.auto_app_updates_enabled(self.constants):
                 logging.warning("Automatic updates stay on, the organization that manages this Mac decides about them")
 
-        # Hide fork update channels whose GitHub account/repository is gone, and
-        # move the patcher back to the official channel if one of them was selected
-        # (after GenerateDefaults(), which restores the stored channel).
+        # Move the patcher back to the official channel if the GitHub account/repository
+        # of this build's channel is gone (after GenerateDefaults(), which sets the channel).
         update_channel_availability.refresh_in_background(self.constants)
 
         if self.constants.computer.build_model is None:
