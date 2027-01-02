@@ -1,4 +1,14 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2042000 - 4.0.0 beta 42
+This release:
+- fixes a bug where when clicking on Create macOS Installer and then Use existing macOS Installer, it opens a new window and closes the main menu:
+<img width="1600" height="900" alt="image" src="https://github.com/user-attachments/assets/864d35c1-374b-4900-a400-890ce3ede48c" />
+- fixes a bug where in the OpenCore boot picker, for Windows it showed the BridgePatcher icon instead of the Boot Camp icon:
+<img width="5712" height="4284" alt="IMG_1397" src="https://github.com/user-attachments/assets/2843ef2c-7261-4d03-924c-07d99a117d61" />
+Now it will look like this:
+<img width="5712" height="4284" alt="IMG_1399" src="https://github.com/user-attachments/assets/6b0a1a91-8979-4dbe-a807-0c3008f30f74" />
+
+
 ## 4.0.0.2041000 - 4.0.0 beta 41
 This release splits inside the Download macOS installer the Show older/beta versions into 2 seperate options: Show older versions:
 <img width="662" height="612" alt="Bildschirmfoto 2027-01-02 um 08 53 19" src="https://github.com/user-attachments/assets/3be4bb0a-c579-461e-bac8-63895a9d4a3a" />
