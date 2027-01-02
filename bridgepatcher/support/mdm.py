@@ -156,7 +156,10 @@ def is_assigned() -> bool:
     Also finds Macs that aren't enrolled yet. Once they are, is_enrolled() finds them too.
     'profiles show -type enrollment' isn't used, it needs root and asks Apple's servers.
     """
-    return _file_size(ACTIVATION_RECORD_PATH) is not None and _file_size(NO_ACTIVATION_RECORD_PATH) is None
+    if _file_size(ACTIVATION_RECORD_PATH) is None or _file_size(NO_ACTIVATION_RECORD_PATH) is not None:
+        return False
+    logging.info("This Mac is assigned to an organization in Apple School Manager or Apple Business")
+    return True
 
 
 def is_chrome_managed() -> bool:
@@ -167,22 +170,17 @@ def is_chrome_managed() -> bool:
     or school account may use their own Mac. The token itself is never logged.
     """
     token = _forced_value(CHROME_TOKEN_KEY, CHROME_DOMAIN)
-    return (isinstance(token, str) and token.strip() != "") or bool(_file_size(CHROME_TOKEN_PATH))
+    if not (isinstance(token, str) and token.strip()) and not _file_size(CHROME_TOKEN_PATH):
+        return False
+    logging.info("An organization manages Google Chrome on this Mac")
+    return True
 
 
 def is_managed() -> bool:
     """
     Check if an organization manages this Mac: with MDM, Apple School Manager, Apple Business or Chrome
     """
-    for name, check in (
-        ("MDM", is_enrolled),
-        ("Apple School Manager or Apple Business", is_assigned),
-        ("Google Chrome", is_chrome_managed),
-    ):
-        if check():
-            logging.info(f"This Mac is managed by an organization ({name})")
-            return True
-    return False
+    return is_enrolled() or is_assigned() or is_chrome_managed()
 
 
 def _forced_value(key: str, domain: str) -> object:
