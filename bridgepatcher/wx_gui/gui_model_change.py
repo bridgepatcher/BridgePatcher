@@ -40,12 +40,12 @@ class ModelPickerFrame(wx.Frame):
 
 
         # Cancel Button
-        cancel_button = wx.Button(frame, label="Cancel", pos=(270, 130))
+        cancel_button = gui_support.Button(frame, label="Cancel", pos=(270, 130))
         cancel_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         cancel_button.Bind(wx.EVT_BUTTON, lambda event, function=self.on_cancel: function(event))
 
         # Done Button
-        done_button = wx.Button(frame, label="Done", pos=(cancel_button.GetPosition()[0] + cancel_button.GetSize()[0] + 20, cancel_button.GetPosition()[1]))
+        done_button = gui_support.Button(frame, label="Done", pos=(cancel_button.GetPosition()[0] + cancel_button.GetSize()[0] + 20, cancel_button.GetPosition()[1]))
         done_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         done_button.SetDefault()
         done_button.Bind(wx.EVT_BUTTON, lambda event, function=self.on_done: function(model_choice, event))

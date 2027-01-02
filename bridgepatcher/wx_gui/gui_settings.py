@@ -157,7 +157,7 @@ class SettingsFrame(wx.Frame):
         sizer.Add(notebook, 1, wx.EXPAND | wx.ALL, 10)
 
         # Add return button
-        return_button = wx.Button(frame, label="Return", pos=(-1, -1), size=(100, 30))
+        return_button = gui_support.Button(frame, label="Return", pos=(-1, -1), size=(100, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         sizer.Add(return_button, 0, wx.ALIGN_CENTER | wx.ALL, 10)
@@ -284,7 +284,7 @@ class SettingsFrame(wx.Frame):
                         choice.Bind(wx.EVT_CHOICE, lambda event, tab=tab, variable=setting: self.on_choice(event, variable))
                     height += 10
                 elif setting_info["type"] == "button":
-                    button = wx.Button(panel, label=setting, pos=(width + 25, 10 + height), size = (200,-1))
+                    button = gui_support.Button(panel, label=setting, pos=(width + 25, 10 + height), size = (200,-1))
                     button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                     button.Bind(wx.EVT_BUTTON, lambda event, tab=tab, variable=setting: self.settings[tab][variable]["function"](event))
                     self._buttons[setting] = button

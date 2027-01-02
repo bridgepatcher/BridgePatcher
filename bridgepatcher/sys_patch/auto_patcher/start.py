@@ -442,7 +442,7 @@ class StartAutomaticPatching:
             self.web_view.Bind(wx.html2.EVT_WEBVIEW_NEWWINDOW, self._onWebviewNav)
             self.web_view.EnableContextMenu(False)
 
-            close_button = wx.Button(panel, label="Update Later")
+            close_button = gui_support.Button(panel, label="Update Later")
             close_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(wx.ID_CANCEL))
             def on_older_version(event: wx.Event) -> None:
                 # Cancelling returns to this dialog
@@ -451,9 +451,9 @@ class StartAutomaticPatching:
                 if install:
                     frame.EndModal(ID_OLDER if older_release else ID_UPDATE)
 
-            view_button = wx.Button(panel, ID_GITHUB, label="View on GitHub")
+            view_button = gui_support.Button(panel, ID_GITHUB, label="View on GitHub")
             view_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_GITHUB))
-            install_button = wx.Button(panel, label="Update Now")
+            install_button = gui_support.Button(panel, label="Update Now")
             install_button.Bind(wx.EVT_BUTTON, lambda event: frame.EndModal(ID_UPDATE))
             install_button.SetDefault()
 
@@ -461,7 +461,7 @@ class StartAutomaticPatching:
             buttonsizer.Add(close_button,   0, wx.ALIGN_CENTRE | wx.RIGHT, 5)
             buttonsizer.AddStretchSpacer(1)  # push "Update Later" to the far left
             if older_releases:
-                older_button = wx.Button(panel, ID_OLDER, label="Older Versions...")
+                older_button = gui_support.Button(panel, ID_OLDER, label="Older Versions...")
                 older_button.Bind(wx.EVT_BUTTON, on_older_version)
                 buttonsizer.Add(older_button, 0, wx.ALIGN_CENTRE | wx.LEFT | wx.RIGHT, 5)
             buttonsizer.Add(view_button,    0, wx.ALIGN_CENTRE | wx.LEFT | wx.RIGHT, 5)

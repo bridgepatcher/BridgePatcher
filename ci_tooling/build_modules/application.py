@@ -75,19 +75,18 @@ class GenerateApplication:
 
     def _patch_sdk_version(self) -> None:
         """
-        Patch LC_BUILD_VERSION in Load Command to report the macOS 26 SDK
+        Patch LC_BUILD_VERSION in Load Command to report at least the macOS 26 SDK
 
-        Applied to every slice whose load commands report the macOS 12.1 SDK. Earlier versions
-        replaced the first match of the 4 byte value anywhere in the file, which in a universal
-        binary reaches one slice at most and can hit unrelated bytes; the load commands are
-        walked instead.
+        macOS 26 and newer only use the Liquid Glass design for apps that report it. The value
+        comes from PyInstaller's bootloader, which pip may compile with an older Xcode, so it's
+        raised in every slice that reports an older SDK. Newer ones are kept.
         """
         _file = self._application_output / "Contents" / "MacOS" / constants.APP_EXECUTABLE_NAME
 
         if not _file.exists():
             raise FileNotFoundError(f"Target binary not found for patching: {_file}")
 
-        for change in macho.replace_version(_file, "sdk", "12.1", "26.0"):
+        for change in macho.raise_version(_file, "sdk", "26.0"):
             rich.print(f"Patched load command ({change})")
 
 
@@ -361,8 +360,7 @@ class GenerateApplication:
 
         self._patch_load_command()
 
-        if not self._git_branch or not self._git_branch.startswith('refs/tags'):
-            self._patch_sdk_version()
+        self._patch_sdk_version()
 
         self._embed_git_data()
         self._embed_resources()

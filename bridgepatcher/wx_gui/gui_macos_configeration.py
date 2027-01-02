@@ -77,7 +77,7 @@ class MacosConfigFrame(wx.Frame):
         has_t2_revert = host_blocks_rp and utilities.root_volume_has_patches_to_revert(self.constants.detected_os)
 
         if t2_wifi_spec is not None:
-            t2_wifi_button = wx.Button(frame, label="Stage T2 Wi-Fi Firmware", pos=(-1, -1), size=(190, 30))
+            t2_wifi_button = gui_support.Button(frame, label="Stage T2 Wi-Fi Firmware", pos=(-1, -1), size=(190, 30))
             t2_wifi_button.Bind(wx.EVT_BUTTON, self.on_stage_t2_wifi_firmware)
             t2_wifi_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
             t2_wifi_button.SetToolTip(
@@ -92,7 +92,7 @@ class MacosConfigFrame(wx.Frame):
             # - native-Wi-Fi T2 Macs show Root Patching disabled so SSV stays sealed
             # - if a prior root patch or broken seal is present, keep Revert Root Patches reachable
             if has_t2_revert:
-                revert_button = wx.Button(frame, label="Revert Root Patches", pos=(-1, -1), size=(170, 30))
+                revert_button = gui_support.Button(frame, label="Revert Root Patches", pos=(-1, -1), size=(170, 30))
                 revert_button.Bind(wx.EVT_BUTTON, self.on_root_patch)
                 revert_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                 revert_button.SetToolTip(
@@ -100,7 +100,7 @@ class MacosConfigFrame(wx.Frame):
                 )
                 sizer.Add(revert_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
             elif t2_wifi_spec is None:
-                root_patch_button = wx.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
+                root_patch_button = gui_support.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
                 root_patch_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                 root_patch_button.Disable()
                 root_patch_button.SetToolTip(
@@ -109,7 +109,7 @@ class MacosConfigFrame(wx.Frame):
                 sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
         else:
             # Add root patch frame button
-            root_patch_button = wx.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
+            root_patch_button = gui_support.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
             root_patch_button.Bind(wx.EVT_BUTTON, self.on_root_patch)
             root_patch_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
             # host_can_root_patch(), not host_can_build(): this button only patches the volume
@@ -121,7 +121,7 @@ class MacosConfigFrame(wx.Frame):
             sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
 
         # Add return button
-        return_button = wx.Button(frame, label="Return", pos=(-1, -1), size=(100, 30))
+        return_button = gui_support.Button(frame, label="Return", pos=(-1, -1), size=(100, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         sizer.Add(return_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
@@ -229,7 +229,7 @@ class MacosConfigFrame(wx.Frame):
                         choice.Bind(wx.EVT_CHOICE, lambda event, variable=setting: self.on_choice(event, variable))
                     height += 10
                 elif setting_info["type"] == "button":
-                    button = wx.Button(panel, label=setting, pos=(width + 25, 10 + height), size = (200,-1))
+                    button = gui_support.Button(panel, label=setting, pos=(width + 25, 10 + height), size = (200,-1))
                     button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                     button.Bind(wx.EVT_BUTTON, lambda event, tab=tab, variable=setting: self.settings[tab][variable]["function"](event))
                     height += 10

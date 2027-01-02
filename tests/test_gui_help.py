@@ -129,7 +129,7 @@ def _load_modules():
     fake_wx.Dialog = _FakeFrame
     fake_wx.Event = object
     fake_wx.StaticText = _FakeWidget
-    fake_wx.Button = _RecordingButton
+    gui_support_mod.Button = _RecordingButton
     fake_wx.FONTWEIGHT_BOLD = 1
     fake_wx.FONTWEIGHT_NORMAL = 0
     fake_wx.HORIZONTAL = 4

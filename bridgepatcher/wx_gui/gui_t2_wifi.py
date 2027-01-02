@@ -90,11 +90,11 @@ class T2WifiFirmwareDialog(wx.Dialog):
         target_sizer.Add(self.target_status_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 6)
 
         target_btn_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.change_target_btn = wx.Button(target_box, label="Change Target Volume...")
+        self.change_target_btn = gui_support.Button(target_box, label="Change Target Volume...")
         self.change_target_btn.Bind(wx.EVT_BUTTON, self._on_choose_target)
         target_btn_row.Add(self.change_target_btn, 0, wx.RIGHT, 8)
 
-        self.reset_target_btn = wx.Button(target_box, label="Use Current Volume (/)")
+        self.reset_target_btn = gui_support.Button(target_box, label="Use Current Volume (/)")
         self.reset_target_btn.Bind(wx.EVT_BUTTON, self._on_reset_target)
         target_btn_row.Add(self.reset_target_btn, 0)
 
@@ -110,20 +110,20 @@ class T2WifiFirmwareDialog(wx.Dialog):
         source_sizer.Add(self.source_status_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
         source_btn_row1 = wx.BoxSizer(wx.HORIZONTAL)
-        self.choose_source_btn = wx.Button(source_box, label="Choose Donor Folder...")
+        self.choose_source_btn = gui_support.Button(source_box, label="Choose Donor Folder...")
         self.choose_source_btn.Bind(wx.EVT_BUTTON, self._on_choose_source)
         source_btn_row1.Add(self.choose_source_btn, 0, wx.RIGHT, 8)
 
-        self.choose_installer_btn = wx.Button(source_box, label="Choose Installer...")
+        self.choose_installer_btn = gui_support.Button(source_box, label="Choose Installer...")
         self.choose_installer_btn.Bind(wx.EVT_BUTTON, self._on_choose_installer)
         source_btn_row1.Add(self.choose_installer_btn, 0)
 
         source_btn_row2 = wx.BoxSizer(wx.HORIZONTAL)
-        self.fetch_apple_btn = wx.Button(source_box, label="Fetch from Apple (~60 MB)")
+        self.fetch_apple_btn = gui_support.Button(source_box, label="Fetch from Apple (~60 MB)")
         self.fetch_apple_btn.Bind(wx.EVT_BUTTON, self._on_use_apple_download)
         source_btn_row2.Add(self.fetch_apple_btn, 0, wx.RIGHT, 8)
 
-        self.auto_source_btn = wx.Button(source_box, label="Auto-Detect")
+        self.auto_source_btn = gui_support.Button(source_box, label="Auto-Detect")
         self.auto_source_btn.Bind(wx.EVT_BUTTON, self._on_auto_source)
         source_btn_row2.Add(self.auto_source_btn, 0)
 
@@ -140,11 +140,11 @@ class T2WifiFirmwareDialog(wx.Dialog):
         action_row = wx.BoxSizer(wx.HORIZONTAL)
         action_row.AddStretchSpacer()
 
-        self.close_btn = wx.Button(self, id=wx.ID_CANCEL, label="Close")
+        self.close_btn = gui_support.Button(self, id=wx.ID_CANCEL, label="Close")
         self.close_btn.Bind(wx.EVT_BUTTON, self._on_close)
         action_row.Add(self.close_btn, 0, wx.RIGHT, 8)
 
-        self.stage_btn = wx.Button(self, id=wx.ID_ANY, label="Stage Firmware")
+        self.stage_btn = gui_support.Button(self, id=wx.ID_ANY, label="Stage Firmware")
         self.stage_btn.Bind(wx.EVT_BUTTON, self._on_stage)
         action_row.Add(self.stage_btn, 0)
 

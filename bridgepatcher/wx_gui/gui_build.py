@@ -145,14 +145,14 @@ class BuildFrame(wx.Frame):
 
         if self.constants.Experimental_Features:
             # Button: Build OpenCore (Only in Developer Mode, so the build doesn't start on its own)
-            build_button = wx.Button(frame, label="🔨 Build OpenCore", pos=(-1, next_y), size=(150, 30))
+            build_button = gui_support.Button(frame, label="🔨 Build OpenCore", pos=(-1, next_y), size=(150, 30))
             build_button.Bind(wx.EVT_BUTTON, self.on_build_click)
             build_button.Centre(wx.HORIZONTAL)
             self.build_button = build_button
             next_y += 35
 
         # Button: Install OpenCore
-        install_button = wx.Button(frame, label="🔩 Install OpenCore", pos=(-1, next_y), size=(150, 30))
+        install_button = gui_support.Button(frame, label="🔩 Install OpenCore", pos=(-1, next_y), size=(150, 30))
         install_button.Bind(wx.EVT_BUTTON, self.on_install)
         install_button.Centre(wx.HORIZONTAL)
         install_button.Disable()
@@ -164,7 +164,7 @@ class BuildFrame(wx.Frame):
         self.text_box = text_box
 
         # Button: Return to Main Menu
-        return_button = wx.Button(frame, label="Return to Main Menu", pos=(-1, text_box.GetPosition()[1] + text_box.GetSize()[1] + 5), size=(150, 30))
+        return_button = gui_support.Button(frame, label="Return to Main Menu", pos=(-1, text_box.GetPosition()[1] + text_box.GetSize()[1] + 5), size=(150, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         return_button.Centre(wx.HORIZONTAL)
 
@@ -349,9 +349,9 @@ class BuildFrame(wx.Frame):
                 msg_text = wx.StaticText(error_dialog, label=error_msg)
                 msg_text.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
 
-                btn_report = wx.Button(error_dialog, id=wx.ID_OK, label="Report Issue")
-                btn_chatgpt = wx.Button(error_dialog, id=wx.ID_ANY, label="Ask ChatGPT")
-                btn_close  = wx.Button(error_dialog, id=wx.ID_CANCEL, label="Close")
+                btn_report = gui_support.Button(error_dialog, id=wx.ID_OK, label="Report Issue")
+                btn_chatgpt = gui_support.Button(error_dialog, id=wx.ID_ANY, label="Ask ChatGPT")
+                btn_close  = gui_support.Button(error_dialog, id=wx.ID_CANCEL, label="Close")
 
                 # Define a custom return code identifier for ChatGPT tracking
                 CHATGPT_CLICKED_ID = 10001

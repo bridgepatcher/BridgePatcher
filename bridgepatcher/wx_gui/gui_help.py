@@ -89,19 +89,19 @@ class HelpFrame(wx.Frame):
 
         # 3. Dynamic External Link Button Generation
         for label, url in resource_links:
-            help_button = wx.Button(frame, label=label, pos=(-1, current_y), size=(button_width, 30))
+            help_button = gui_support.Button(frame, label=label, pos=(-1, current_y), size=(button_width, 30))
             help_button.Bind(wx.EVT_BUTTON, lambda event, target_url=url: self._open_link(target_url))
             help_button.Centre(wx.HORIZONTAL)
             current_y += button_spacing
 
-        chatgpt_button = wx.Button(frame, label="✨ Ask ChatGPT", pos=(-1, current_y), size=(button_width, 30))
+        chatgpt_button = gui_support.Button(frame, label="✨ Ask ChatGPT", pos=(-1, current_y), size=(button_width, 30))
         chatgpt_button.Bind(wx.EVT_BUTTON, self.on_chatgpt_help)
         chatgpt_button.Centre(wx.HORIZONTAL)
 
         current_y += button_spacing
         # 4. Return to Main Menu Action Button
         current_y += 10  # Add a slight visual separation gap before the close action button
-        return_button = wx.Button(frame, label="Return to Main Menu", pos=(-1, current_y), size=(160, 30))
+        return_button = gui_support.Button(frame, label="Return to Main Menu", pos=(-1, current_y), size=(160, 30))
         return_button.Bind(wx.EVT_BUTTON, lambda event: frame.Close())
         return_button.Centre(wx.HORIZONTAL)
 

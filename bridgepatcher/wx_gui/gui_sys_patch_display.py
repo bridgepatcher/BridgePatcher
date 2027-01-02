@@ -422,13 +422,13 @@ class SysPatchDisplayFrame(wx.Frame):
             self.t2_wifi_status_label = patch_label
 
         # Button: Start Root Patching
-        start_button = wx.Button(frame, label="Start Root Patching", pos=(10, patch_label.GetPosition().y + patch_label.GetSize().height + 10), size=(170, 30))
+        start_button = gui_support.Button(frame, label="Start Root Patching", pos=(10, patch_label.GetPosition().y + patch_label.GetSize().height + 10), size=(170, 30))
         start_button.Bind(wx.EVT_BUTTON, lambda event: self.on_start_root_patching(patches))
         start_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         start_button.Centre(wx.HORIZONTAL)
 
         # Button: Configure Patches
-        configure_button = wx.Button(frame, label="Configure Patches", pos=(10, start_button.GetPosition().y + start_button.GetSize().height - 5), size=(170, 30))
+        configure_button = gui_support.Button(frame, label="Configure Patches", pos=(10, start_button.GetPosition().y + start_button.GetSize().height - 5), size=(170, 30))
         configure_button.Bind(wx.EVT_BUTTON, self.on_configure_patches)
         configure_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         configure_button.Centre(wx.HORIZONTAL)
@@ -436,7 +436,7 @@ class SysPatchDisplayFrame(wx.Frame):
             configure_button.Disable()
 
         # Button: Revert Root Patches
-        revert_button = wx.Button(frame, label="Revert Root Patches", pos=(10, configure_button.GetPosition().y + configure_button.GetSize().height - 5), size=(170, 30))
+        revert_button = gui_support.Button(frame, label="Revert Root Patches", pos=(10, configure_button.GetPosition().y + configure_button.GetSize().height - 5), size=(170, 30))
         revert_button.Bind(wx.EVT_BUTTON, lambda event: self.on_revert_root_patching(revert_details))
         revert_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         revert_button.Centre(wx.HORIZONTAL)
@@ -444,7 +444,7 @@ class SysPatchDisplayFrame(wx.Frame):
         last_action_button = revert_button
         t2_wifi_button: wx.Button | None = None
         if self.t2_wifi_spec is not None:
-            t2_wifi_button = wx.Button(
+            t2_wifi_button = gui_support.Button(
                 frame,
                 label="Stage T2 Wi-Fi Firmware",
                 pos=(10, revert_button.GetPosition().y + revert_button.GetSize().height - 5),
@@ -456,7 +456,7 @@ class SysPatchDisplayFrame(wx.Frame):
             last_action_button = t2_wifi_button
 
         # Button: Return to Main Menu
-        return_button = wx.Button(frame, label="Return to Main Menu", pos=(10, last_action_button.GetPosition().y + last_action_button.GetSize().height), size=(150, 30))
+        return_button = gui_support.Button(frame, label="Return to Main Menu", pos=(10, last_action_button.GetPosition().y + last_action_button.GetSize().height), size=(150, 30))
         return_button.Bind(wx.EVT_BUTTON, self.on_return_dismiss if self.init_with_parent else self.on_return_to_main_menu)
         return_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         return_button.Centre(wx.HORIZONTAL)

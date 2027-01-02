@@ -66,6 +66,52 @@ def update_dock_icon(global_constants: constants.Constants) -> None:
         logging.exception("Failed to update Dock icon")
 
 
+class Button(wx.Button):
+    """
+    wx.Button drawn with the Liquid Glass material on macOS 26 Tahoe and newer
+
+    wxWidgets always picks the standard push button style, also in an app built for macOS 26.
+    Before macOS 26, and for multi-line, borderless and help buttons, nothing changes.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if self._use_glass_style():
+            # wx.Button sized itself for the standard style
+            self.InvalidateBestSize()
+            self.SetInitialSize(kwargs.get("size", wx.DefaultSize))
+
+
+    def SetLabel(self, label: str) -> None:
+        # wxWidgets sets the standard style again with every new label
+        super().SetLabel(label)
+        self._use_glass_style()
+
+
+    def _use_glass_style(self) -> bool:
+        """
+        Returns:
+            bool: True if the button uses the glass style now
+        """
+        try:
+            import AppKit
+            import objc
+            # The glass style was added together with this class
+            if not hasattr(AppKit, "NSGlassEffectView"):
+                return False
+            handle = self.GetHandle()
+            if not handle:
+                return False
+            view = objc.objc_object(c_void_p=handle)
+            if view.bezelStyle() != AppKit.NSBezelStyleRounded:
+                return False
+            view.setBezelStyle_(AppKit.NSBezelStyleGlass)
+            return True
+        except Exception as error:
+            logging.debug(f"Could not use the glass button style: {error}")
+            return False
+
+
 class ChatGPTWebView(wx.Frame):
     """
     Small floating window embedding the ChatGPT web app, used by the
@@ -178,7 +224,7 @@ class ChatGPTWebView(wx.Frame):
             ("→", "Forward", self.on_forward, self.browser.CanGoForward),
             ("↻", "Reload Page", self.on_reload, None),
         ):
-            button = wx.Button(self, label=label, size=(40, -1))
+            button = Button(self, label=label, size=(40, -1))
             button.SetToolTip(tooltip)
             button.Bind(wx.EVT_BUTTON, on_click)
             if is_available:
