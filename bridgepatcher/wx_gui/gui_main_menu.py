@@ -100,8 +100,12 @@ class MainFrame(gui_support.Frame):
                 logo.Centre(wx.HORIZONTAL)
                 self._logo_icon_path = icon_path
             gui_support.update_dock_icon(self.constants)
+            version_label = getattr(self, "version_label", None)
+            if version_label:
+                version_label.SetForegroundColour(gui_support.secondary_text_colour())
+                version_label.Refresh()
         except Exception:
-            logging.exception("Failed to update app icon after appearance change")
+            logging.exception("Failed to update the main menu after appearance change")
 
 
     def _generate_elements(self) -> None:
@@ -128,7 +132,8 @@ class MainFrame(gui_support.Frame):
         version_label = wx.StaticText(self, label=f"Version {display_version}", pos=(-1, title_label.GetPosition()[1] + 32))
         version_label.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         version_label.Centre(wx.HORIZONTAL)
-        version_label.SetForegroundColour(wx.Colour(128, 128, 128))
+        version_label.SetForegroundColour(gui_support.secondary_text_colour())
+        self.version_label = version_label
 
         # Model label
         try:

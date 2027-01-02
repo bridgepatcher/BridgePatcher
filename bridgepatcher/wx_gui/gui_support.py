@@ -132,13 +132,38 @@ def _glass_available() -> bool:
         return False
 
 
+def adaptive_gray(light: int, dark: int) -> wx.Colour:
+    """
+    One gray for Light Mode and another for Dark Mode, both from 0 (black) to 255 (white)
+    """
+    gray = dark if wx.SystemSettings.GetAppearance().IsDark() else light
+    return wx.Colour(gray, gray, gray)
+
+
+def secondary_text_colour() -> wx.Colour:
+    """
+    Gray for less important text on windows, at least 4.5:1 even on a frosted background over
+    bright colors (WCAG 2.2, 1.4.3)
+    """
+    return adaptive_gray(light=85, dark=200)
+
+
 def _draw_outline(control: wx.Control) -> None:
     """
     Thin gray outline, otherwise the glass can't be seen on the white windows of Light Mode
 
-    This gray has a contrast of at least 3:1 to the app's backgrounds in Light and Dark Mode,
-    which WCAG 2.2 (1.4.11) asks for, so people with low vision can find the controls too.
+    Its contrast to the app's backgrounds is at least 3:1, also on a frosted one over bright
+    colors. WCAG 2.2 (1.4.11) asks for that, so people with low vision can find the controls too.
     """
+    def _on_appearance_changed(event: wx.Event) -> None:
+        event.Skip()
+        _update_outline(control)
+
+    control.Bind(wx.EVT_SYS_COLOUR_CHANGED, _on_appearance_changed)
+    _update_outline(control)
+
+
+def _update_outline(control: wx.Control) -> None:
     try:
         import objc
         from Quartz.CoreGraphics import CGColorCreateSRGB
@@ -147,7 +172,7 @@ def _draw_outline(control: wx.Control) -> None:
         layer = view.layer()
         layer.setCornerRadius_(view.bounds().size.height / 2)
         layer.setBorderWidth_(1)
-        gray = 136 / 255
+        gray = adaptive_gray(light=110, dark=160).Red() / 255
         layer.setBorderColor_(CGColorCreateSRGB(gray, gray, gray, 1))
     except Exception as error:
         logging.debug(f"Could not draw the outline of a control: {error}")
@@ -262,20 +287,20 @@ class Frame(wx.Frame):
                 return
             content = objc.objc_object(c_void_p=self.GetHandle())
             window = content.window()
-            frame_view = content.superview()
-            if window is None or frame_view is None:
+            if window is None:
                 logging.debug("Could not use a frosted background: window isn't ready")
                 return
 
-            background = AppKit.NSVisualEffectView.alloc().initWithFrame_(frame_view.bounds())
-            background.setMaterial_(AppKit.NSVisualEffectMaterialUnderWindowBackground)
+            background = AppKit.NSVisualEffectView.alloc().initWithFrame_(content.bounds())
+            # Text stays readable on it. More transparent ones (popover, HUD) make it unreadable.
+            background.setMaterial_(AppKit.NSVisualEffectMaterialSidebar)
             background.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
             background.setState_(AppKit.NSVisualEffectStateActive)
             background.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
-            # Behind everything in the window, also below the title bar
-            frame_view.addSubview_positioned_relativeTo_(background, AppKit.NSWindowBelow, content)
+            # Behind everything else in the content. Not in the view around it: that moves the
+            # title over the close button.
+            content.addSubview_positioned_relativeTo_(background, AppKit.NSWindowBelow, None)
             # Last, so the window stays opaque if something above fails
-            window.setTitlebarAppearsTransparent_(True)
             window.setOpaque_(False)
             window.setBackgroundColor_(AppKit.NSColor.clearColor())
         except Exception as error:
