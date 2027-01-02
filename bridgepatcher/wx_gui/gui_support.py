@@ -150,17 +150,20 @@ class Button(wx.Button):
     def _draw_outline(self) -> None:
         """
         Thin gray outline, otherwise the glass can't be seen on the white windows of Light Mode
+
+        This gray has a contrast of at least 3:1 to the app's backgrounds in Light and Dark Mode,
+        which WCAG 2.2 (1.4.11) asks for, so people with low vision can find the buttons too.
         """
         try:
             import objc
-            from Quartz.CoreGraphics import CGColorCreateGenericGray
+            from Quartz.CoreGraphics import CGColorCreateSRGB
             view = objc.objc_object(c_void_p=self.GetHandle())
             view.setWantsLayer_(True)
             layer = view.layer()
             layer.setCornerRadius_(view.bounds().size.height / 2)
             layer.setBorderWidth_(1)
-            # Half transparent, so it fits Light and Dark Mode
-            layer.setBorderColor_(CGColorCreateGenericGray(0.5, 0.35))
+            gray = 136 / 255
+            layer.setBorderColor_(CGColorCreateSRGB(gray, gray, gray, 1))
         except Exception as error:
             logging.debug(f"Could not draw the outline of the button: {error}")
 
