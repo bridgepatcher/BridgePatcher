@@ -1,7 +1,10 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
 ## 4.0.0.2030000 - 4.0.0 beta 40
-This release fixes a bug where when building OpenCore, the window was glitching out on macOS 26 Tahoe and newer, and on older versions - it opened 2 seperate windows, of which only one of them was building OpenCore.
+This release:
+- fixes a bug where when building OpenCore, the window was glitching out on macOS 26 Tahoe and newer, and on older versions - it opened 2 seperate windows, of which only one of them was building OpenCore.
 <img width="1456" height="819" alt="image" src="https://github.com/user-attachments/assets/d98b1da1-21ac-4aae-8036-1084f121f0a4" />
+- fixes a bug where the changelog may not display images at all:
+<img width="762" height="612" alt="image" src="https://github.com/user-attachments/assets/a229dbd9-cb47-4118-a597-feb80537cce1" />
 
 
 ## 4.0.0.2039000 - 4.0.0 beta 39
