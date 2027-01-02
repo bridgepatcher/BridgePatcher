@@ -123,6 +123,7 @@ class ChatGPTWebView(wx.Frame):
         # Safari's user agent, set before the first page loads: the web view is WebKit, and
         # Google refuses to sign in a WebKit view that claims to be Edge
         network_handler.set_web_view_user_agent(self.browser, "ChatGPT window's")
+        self._hide_passkeys()
         # Links in ChatGPT's answers open in a new tab (target="_blank"), which WebKit
         # hands to wx as a new window request. Without a handler wx drops it and
         # clicking the link does nothing
@@ -228,6 +229,18 @@ class ChatGPTWebView(wx.Frame):
         # There is no address bar, so show which site is open
         host = urlsplit(event.GetURL()).hostname
         self.SetTitle(f"{self.base_title} - {host}" if host else self.base_title)
+
+    def _hide_passkeys(self) -> None:
+        """
+        Make logins offer a 2FA method that works here, instead of a passkey or security key
+
+        macOS only lets apps with Apple's com.apple.developer.web-browser.public-key-credential
+        entitlement use those on other websites, which a self-signed app can't have. Websites
+        look for PublicKeyCredential before they ask for one. Also applies to frames and to the
+        "Sign in with Google" window, which WebKit creates with the same scripts.
+        """
+        if not self.browser.AddUserScript("delete window.PublicKeyCredential;", wx.html2.WEBVIEW_INJECT_AT_DOCUMENT_START):
+            logging.warning("- Could not hide passkeys from the ChatGPT window, logins may ask for one")
 
     def _install_popup_delegate(self):
         """

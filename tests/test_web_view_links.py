@@ -52,6 +52,19 @@ class TestNavigationPolicy(unittest.TestCase):
         self.assertTrue(self._go("https://chatgpt.com/"))
         self.assertFalse(self._go("https://login.example.edu/"))
 
+    def test_2fa_login(self):
+        for steps in (
+            ("https://auth.openai.com/log-in/password", "https://auth.openai.com/mfa-challenge"),
+            ("https://login.live.com/", "https://account.live.com/identity/confirm", "https://login.live.com/"),
+            ("https://login.microsoftonline.com/", "https://login.microsoft.com/", "https://login.microsoftonline.com/"),
+            ("https://appleid.apple.com/auth/authorize", "https://idmsa.apple.com/"),
+            ("https://auth.openai.com/", "https://login.example.edu/", "https://api-1.duosecurity.com/", "https://login.example.edu/"),
+        ):
+            self.setUp()
+            for url in ("https://chatgpt.com/", *steps, "https://auth.openai.com/callback", "https://chatgpt.com/"):
+                with self.subTest(url=url):
+                    self.assertTrue(self._go(url))
+
     def test_browser_check_is_not_a_login(self):
         self._go("https://www.whatismybrowser.com/")
         self.assertFalse(self._go("https://example.com/"))
@@ -116,6 +129,13 @@ class TestChatGPTWindow(unittest.TestCase):
                 self.gui_support.ChatGPTWebView.open_link(window, url)
                 self.assertEqual(call_after.called, inside)
                 self.assertEqual(open_web_link.called, not inside)
+
+    def test_passkeys_are_hidden(self):
+        window = mock.Mock()
+        with mock.patch.object(self.gui_support.wx, "html2", create=True) as html2:
+            self.gui_support.ChatGPTWebView._hide_passkeys(window)
+        window.browser.AddUserScript.assert_called_once_with(
+            "delete window.PublicKeyCredential;", html2.WEBVIEW_INJECT_AT_DOCUMENT_START)
 
     def test_title_shows_the_site(self):
         for url, title in (("https://auth.openai.com/login", "ChatGPT - auth.openai.com"), ("about:blank", "ChatGPT")):
