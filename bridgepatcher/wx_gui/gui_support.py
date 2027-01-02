@@ -6,6 +6,7 @@ import wx
 import wx.html2
 import sys
 import time
+import ctypes
 import logging
 import plistlib
 import threading
@@ -66,6 +67,60 @@ def update_dock_icon(global_constants: constants.Constants) -> None:
         logging.exception("Failed to update Dock icon")
 
 
+def _restore_button_drawing() -> None:
+    """
+    Use AppKit's own drawing method in wxWidgets' button class again
+
+    wxWidgets replaces drawRect: in wxNSButton. AppKit doesn't draw the glass style then, and
+    only the title is left. wxWidgets' version only matters for buttons that draw themselves,
+    which BridgePatcher doesn't have. Only changes the class in this process.
+    """
+    import objc
+    # wxWidgets adds its methods when the class gets its first message
+    objc.lookUpClass("wxNSButton").alloc().init()
+
+    runtime = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    for name, arguments in {
+        "objc_getClass":            [ctypes.c_char_p],
+        "sel_registerName":         [ctypes.c_char_p],
+        "class_getInstanceMethod":  [ctypes.c_void_p, ctypes.c_void_p],
+        "method_getImplementation": [ctypes.c_void_p],
+        "method_setImplementation": [ctypes.c_void_p, ctypes.c_void_p],
+    }.items():
+        function = getattr(runtime, name)
+        function.restype = ctypes.c_void_p
+        function.argtypes = arguments
+
+    selector = runtime.sel_registerName(b"drawRect:")
+    wx_method = runtime.class_getInstanceMethod(runtime.objc_getClass(b"wxNSButton"), selector)
+    appkit_method = runtime.class_getInstanceMethod(runtime.objc_getClass(b"NSButton"), selector)
+    if not wx_method or not appkit_method:
+        raise RuntimeError("drawRect: not found")
+    # The same method if wxWidgets doesn't replace it (anymore)
+    if wx_method != appkit_method:
+        runtime.method_setImplementation(wx_method, runtime.method_getImplementation(appkit_method))
+
+
+@functools.lru_cache(maxsize=1)
+def _glass_buttons_available() -> bool:
+    """
+    Whether buttons can use the Liquid Glass style, prepares wxWidgets' button class for it
+    """
+    try:
+        import AppKit
+        # The glass style was added together with this class
+        if not hasattr(AppKit, "NSGlassEffectView"):
+            return False
+        # Without a Metal device, e.g. before root patching, the CPU would have to draw the glass
+        if not _host_has_metal_device():
+            return False
+        _restore_button_drawing()
+        return True
+    except Exception as error:
+        logging.warning(f"Could not enable the glass button style, using normal buttons: {error}")
+        return False
+
+
 class Button(wx.Button):
     """
     wx.Button drawn with the Liquid Glass material on macOS 26 Tahoe and newer
@@ -76,6 +131,8 @@ class Button(wx.Button):
     """
 
     def __init__(self, *args, **kwargs) -> None:
+        # Before the first button exists, AppKit may remember how a class draws
+        _glass_buttons_available()
         super().__init__(*args, **kwargs)
         if self._use_glass_style():
             # wx.Button sized itself for the standard style
@@ -94,15 +151,11 @@ class Button(wx.Button):
         Returns:
             bool: True if the button uses the glass style now
         """
+        if not _glass_buttons_available():
+            return False
         try:
             import AppKit
             import objc
-            # The glass style was added together with this class
-            if not hasattr(AppKit, "NSGlassEffectView"):
-                return False
-            # Without a Metal device, e.g. before root patching, the CPU would have to draw the glass
-            if not _host_has_metal_device():
-                return False
             handle = self.GetHandle()
             if not handle:
                 return False
