@@ -125,6 +125,45 @@ What a user chose earlier stays stored. It's ignored while the setting is manage
 
 Send the profile to the device, not to single users. Parts of BridgePatcher run as root and don't see the profiles of a user.
 
+## System Integrity Protection (SIP)
+
+By default, users can change SIP in the OpenCore settings (Security), also on Macs enrolled in MDM. Your organization can decide about it with these keys. They are in the same preference domain, and only count if they come from a configuration profile:
+
+| Key | Type | Value | What happens |
+| --- | --- | --- | --- |
+| `AllowChangingSIP` | Boolean | `false` | Users can't change SIP. BridgePatcher uses the value it recommends for that Mac: `0x803` if it needs root patches, has them installed or has a T2 chip, otherwise `0x0` (fully on) |
+| `SIPValue` | String | `0x0` to `0xFFF` | SIP is set to this value, and users can't change it. This also counts if `AllowChangingSIP` is `true` |
+
+Write `SIPValue` as text that starts with `0x`. Numbers and values above `0xFFF` are ignored, so check in Settings > Company policies that the value arrived. The [list of SIP flags](https://github.com/apple-oss-distributions/xnu/blob/xnu-8020.101.4/bsd/sys/csr.h) shows what each value allows. Common values are `0x0` (fully on), `0x803` (what root patches need) and `0xFFF` (fully off).
+
+For example, this blocks changes. Add it to the `mcx_preference_settings` of the profile above:
+
+```xml
+<key>AllowChangingSIP</key>
+<false/>
+```
+
+This sets a value instead:
+
+```xml
+<key>SIPValue</key>
+<string>0x803</string>
+```
+
+**Values that are too strict are ignored on some Macs:** if `SIPValue` doesn't include everything in `0x803`, for example `0x0`, these Macs use `0x803` instead, and users still can't change it:
+
+- T2 Macs, because they can't install or update macOS Tahoe without it
+- Macs that need root patches or have them installed, because they may not start without it
+
+Settings > Company policies shows if this happened. All other Macs use your value.
+
+**Only set `0xFFF` if you really need it, and remove it as soon as you don't.** It turns off every SIP protection, so malware that gets administrator rights can change system files and load its own kernel extensions. It can also stop macOS updates from being offered. Try it on one Mac first.
+
+- **When it's used:** at the next OpenCore build, in the app, by an automatic update or on the command line. It takes effect once that OpenCore is installed and the Mac has restarted. A new profile or a sync alone doesn't build OpenCore.
+- **Blocking changes can also lower SIP:** if a user set a T2 Mac to `0x0`, it goes back to `0x803`, because macOS Tahoe updates need it.
+- What a user chose earlier stays stored. It's used again at the next build once you remove the keys.
+- This only covers the OpenCore that BridgePatcher builds for the Mac it runs on. It doesn't stop someone from changing SIP in another way, for example with `csrutil` in macOS Recovery.
+
 ## Limits
 
 - Automatic app updates are still installed if they're turned off but an online service BridgePatcher needs is gone for good, same as on other Macs.

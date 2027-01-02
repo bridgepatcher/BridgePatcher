@@ -286,6 +286,7 @@ class Constants:
         self.mdm_enrolled:              bool = None  # Whether this Mac is enrolled in MDM (None = not checked yet), see mdm.sync_policies()
         self.mdm_last_sync:             float = 0.0  # time.time() of the last successful mdm.sync_policies() in this session
         self.mdm_sync_interval:         int = 3600  # Seconds between automatic syncs of the organization's policies while the app stays open
+        self.mdm_user_sip:              Optional[tuple] = None  # The user's (sip_status, custom_sip_value) while the organization decides about SIP, see mdm.apply_sip_policy()
         self.mdm_sync_thread                 = None  # Running or last sync of the organization's policies (threading.Thread)
         self.root_patcher_succeeded:    bool = False  # Determine if root patcher succeeded
         self.start_build_install:       bool = False  # Determine if build install should be started
@@ -348,6 +349,7 @@ class Constants:
 
         ## Security Settings
         self.sip_status:     bool = True  #  System Integrity Protection
+        self.recommended_sip_status: bool = True  #  sip_status this model needs, without the user's settings
         self.secure_status:  bool = False  # Secure Boot Model
         self.vault:          bool = False  # EFI Vault
         self.disable_cs_lv:  bool = False  # Disable Library validation

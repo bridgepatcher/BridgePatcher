@@ -3,17 +3,24 @@ mdm.py: Warn before a spoofed serial number is used on a Mac managed by an organ
 """
 
 import logging
+import re
 import subprocess
 import time
 
 from .. import constants
 
-from ..datasets import model_array
+from ..datasets import model_array, sip_data
 
-from . import global_settings
+from . import global_settings, utilities
 
 # Set by the organization with a configuration profile, see docs/MDM.md
 SERIAL_POLICY_KEY = "AllowSerialNumberSpoofing"
+
+# SIP settings the organization can decide about, see apply_sip_policy()
+SIP_CHANGES_POLICY_KEY = "AllowChangingSIP"
+SIP_VALUE_POLICY_KEY   = "SIPValue"
+SIP_NEEDED_BITS: int   = 0x803  # For root patches, and for macOS Tahoe updates on T2 Macs
+SIP_ALL_BITS: int      = sum(bit["value"] for bit in sip_data.system_integrity_protection.csr_values_extended.values())
 
 # Update settings the organization can decide about, see managed_update_setting().
 # "AllowChanging<key>" leaves the choice to the user.
@@ -40,6 +47,15 @@ MANAGED_DESCRIPTION = [
     "your administrator if you need this.",
 ]
 PRERELEASES_MANAGED_TEXT = "Whether pre-releases are included is decided by the organization that manages this Mac."
+
+SIP_BLOCKED_TEXT     = "The organization that manages this Mac doesn't allow changing SIP, so the recommended value is used."
+SIP_REQUIRED_TEXT    = "The organization that manages this Mac requires SIP to be set to {value}."
+SIP_ALL_OFF_TEXT     = "This turns off all of its protections. If you didn't expect this, ask your administrator before you build OpenCore."
+SIP_TOO_STRICT_TEXT  = (
+    "The organization that manages this Mac set SIP to {value}. This is ignored and 0x803 is used, "
+    "because this Mac needs it for root patches or macOS updates."
+)
+SIP_REBUILD_TEXT     = "If the booted value below is different, build and install OpenCore, and then restart."
 
 WARNING_TITLE = "This Mac is managed by an organization (MDM)"
 WARNING_TEXT  = (
@@ -107,7 +123,7 @@ def is_enrolled() -> bool:
     return any(status.get(key, "").startswith("yes") for key in ("mdm enrollment", "enrolled via dep"))
 
 
-def _policy(global_constants: constants.Constants, key: str) -> bool | None:
+def _forced_value(global_constants: constants.Constants, key: str) -> object:
     """
     Read a setting from the organization's configuration profile
 
@@ -115,7 +131,7 @@ def _policy(global_constants: constants.Constants, key: str) -> bool | None:
     set with 'defaults write'.
 
     Returns:
-        bool | None: None if it's not configured
+        object: None if it's not configured
     """
     try:
         from CoreFoundation import CFPreferencesAppValueIsForced, CFPreferencesCopyAppValue  # type: ignore # pylint: disable=no-name-in-module
@@ -126,8 +142,19 @@ def _policy(global_constants: constants.Constants, key: str) -> bool | None:
     domain = global_constants.bundle_identifier
     if not CFPreferencesAppValueIsForced(key, domain):
         return None
+    return CFPreferencesCopyAppValue(key, domain)
 
-    value = CFPreferencesCopyAppValue(key, domain)
+
+def _policy(global_constants: constants.Constants, key: str) -> bool | None:
+    """
+    Read a setting that is either true or false from the organization's configuration profile
+
+    Returns:
+        bool | None: None if it's not configured
+    """
+    value = _forced_value(global_constants, key)
+    if value is None:
+        return None
     if not isinstance(value, bool):
         logging.warning(f"Ignoring {key} from a configuration profile, it has to be true or false")
         return None
@@ -179,6 +206,118 @@ def update_setting(global_constants: constants.Constants, key: str, user_value: 
     """
     managed = managed_update_setting(global_constants, key)
     return user_value if managed is None else managed
+
+
+def required_sip_value(global_constants: constants.Constants) -> int | None:
+    """
+    SIP value the organization set, as text such as "0x803"
+
+    Not a number: 803 instead of 0x803 would silently turn on other bits.
+
+    Returns:
+        int | None: None if it's not configured or not valid
+    """
+    value = _forced_value(global_constants, SIP_VALUE_POLICY_KEY)
+    if value is None:
+        return None
+
+    if isinstance(value, str) and re.fullmatch(r"0[xX][0-9a-fA-F]{1,8}", value.strip()):
+        sip_value = int(value.strip(), 16)
+        if sip_value & ~SIP_ALL_BITS == 0:
+            return sip_value
+
+    logging.warning(f"Ignoring {SIP_VALUE_POLICY_KEY} from a configuration profile, it has to be text from 0x0 to {hex(SIP_ALL_BITS)}")
+    return None
+
+
+def _needs_lowered_sip(global_constants: constants.Constants) -> bool:
+    """
+    Whether this Mac needs 0x803: T2 Macs for macOS Tahoe updates, other Macs for root patches
+
+    Installed root patches are checked too. Without 0x803 a Mac may not start with
+    them, also if its settings don't ask for root patches anymore.
+    """
+    return (
+        global_constants.recommended_sip_status is False
+        or global_constants.computer.real_model in model_array.T2Macs
+        or utilities.find_any_patcher_manifest() is not None
+    )
+
+
+def _sip_value_too_strict(global_constants: constants.Constants, value: int) -> bool:
+    """
+    Whether a SIP value lacks something this Mac needs, see _needs_lowered_sip()
+    """
+    return value & SIP_NEEDED_BITS != SIP_NEEDED_BITS and _needs_lowered_sip(global_constants)
+
+
+def managed_sip_value(global_constants: constants.Constants) -> int | None:
+    """
+    SIP value for this Mac if the organization decided about it. A value it set comes
+    first, then blocking changes, which leaves the value this Mac needs. A value that is
+    too strict for this Mac is ignored, the user still can't change SIP then.
+
+    Returns:
+        int | None: None if the user decides
+    """
+    value = required_sip_value(global_constants)
+    if value is None:
+        if _policy(global_constants, SIP_CHANGES_POLICY_KEY) is not False:
+            return None
+        value = 0x0
+    return SIP_NEEDED_BITS if _sip_value_too_strict(global_constants, value) else value
+
+
+def sip_policy_text(global_constants: constants.Constants) -> str:
+    """
+    What the organization decided about SIP, for the SIP settings
+    """
+    required = required_sip_value(global_constants)
+    if required is None:
+        text = SIP_BLOCKED_TEXT
+    elif managed_sip_value(global_constants) != required:
+        text = SIP_TOO_STRICT_TEXT.format(value=hex(required))
+    else:
+        text = SIP_REQUIRED_TEXT.format(value=hex(required))
+        if required == SIP_ALL_BITS:
+            text += f" {SIP_ALL_OFF_TEXT}"
+    return f"{text} {SIP_REBUILD_TEXT}"
+
+
+def apply_sip_policy(global_constants: constants.Constants) -> bool:
+    """
+    Use the organization's SIP value instead of the user's. The user's own choice stays
+    stored, and is used again once SIP isn't managed anymore.
+
+    Returns:
+        bool: True if the organization decides
+    """
+    if global_constants.validate is True:
+        return False
+
+    value = managed_sip_value(global_constants) if is_build_for_this_mac(global_constants) else None
+    if value is None:
+        if global_constants.mdm_user_sip is not None:
+            logging.info("SIP isn't managed by the organization anymore, using the user's setting again")
+            global_constants.sip_status, global_constants.custom_sip_value = global_constants.mdm_user_sip
+            global_constants.mdm_user_sip = None
+        return False
+
+    if global_constants.mdm_user_sip is None:
+        global_constants.mdm_user_sip = (global_constants.sip_status, global_constants.custom_sip_value)
+
+    # Same as OCSettingsFrame._store_sip_value(): 0x0 and 0x803 are no custom values
+    global_constants.sip_status = {0x0: True, 0x803: False}.get(value, global_constants.recommended_sip_status)
+    global_constants.custom_sip_value = None if value in (0x0, 0x803) else hex(value)
+
+    logging.info(f"SIP is set to {hex(value)}, decided by the organization")
+    if value == SIP_ALL_BITS:
+        logging.warning("This turns off all of its protections")
+
+    required = required_sip_value(global_constants)
+    if required not in (None, value):
+        logging.warning(SIP_TOO_STRICT_TEXT.format(value=hex(required)))
+    return True
 
 
 def auto_app_updates_enabled(global_constants: constants.Constants) -> bool:
@@ -241,7 +380,17 @@ def policy_summary(global_constants: constants.Constants) -> str:
     if global_constants.mdm_last_sync:
         last_sync = time.strftime("%Y-%m-%d %H:%M", time.localtime(global_constants.mdm_last_sync))
 
-    lines = [f"Changing the serial number: {policy}"]
+    sip = "You decide"
+    required_sip = required_sip_value(global_constants)
+    managed_sip = managed_sip_value(global_constants)
+    if required_sip is not None:
+        sip = f"Set to {hex(managed_sip)}"
+        if managed_sip != required_sip:
+            sip += f" ({hex(required_sip)} is ignored, this Mac needs {hex(managed_sip)})"
+    elif managed_sip is not None:
+        sip = "Can't be changed"
+
+    lines = [f"Changing the serial number: {policy}", f"System Integrity Protection (SIP): {sip}"]
     for key, (name, _) in UPDATE_POLICIES.items():
         managed = {True: "On", False: "Off", None: "You decide"}[managed_update_setting(global_constants, key)]
         lines.append(f"{name}: {managed}")

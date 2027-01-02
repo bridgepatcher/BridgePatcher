@@ -17,7 +17,7 @@ from datetime import date
 
 from .. import constants
 
-from ..support import utilities
+from ..support import mdm, utilities
 from ..datasets import model_array
 
 from .networking import (
@@ -92,6 +92,9 @@ class BuildOpenCore:
                 logging.error(f"- Model '{self.model}' is not a Mac model BridgePatcher has SMBIOS data for")
                 logging.error("- Cannot build an EFI for it. If this host is a VM or Hackintosh, pick a real target Mac model in Settings first")
                 raise ValueError(f"Unsupported build model: {self.model}")
+
+            # Here instead of in the callers, so the app, automatic updates and the command line all use it
+            mdm.apply_sip_policy(self.constants)
 
             self._build_opencore()
         except Exception as e:

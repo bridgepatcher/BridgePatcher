@@ -1264,6 +1264,9 @@ class OCSettingsFrame(wx.Frame):
         sip_csr_h.SetNormalColour(self.hyperlink_colour)
         sip_csr_h.SetVisitedColour(self.hyperlink_colour)
 
+        # The profile may have arrived after the last time the settings were loaded
+        sip_managed = mdm.apply_sip_policy(self.constants)
+
         # Label: SIP Status
         if self.constants.custom_sip_value is not None:
             self.sip_value = int(self.constants.custom_sip_value, 16)
@@ -1292,7 +1295,9 @@ class OCSettingsFrame(wx.Frame):
         sip_description_label.Wrap(wrap_width)
 
         sip_warning_text = "WARNING: If a random person on the internet asks you to set SIP to 0xFFF just to run an app without explaining why, then that app is likely to be malware."
-        if is_t2_target:
+        if sip_managed:
+            sip_warning_text = mdm.sip_policy_text(self.constants)
+        elif is_t2_target:
             sip_warning_text += " T2 Macs: installing or updating macOS Tahoe needs ALLOW_UNAUTHENTICATED_ROOT, which the default 0x803 includes. If you turn it off, turn it back on before updating."
         sip_warning_label = wx.StaticText(panel, label=sip_warning_text, pos=(sip_description_label.GetPosition()[0], sip_description_label.GetPosition()[1] + sip_description_label.GetSize()[1] + 6))
         sip_warning_label.SetFont(gui_support.font_factory(12, wx.FONTWEIGHT_NORMAL))
@@ -1328,6 +1333,7 @@ class OCSettingsFrame(wx.Frame):
 
             index += 1
             self.sip_checkbox.Bind(wx.EVT_CHECKBOX, self.on_sip_value)
+            self.sip_checkbox.Enable(not sip_managed)
             self.sip_checkboxes.append(self.sip_checkbox)
 
         # Button: Reset SIP - restores the recommended value (0x803 on T2 Macs)
@@ -1336,6 +1342,7 @@ class OCSettingsFrame(wx.Frame):
         reset_sip_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         reset_sip_button.SetToolTip("Restore SIP to the recommended value for this Mac")
         reset_sip_button.Bind(wx.EVT_BUTTON, self.on_reset_sip)
+        reset_sip_button.Enable(not sip_managed)
 
 
     def on_build_and_install(self, event: wx.Event = None):

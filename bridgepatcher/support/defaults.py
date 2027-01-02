@@ -17,6 +17,7 @@ from . import (
     generate_smbios,
     global_settings,
     commit_info,
+    mdm,
     setting_availability,
 )
 from ..datasets import (
@@ -98,7 +99,9 @@ class GenerateDefaults:
         self._t2_sip_probe()
         self._smbios_probe()
         self._check_amfipass_supported()
+        self.constants.recommended_sip_status = self.constants.sip_status
         self._load_gui_defaults()
+        self._apply_sip_policy()
         self._enforce_secure_boot_consistency()
         self._enforce_t2_smbios_consistency()
 
@@ -636,6 +639,15 @@ class GenerateDefaults:
 
         self.constants.disable_amfi = False
         self.constants.disable_cs_lv = False
+
+
+    def _apply_sip_policy(self) -> None:
+        """
+        Use the SIP value the organization decided about instead of the user's
+        """
+        self.constants.mdm_user_sip = None
+        if self.ignore_settings_file is False:
+            mdm.apply_sip_policy(self.constants)
 
 
     def _enforce_secure_boot_consistency(self) -> None:

@@ -35,6 +35,10 @@ def _constants(model="MacBookPro14,3", level="None", serials=("", ""), **overrid
         "bundle_identifier": "com.bridgepatcher.bridgepatcher",
         "mdm_enrolled": False,
         "auto_update": True,
+        "sip_status": True,
+        "custom_sip_value": None,
+        "recommended_sip_status": True,
+        "mdm_user_sip": None,
     }
     return types.SimpleNamespace(**{**values, **overrides})
 
@@ -198,6 +202,89 @@ class TestMDM(unittest.TestCase):
             summary = self.mdm.policy_summary(_constants(mdm_enrolled=True, mdm_last_sync=0.0))
         for line in ("Automatic app updates: Off", "Automatic OpenCore updates: On", "Pre-releases: You decide"):
             self.assertIn(line, summary)
+
+    def test_sip_policy(self):
+        for recommended, default in ((True, (True, None)), (False, (False, None))):
+            for profile, expected in (
+                ({}, None),
+                ({"AllowChangingSIP": False}, default),
+                ({"AllowChangingSIP": True}, None),
+                ({"SIPValue": "0xFFF"}, (recommended, "0xfff")),
+                ({"SIPValue": " 0XA03 "}, (recommended, "0xa03")),
+                ({"SIPValue": "0x0"}, default),
+                ({"SIPValue": "0x803"}, (False, None)),
+                # The organization's own value comes first
+                ({"SIPValue": "0x867", "AllowChangingSIP": False}, (recommended, "0x867")),
+                ({"SIPValue": "0x867", "AllowChangingSIP": True}, (recommended, "0x867")),
+                # Not valid
+                *(({"SIPValue": value}, None) for value in ("", "0x", "803", "0x1000", "-0x1", "0x8_03", "0x803 0x1", 803, 0, True, False)),
+                ({"SIPValue": "803", "AllowChangingSIP": False}, default),
+                # Not a Boolean
+                ({"AllowChangingSIP": 0}, None),
+            ):
+                for user in ((True, None), (False, None), (True, "0xa03"), (False, "0xfff")):
+                    constants = _constants(sip_status=user[0], custom_sip_value=user[1], recommended_sip_status=recommended, mdm_enrolled=True)
+                    with self.subTest(recommended=recommended, profile=profile, user=user):
+                        with self._profile(**profile):
+                            for _ in range(2):
+                                self.assertIs(self.mdm.apply_sip_policy(constants), expected is not None)
+                                self.assertEqual((constants.sip_status, constants.custom_sip_value), expected or user)
+                        # The user's own choice is used again without the policy
+                        with self._profile():
+                            self.assertFalse(self.mdm.apply_sip_policy(constants))
+                        self.assertEqual((constants.sip_status, constants.custom_sip_value), user)
+
+    def test_sip_policy_only_for_this_mac(self):
+        for overrides in ({"custom_model": "iMac17,1"}, {"validate": True}):
+            constants = _constants(custom_sip_value="0xa03", **overrides)
+            with self.subTest(overrides=overrides), self._profile(SIPValue="0xFFF"):
+                self.assertFalse(self.mdm.apply_sip_policy(constants))
+                self.assertEqual(constants.custom_sip_value, "0xa03")
+
+    def test_too_strict_sip_value_is_ignored(self):
+        for reason, model, recommended, installed in (
+            ("T2 Mac",                 "Macmini8,1",     False, False),
+            ("T2 Mac, no defaults",    "Macmini8,1",     True,  False),
+            ("needs root patches",     "iMac12,2",       False, False),
+            ("root patches installed", "MacBookPro14,3", True,  True),
+            (None,                     "MacBookPro14,3", True,  False),
+        ):
+            for profile, value in (
+                ({"SIPValue": "0x0"}, 0x0), ({"SIPValue": "0x3"}, 0x3), ({"SIPValue": "0x800"}, 0x800), ({"SIPValue": "0x7FC"}, 0x7FC),
+                ({"SIPValue": "0x803"}, 0x803), ({"SIPValue": "0xA03"}, 0xA03), ({"SIPValue": "0xFFF"}, 0xFFF),
+                ({"AllowChangingSIP": False}, 0x0),
+            ):
+                expected = 0x803 if reason and value & 0x803 != 0x803 else value
+                constants = _constants(model=model, recommended_sip_status=recommended, mdm_last_sync=0.0)
+                with self.subTest(reason=reason, profile=profile), self._profile(**profile), \
+                     mock.patch.object(self.mdm.utilities, "find_any_patcher_manifest", return_value="manifest" if installed else None):
+                    self.assertEqual(self.mdm.managed_sip_value(constants), expected)
+                    self.assertTrue(self.mdm.apply_sip_policy(constants))
+                    used = int(constants.custom_sip_value, 16) if constants.custom_sip_value else (0x0 if constants.sip_status else 0x803)
+                    self.assertEqual(used, expected)
+                    ignored = "SIPValue" in profile and expected != value
+                    self.assertEqual("is ignored" in self.mdm.sip_policy_text(constants), ignored)
+                    self.assertEqual("is ignored" in self.mdm.policy_summary(constants), ignored)
+
+    def test_sip_policy_text(self):
+        mdm = self.mdm
+        for profile, hint in (
+            ({"SIPValue": "0xFFF"}, mdm.SIP_ALL_OFF_TEXT),
+            ({"SIPValue": "0xA03"}, "set to 0xa03"),
+            ({"AllowChangingSIP": False}, mdm.SIP_BLOCKED_TEXT),
+        ):
+            with self.subTest(profile=profile), self._profile(**profile):
+                text = mdm.sip_policy_text(_constants())
+                self.assertIn(hint, text)
+                self.assertEqual(mdm.SIP_ALL_OFF_TEXT in text, hint == mdm.SIP_ALL_OFF_TEXT)
+
+    def test_policy_summary_sip(self):
+        for profile, text in (
+            ({}, "You decide"), ({"AllowChangingSIP": False}, "Can't be changed"), ({"SIPValue": "0xFFF"}, "Set to 0xfff"),
+            ({"SIPValue": "0x0"}, "Set to 0x0"), ({"SIPValue": 803}, "You decide"),
+        ):
+            with self.subTest(profile=profile), self._profile(**profile):
+                self.assertIn(f"(SIP): {text}", self.mdm.policy_summary(_constants(mdm_last_sync=0.0)))
 
     def test_log_build_warning(self):
         for policy, enrolled, logged, build in (
