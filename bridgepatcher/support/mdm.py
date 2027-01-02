@@ -4,6 +4,7 @@ mdm.py: Warn before a spoofed serial number is used on a Mac managed by an organ
 
 import logging
 import subprocess
+import time
 
 from .. import constants
 
@@ -34,6 +35,15 @@ RESET_TEXT  = (
     "Once the new OpenCore is installed and the Mac has restarted, it uses its original serial number again. "
     "Your administrator may have to enroll it in MDM again."
 )
+
+SYNC_RESET_TEXT = (
+    "The organization that manages this Mac doesn't allow BridgePatcher to change its serial number. "
+    "Build and install OpenCore, and then restart to use the original one again. "
+    "Your administrator may have to enroll the Mac in MDM again."
+)
+
+SYNC_FAILED_TITLE = "Policies not synced"
+SYNC_FAILED_TEXT  = "BridgePatcher couldn't read your organization's policies again. Please try again later."
 
 
 def is_enrolled() -> bool:
@@ -96,6 +106,52 @@ def serial_policy(global_constants: constants.Constants) -> bool | None:
         logging.warning(f"Ignoring {SERIAL_POLICY_KEY} from a configuration profile, it has to be true or false")
         return None
     return value
+
+
+def sync_policies(global_constants: constants.Constants) -> bool:
+    """
+    Read the enrollment and the organization's settings again
+
+    macOS gets configuration profiles from the MDM on its own, an app can't request
+    them. This picks up what macOS has received so far. Nothing is changed here,
+    see enforce_serial_policy().
+
+    Returns:
+        bool: False if the settings couldn't be read again
+    """
+    global_constants.mdm_enrolled = is_enrolled()
+
+    try:
+        from CoreFoundation import CFPreferencesAppSynchronize  # type: ignore # pylint: disable=no-name-in-module
+    except ImportError as error:
+        logging.warning(f"Could not sync the settings from the organization: {error}")
+        return False
+
+    if not CFPreferencesAppSynchronize(global_constants.bundle_identifier):
+        logging.warning("Could not sync the settings from the organization: macOS didn't read them again")
+        return False
+
+    global_constants.mdm_last_sync = time.time()
+    if global_constants.mdm_enrolled:
+        logging.info(f"Synced the settings from the organization, {SERIAL_POLICY_KEY}: {serial_policy(global_constants)}")
+    return True
+
+
+def policy_summary(global_constants: constants.Constants) -> str:
+    """
+    The organization's settings and the last sync, for Settings > Company policies
+    """
+    policy = {
+        True:  "Allowed",
+        False: "Blocked",
+        None:  "Not set, needs an administrator password",
+    }[serial_policy(global_constants)]
+
+    last_sync = "Not yet"
+    if global_constants.mdm_last_sync:
+        last_sync = time.strftime("%Y-%m-%d %H:%M", time.localtime(global_constants.mdm_last_sync))
+
+    return f"Changing the serial number: {policy}\nLast sync: {last_sync}"
 
 
 def is_build_for_this_mac(global_constants: constants.Constants) -> bool:

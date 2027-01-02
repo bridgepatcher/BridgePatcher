@@ -283,6 +283,10 @@ class Constants:
         self.update_check_interval:     int = 21600  # Seconds between automatic update checks while the app stays open, same as the update-check LaunchAgent's schedule (every 6 hours, StartCalendarInterval)
         self.unsupported_version_shown: str = ""  # Newest release the "no longer receives security updates" warning was already shown for in this session
         self.update_check_retry_interval: int = 60  # Seconds between retries of an update check that is waiting for the network or for the main menu to be idle
+        self.mdm_enrolled:              bool = None  # Whether this Mac is enrolled in MDM (None = not checked yet), see mdm.sync_policies()
+        self.mdm_last_sync:             float = 0.0  # time.time() of the last successful mdm.sync_policies() in this session
+        self.mdm_sync_interval:         int = 3600  # Seconds between automatic syncs of the organization's policies while the app stays open
+        self.mdm_sync_thread                 = None  # Running or last sync of the organization's policies (threading.Thread)
         self.root_patcher_succeeded:    bool = False  # Determine if root patcher succeeded
         self.start_build_install:       bool = False  # Determine if build install should be started
         self.host_is_non_metal:         bool = False  # Determine if host is non-metal (ie. enable UI hacks)

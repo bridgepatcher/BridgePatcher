@@ -16,6 +16,7 @@ import applescript
 import packaging.version
 
 from pathlib import Path
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from . import gui_about
@@ -1102,6 +1103,36 @@ def wait_for_thread(thread: threading.Thread, sleep_interval=None):
             thread.join(timeout=interval)
     finally:
         sys.setswitchinterval(previous_switch_interval)
+
+
+def start_policy_sync(global_constants: constants.Constants, on_finished: Callable[[bool], None]) -> bool:
+    """
+    Sync the organization's policies on a worker thread, see mdm.sync_policies()
+
+    Parameters:
+        on_finished: Called on the main thread with the result, not if the app is quitting
+
+    Returns:
+        bool: False if a sync is already running
+    """
+    thread = global_constants.mdm_sync_thread
+    if thread is not None and thread.is_alive():
+        logging.info("A sync of the organization's policies is already running")
+        return False
+
+    def _run() -> None:
+        synced = False
+        try:
+            synced = mdm.sync_policies(global_constants)
+        except Exception:
+            logging.exception("Could not sync the organization's policies")
+        if not is_app_exiting():
+            wx.CallAfter(on_finished, synced)
+
+    # Joined at quit, see gui_entry.py PatcherApp.OnExit()
+    global_constants.mdm_sync_thread = threading.Thread(target=_run, daemon=True)
+    global_constants.mdm_sync_thread.start()
+    return True
 
 
 # Set once the user confirmed it with an administrator password, asked again after a restart

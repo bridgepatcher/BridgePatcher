@@ -12,7 +12,7 @@ from Cocoa import NSApp, NSApplication
 
 from .. import constants
 from ..sys_patch.patchsets import HardwarePatchsetDetection
-from ..support import updates, network_handler, utilities, notifications, reroute_payloads
+from ..support import mdm, updates, network_handler, utilities, notifications, reroute_payloads
 
 
 from ..wx_gui import (
@@ -68,6 +68,29 @@ class PatcherApp(wx.App):
         self.update_check_timer.Start(self.constants.update_check_retry_interval * 1000)
         # Tells the update-check LaunchAgent that this process checks on its own
         utilities.hold_gui_lock()
+
+        # Organizations can change their policies while the app stays open. Also runs
+        # once now: Settings needs to know whether this Mac is enrolled in MDM.
+        self.policy_sync_timer = wx.PyTimer(self._sync_policies)
+        self.policy_sync_timer.Start(self.constants.mdm_sync_interval * 1000)
+        self._sync_policies()
+
+
+    def _sync_policies(self) -> None:
+        if not gui_support.is_app_exiting():
+            gui_support.start_policy_sync(self.constants, self._on_policies_synced)
+
+
+    def _on_policies_synced(self, synced: bool) -> None:
+        """
+        Apply the policies, but only from the idle main menu: the settings may not change
+        underneath a build or an open settings window. Otherwise the next sync does it,
+        and every build checks the policy on its own anyway.
+        """
+        if not synced or not any(isinstance(window, gui_main_menu.MainFrame) and window._main_menu_idle() for window in wx.GetTopLevelWindows()):
+            return
+        if mdm.enforce_serial_policy(self.constants):
+            notifications.post(self.constants, mdm.RESET_TITLE, mdm.SYNC_RESET_TEXT)
 
 
     def _main_menu_shown(self) -> bool:
@@ -143,6 +166,7 @@ class PatcherApp(wx.App):
         # touch a frame that's being torn down.
         gui_support.mark_app_exiting()
         self.update_check_timer.Stop()
+        self.policy_sync_timer.Stop()
 
         # Startup kicks off a background thread (payload unpacking) before
         # any window even exists, so it never checks is_app_exiting().
@@ -154,7 +178,7 @@ class PatcherApp(wx.App):
         # update_thread (gui_main_menu's update check) already guards its
         # own wx.CallAfter() calls with is_app_exiting(), but it wasn't
         # actually joined here like unpack_thread - closing that gap too.
-        for thread_attr in ("unpack_thread", "update_thread"):
+        for thread_attr in ("unpack_thread", "update_thread", "mdm_sync_thread"):
             thread = getattr(self.constants, thread_attr, None)
             if thread and thread.is_alive():
                 thread.join(timeout=10)
