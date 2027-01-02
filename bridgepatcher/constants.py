@@ -132,7 +132,7 @@ class Constants:
         # Kext Versioning
         ## Acidanthera
         ## https://github.com/acidanthera
-        self.lilu_version:               str = "1.7.3-DTFix"  # Lilu (rolling - cook0001/Lilu@47d907a, fixes /efi/platform Model UTF-16LE OOB read)
+        self.lilu_version:               str = "1.7.3-DTFix"  # Lilu (rolling - cook0001/Lilu@0754302, DTFix + activate/kext-load race fix)
         self.whatevergreen_version:      str = "1.7.1"  #      WhateverGreen
         self.whatevergreen_navi_version: str = "1.7.1-Navi"  # WhateverGreen (Navi Patch)
         self.airportbcrmfixup_version:   str = "2.2.1"  #      AirPortBrcmFixup

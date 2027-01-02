@@ -74,7 +74,7 @@ class TestLegacyWiFiCompatPayload(unittest.TestCase):
                     return fileoff + (addr - vmaddr)
             self.fail(f"Address 0x{addr:x} not mapped in any Mach-O segment")
 
-        # KernelPatcher::KextInfo::sys[] starts at +0x18: [Loaded, Reloadable, FSOnly, FSFallback, Disabled]
+        # KernelPatcher::KextInfo::sys[] starts at +0x18: [Loaded, Reloadable, Disabled, FSOnly, FSFallback, Reserved]
         family_off = vm_to_file(symbols["__ZN12_GLOBAL__N_16familyE"])
         sys_flags = macho[family_off + 0x18 : family_off + 0x1D]
         self.assertEqual(
@@ -82,8 +82,9 @@ class TestLegacyWiFiCompatPayload(unittest.TestCase):
             1,
             "family.sys[Loaded] must be 1 so Lilu patches IO80211FamilyLegacy when waitingForAlreadyLoadedKexts is set",
         )
-        self.assertEqual(sys_flags[2], 0, "family.sys[FSOnly] must remain 0 for OpenCore-injected kexts")
-        self.assertEqual(sys_flags[3], 0, "family.sys[FSFallback] must remain 0 for OpenCore-injected kexts")
+        self.assertEqual(sys_flags[2], 0, "family.sys[Disabled] must remain 0")
+        self.assertEqual(sys_flags[3], 0, "family.sys[FSOnly] must remain 0 for OpenCore-injected kexts")
+        self.assertEqual(sys_flags[4], 0, "family.sys[FSFallback] must remain 0 for OpenCore-injected kexts")
 
         # kmod_info_t.version starts at +0x50
         kmod_off = vm_to_file(symbols["_kmod_info"])
@@ -95,6 +96,34 @@ class TestLegacyWiFiCompatPayload(unittest.TestCase):
         cfg_ver = struct.unpack_from("<I", macho, cfg_off + 0x08)[0]
         major, minor, patch = (int(p) for p in c.legacy_wifi_compat_version.split("."))
         self.assertEqual(cfg_ver, major * 100 + minor * 10 + patch)
+
+    def test_bundled_lilu_payload_contains_activation_race_fix(self) -> None:
+        c = constants.Constants()
+        for variant in ("RELEASE", "DEBUG"):
+            c.kext_variant = variant
+            lilu_zip = c.lilu_path
+            self.assertTrue(lilu_zip.is_file(), f"Missing bundled Lilu payload: {lilu_zip}")
+            with zipfile.ZipFile(lilu_zip) as zf:
+                names = zf.namelist()
+                self.assertTrue(all(n.startswith("Lilu.kext/") for n in names), names)
+                self.assertFalse(any(".dSYM" in n or "__MACOSX" in n for n in names), names)
+                exec_info = zf.getinfo("Lilu.kext/Contents/MacOS/Lilu")
+                self.assertEqual((exec_info.external_attr >> 16) & 0o777, 0o755)
+                info_plist = plistlib.loads(zf.read("Lilu.kext/Contents/Info.plist"))
+                self.assertEqual(info_plist["CFBundleIdentifier"], "as.vit9696.Lilu")
+                self.assertEqual(info_plist["CFBundleVersion"], "1.7.3")
+                macho = zf.read("Lilu.kext/Contents/MacOS/Lilu")
+
+            magic = struct.unpack_from(">I", macho, 0)[0]
+            self.assertEqual(magic, 0xCAFEBABE, f"Expected universal fat Mach-O in {lilu_zip.name}, got 0x{magic:x}")
+            nfat = struct.unpack_from(">I", macho, 4)[0]
+            slices = {}
+            for i in range(nfat):
+                cputype, _cpusubtype, offset, size, _align = struct.unpack_from(">IIIII", macho, 8 + i * 20)
+                slices[cputype] = macho[offset : offset + size]
+            self.assertIn(0x01000007, slices, f"Missing x86_64 slice in {lilu_zip.name}")
+            self.assertIn(0x00000007, slices, f"Missing i386 slice in {lilu_zip.name}")
+            self.assertIn(b"\xf0\x83\x0c\x24\x00", slices[0x01000007], f"Missing x86_64 seq_cst fence in {lilu_zip.name}")
 
 
 if __name__ == "__main__":
