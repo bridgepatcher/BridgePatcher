@@ -81,38 +81,43 @@ class TestParentalControlsCheck(unittest.TestCase):
     def _rules(self):
         result = check.run_tree(self.root)
         self.assertIsNone(result["fatal"])
-        return {f["rule"] for f in result["findings"]}
+        return sorted({f["rule"] for f in result["findings"]})
 
     def test_current_code(self):
-        self.assertEqual(self._rules(), set())
+        self.assertEqual(self._rules(), [])
 
     def test_broken_code(self):
         for rule, name, old, new in BROKEN:
             with self.subTest(rule=rule, new=new):
                 source = (ROOT / name).read_text(encoding="utf-8")
-                self.assertEqual(source.count(old), 1, "the code has changed, update this test")
-                self._write(name, source.replace(old, new))
-                self.assertIn(rule, self._rules())
+                parts = source.split(old)
+                self.assertGreater(len(parts), 1, f"the code has changed, update this test: {old!r} is no longer in {name}")
+                # The same code can be used for several windows, each of them has to be noticed
+                for i in range(1, len(parts)):
+                    before = old.join(parts[:i])
+                    self._write(name, before + new + old.join(parts[i:]))
+                    line = before.count("\n") + 1
+                    self.assertIn(rule, self._rules(), f"the check no longer notices this when {name}:{line} is broken")
                 self._write(name, source)
 
     def test_added_code(self):
         for rule, source in ADDED:
             with self.subTest(source=source):
                 self._write("bridgepatcher/added.py", source)
-                self.assertEqual(self._rules(), {rule})
+                self.assertEqual(self._rules(), [rule])
 
     def test_harmless_code(self):
         for source in HARMLESS:
             with self.subTest(source=source):
                 self._write("bridgepatcher/added.py", source)
-                self.assertEqual(self._rules(), set())
+                self.assertEqual(self._rules(), [])
 
     def test_every_rule_is_tested(self):
         self.assertEqual({entry[0] for entry in BROKEN + ADDED}, set(check.MESSAGES))
 
     def test_scripts_and_helpers(self):
         self._write("payloads/fix.sh", "# ScreenTimeAgent\n/usr/bin/killall ScreenTimeAgent\n")
-        self.assertEqual(self._rules(), {"limits-tampering"})
+        self.assertEqual(self._rules(), ["limits-tampering"])
 
     def test_unreadable_code_does_not_pass(self):
         self._write("bridgepatcher/added.py", "def broken(:\n")
@@ -120,12 +125,32 @@ class TestParentalControlsCheck(unittest.TestCase):
 
     def test_links_are_not_followed(self):
         os.symlink("/etc/passwd", self.root / "bridgepatcher" / "added.py")
-        self.assertEqual(self._rules(), set())
+        self.assertEqual(self._rules(), [])
 
     def test_only_new_findings_fail(self):
         old = {"rule": "page-links", "file": "a.py", "line": 3, "where": "f", "detail": ""}
         new, known = check.compare([dict(old, line=9), dict(old, line=12)], [old])
         self.assertEqual((len(new), len(known)), (1, 1))
+
+    def test_every_rule_is_explained_in_german(self):
+        self.assertEqual(set(check.MESSAGES_DE), set(check.MESSAGES))
+
+    def test_issue_explains_findings(self):
+        self._write("bridgepatcher/added.py", "def show(view):\n    view.EnableAccessToDevTools(True)\n")
+        result = check.run_tree(self.root)
+        result["new"] = result["findings"]
+        details = check.issue_details(result)
+        for language, messages in (("en", check.MESSAGES), ("de", check.MESSAGES_DE)):
+            self.assertIn("bridgepatcher/added.py:2", details[language])
+            self.assertIn(messages["developer-tools"], details[language])
+
+        result["new"] = result["findings"] * (check.ISSUE_LIMIT + 2)
+        self.assertEqual(len(check.issue_details(result)["en"].splitlines()), check.ISSUE_LIMIT + 1)
+
+    def test_issue_explains_why_the_check_could_not_run(self):
+        self._write("bridgepatcher/added.py", "def broken(:\n")
+        for text in check.issue_details(check.run_tree(self.root)).values():
+            self.assertIn("added.py", text)
 
     def test_output_is_escaped(self):
         finding = {"rule": "page-links", "file": "a\n::x::,b.py", "line": 1, "where": "f", "detail": "", "message": "m"}

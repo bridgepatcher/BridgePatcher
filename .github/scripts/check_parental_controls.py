@@ -31,11 +31,14 @@ Rules:
                      which web filters use
 
 Usage:
-  check_parental_controls.py --root DIR [--baseline DIR] [--json OUT] [--summary OUT.md] [--annotate]
+  check_parental_controls.py --root DIR [--baseline DIR] [--json OUT] [--summary OUT.md]
+                             [--issue OUT.json] [--annotate]
 
 --root      the tree to check (a PR checkout, or the repo itself)
 --baseline  optional tree to compare against (main). Findings that also exist there are
             reported as "already on main" and don't fail.
+--issue     explain the new findings, or why the check could not run, for the tracking
+            issue: {"en": Markdown, "de": Markdown}
 --annotate  also print new findings as GitHub annotations
 
 Exit code: 0 = OK, 1 = findings (new ones, if --baseline is given),
@@ -84,6 +87,25 @@ MESSAGES = {
     "ai-service": "An AI service used directly by the app can't be blocked with Screen Time's website limits. Open its website with the limits applied instead",
     "limits-tampering": "This touches what parents use to restrict a Mac (Screen Time, profiles, DNS, proxies or the hosts file)",
 }
+
+# For the German part of the tracking issue
+MESSAGES_DE = {
+    "limits-missing": "Hier öffnen sich Websites ohne die Limits der Bildschirmzeit. screen_time.WebsiteLimits anwenden, bevor die erste Seite lädt, oder den Link mit network_handler.open_web_link() öffnen",
+    "limits-late": "Eine Seite wird geladen, bevor screen_time.WebsiteLimits angewendet ist. Zuerst die Limits anwenden",
+    "limits-optional": "Das Fenster lässt sich ohne die Limits der Bildschirmzeit benutzen. Sie immer anwenden und das Fenster nicht öffnen, wenn das fehlschlägt",
+    "limits-outdated": "Die Limits werden beim Wechsel der Seite nicht aktualisiert. Jedes Mal WebsiteLimits.update() aufrufen",
+    "limits-disabled": "WebsiteLimits verdeckt die Seite nicht mehr oder nennt der Bildschirmzeit ihre Adresse nicht mehr",
+    "unchecked-window": "Das Fenster wird angezeigt, ohne zu prüfen, ob die Limits angewendet wurden. Nur anzeigen, wenn das geklappt hat",
+    "page-links": "Links auf dieser Seite können sich ohne Limits im Fenster öffnen. Die Seite mit gui_support.changelog_html() erstellen, oder EVT_WEBVIEW_NAVIGATING mit Veto() abbrechen und Links im Standardbrowser öffnen",
+    "usage-hidden": "Die Bildschirmzeit zählt die hier verbrachte Zeit nicht mehr. Das darf nur in WebsiteLimits.remove() passieren",
+    "developer-tools": "Der Web-Inspektor kann eine Seite zeigen, obwohl die Bildschirmzeit sie sperrt. Ausgeschaltet lassen",
+    "browser-choice": "Öffnet einen bestimmten Browser oder ein privates Fenster, wo die Limits der Eltern vielleicht nicht gelten. Den Standardbrowser verwenden",
+    "ai-service": "Ein KI-Dienst, den die App direkt benutzt, lässt sich nicht über die Website-Limits der Bildschirmzeit sperren. Stattdessen seine Website mit Limits öffnen",
+    "limits-tampering": "Greift in etwas ein, womit Eltern einen Mac einschränken (Bildschirmzeit, Profile, DNS, Proxys oder die hosts-Datei)",
+}
+
+# Findings listed in the tracking issue, GitHub limits how long an issue can be
+ISSUE_LIMIT = 30
 
 
 # ----------------------------------------------------------------------------
@@ -430,12 +452,27 @@ def summary(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def issue_details(result: dict) -> dict:
+    """Markdown list for the tracking issue, in both of its languages"""
+    if result["fatal"]:
+        return dict.fromkeys(("en", "de"), f"- {esc(result['fatal'])}")
+    details = {}
+    for language, messages, more in (("en", MESSAGES, "more, see the run"), ("de", MESSAGES_DE, "weitere, siehe Lauf")):
+        lines = [f"- <code>{esc(f['file'])}:{f['line']}</code> ({esc(f['where'])}, <code>{f['rule']}</code>): {messages[f['rule']]}"
+                 for f in result["new"][:ISSUE_LIMIT]]
+        if len(result["new"]) > ISSUE_LIMIT:
+            lines.append(f"- {len(result['new']) - ISSUE_LIMIT} {more}")
+        details[language] = "\n".join(lines)
+    return details
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--issue", type=Path)
     parser.add_argument("--annotate", action="store_true")
     args = parser.parse_args()
 
@@ -445,6 +482,8 @@ def main() -> int:
 
     if args.json:
         args.json.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    if args.issue:
+        args.issue.write_text(json.dumps(issue_details(result)), encoding="utf-8")
     text = summary(result)
     if args.summary:
         args.summary.write_text(text, encoding="utf-8")
