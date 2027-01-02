@@ -71,7 +71,8 @@ class Button(wx.Button):
     wx.Button drawn with the Liquid Glass material on macOS 26 Tahoe and newer
 
     wxWidgets always picks the standard push button style, also in an app built for macOS 26.
-    Before macOS 26, and for multi-line, borderless and help buttons, nothing changes.
+    Before macOS 26, without graphics acceleration, and for multi-line, borderless and help
+    buttons, nothing changes.
     """
 
     def __init__(self, *args, **kwargs) -> None:
@@ -98,6 +99,9 @@ class Button(wx.Button):
             import objc
             # The glass style was added together with this class
             if not hasattr(AppKit, "NSGlassEffectView"):
+                return False
+            # Without a Metal device, e.g. before root patching, the CPU would have to draw the glass
+            if not _host_has_metal_device():
                 return False
             handle = self.GetHandle()
             if not handle:
@@ -548,7 +552,8 @@ _active_pulses: set = set()
 def _host_has_metal_device() -> bool:
     try:
         import Metal
-        return Metal.MTLCreateSystemDefaultDevice() is not None
+        # Not MTLCreateSystemDefaultDevice(): it can switch Macs with two GPUs to the discrete one
+        return bool(Metal.MTLCopyAllDevices())
     except Exception as error:
         logging.debug(f"Could not query Metal device, assuming Metal is available: {error}")
         return True
