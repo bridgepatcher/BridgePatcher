@@ -215,13 +215,13 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
 
     def _filter_installers(self, show_older: bool, show_betas: bool) -> list:
         """
-        List the latest release of each macOS version, plus older releases and/or betas
+        List the latest release of each macOS version, all releases, only betas, or everything
         Release Candidates count as betas, see products_appledb.py
         """
         latest = self.available_installers_latest or []
         return [
             item for item in self.available_installers or []
-            if (show_betas if item["Beta"] else show_older or item in latest)
+            if (show_betas if item["Beta"] else show_older or (not show_betas and item in latest))
         ]
 
     def _display_available_installers(self, event: wx.Event = None, show_older: bool = False, show_betas: bool = False) -> None:
@@ -268,6 +268,9 @@ class macOSInstallerDownloadFrame(gui_support.Frame):
                 # products_appledb leaves PostDate as None when AppleDB has no usable
                 # "released" date, so don't call strftime() on it
                 self.list.SetItem(index, 4, item['PostDate'].strftime("%x") if item.get('PostDate') else "Unknown")
+        elif show_betas and self.available_installers:
+            logging.info("No beta versions found from AppleDB")
+            wx.MessageDialog(self.frame_modal, "No beta versions are available right now.", "", wx.OK | wx.ICON_INFORMATION).ShowModal()
         else:
             logging.error("No installers found from AppleDB")
             wx.MessageDialog(self.frame_modal, "Failed to fetch installers from AppleDB", "Error", wx.OK | wx.ICON_ERROR).ShowModal()
