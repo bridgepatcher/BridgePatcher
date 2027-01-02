@@ -29,7 +29,7 @@ class ModelPickerFrame(wx.Frame):
         model_label.SetFont(gui_support.font_factory(15, wx.FONTWEIGHT_BOLD))
         model_label.Center(wx.HORIZONTAL)
 
-        model_choice = wx.Choice(frame, choices=model_array.SupportedSMBIOS + ["Host Model"], pos=(-1, model_label.GetPosition()[1] + 32), size=(150, -1))
+        model_choice = gui_support.Choice(frame, choices=model_array.SupportedSMBIOS + ["Host Model"], pos=(-1, model_label.GetPosition()[1] + 32), size=(150, -1))
         model_choice.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         selection = self.constants.custom_model if self.constants.custom_model else "Host Model"
         model_choice.SetSelection(model_choice.FindString(selection))

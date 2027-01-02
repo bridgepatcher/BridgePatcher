@@ -74,6 +74,8 @@ def _install_platform_stubs():
         wx_mod.Event = object
         wx_mod.StaticText = object
         wx_mod.Button = object
+        wx_mod.Choice = object
+        wx_mod.Notebook = object
         wx_mod.DEFAULT_FRAME_STYLE = 0xFFFF
         wx_mod.RESIZE_BORDER = 0x1
         wx_mod.MAXIMIZE_BOX = 0x2

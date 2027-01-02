@@ -55,7 +55,7 @@ class MacosConfigFrame(wx.Frame):
         and relies on 'self._settings()' for populating
         """
 
-        notebook = wx.Notebook(frame)
+        notebook = gui_support.Notebook(frame)
         notebook.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
 
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -220,7 +220,7 @@ class MacosConfigFrame(wx.Frame):
                     height += title.GetSize()[1] + 10
 
                     # Add combobox, and description underneath
-                    choice = wx.Choice(panel, pos=(width + 25, 10 + height), choices=setting_info["choices"], size = (150,-1))
+                    choice = gui_support.Choice(panel, pos=(width + 25, 10 + height), choices=setting_info["choices"], size = (150,-1))
                     choice.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
                     choice.SetSelection(choice.FindString(setting_info["value"]))
                     if "override_function" in setting_info:

@@ -41,7 +41,7 @@ class TestExplanationDialog(wx.Dialog):
         main_sizer.Add(subtitle_label, 0, wx.BOTTOM | wx.ALIGN_CENTER_HORIZONTAL, 10)
 
         # Notebook (Tabs) for categories
-        notebook = wx.Notebook(panel)
+        notebook = gui_support.Notebook(panel)
 
         # --- TAB 2: Boot-args & GPU Dual-Graphics ---
         tab_bootargs = wx.Panel(notebook)
