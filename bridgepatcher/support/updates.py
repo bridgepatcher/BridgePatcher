@@ -31,7 +31,7 @@ from .. import constants
 
 
 # The releases URL is generated from constants.update_repo_link, i.e. from the
-# update channel selected in Settings (official T2 repository or a fork).
+# build's update channel (see constants.update_channels).
 
 
 # SHA256 checksum files published on a release, next to the installer package:
@@ -915,11 +915,11 @@ class CheckBinaryUpdates:
             # We already checked
             return self.latest_details
 
-        # API URL of the selected update channel
+        # API URL of the update channel
         # Use /releases instead of /releases/latest: /releases/latest never returns
         # pre-releases, which "Include pre-releases" and channel switches need.
         # Stable-only checks filter them out below.
-        # If the selected fork's account is gone, this switches back to
+        # If the fork's account is gone, this switches back to
         # "official" first (cached per session - the launch check usually
         # already did it). Covers the auto patcher / update daemons too, which
         # never go through the GUI startup path.
