@@ -443,6 +443,87 @@
         "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
       ],
       "questions": true
+    },
+    {
+      "id": "update-bridgeos",
+      "title": "How to update bridgeOS (T2 firmware) on unsupported macOS versions",
+      "skip_labels": [
+        "bot-ignore"
+      ],
+      "match": {
+        "all": [
+          {
+            "regex": "\\b(?:how|can|could|is it possible|is there (?:a|any) way|i want to|i(?:['’]d| would) like|steps? (?:to|for)|guide|wie|kann|möglich|möchte|will ich|ich will|anleitung)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}(?:\\b(?:bridge ?os|ibridge|t2(?:[- ]?chip|[- ]security[- ]chip)?[- ]?(?:firmware|software)|firmware\\s+(?:(?:of|on|for|vom|von|des|der|auf)\\s+)?(?:(?:the|my|dem|meinem|meines)\\s+)?(?:apple\\s+)?t2)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}\\b(?:updat\\w*|upgrad\\w*|reviv\\w*|refresh\\w*|reinstall\\w*|aktualisier\\w*|wiederbeleb\\w*|geupdatet|upzudaten)|\\b(?:updat\\w*|upgrad\\w*|reviv\\w*|refresh\\w*|reinstall\\w*|aktualisier\\w*|wiederbeleb\\w*|geupdatet|upzudaten)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}\\b(?:bridge ?os|ibridge|t2(?:[- ]?chip|[- ]security[- ]chip)?[- ]?(?:firmware|software)|firmware\\s+(?:(?:of|on|for|vom|von|des|der|auf)\\s+)?(?:(?:the|my|dem|meinem|meines)\\s+)?(?:apple\\s+)?t2)\\b)"
+          },
+          {
+            "not": {
+              "regex": "\\b(?:wi-?fi|wlan|bluetooth)\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}\\bfirmware|\\bfirmware\\b(?:[^\\n.?!]|\\.(?=\\d)){0,60}\\b(?:wi-?fi|wlan|bluetooth)\\b"
+            }
+          }
+        ]
+      },
+      "once": "person",
+      "reply": [
+        "Hi @{login}, if Apple doesn't support macOS Tahoe on your T2 Mac, installing Tahoe doesn't update bridgeOS, the firmware of the T2 chip. BridgePatcher can't update it either, but Apple's own tools can. There are two ways.",
+        "",
+        "**Before you start**",
+        "- Check your version: run `system_profiler SPiBridgeDataType` in Terminal. Tahoe needs bridgeOS **22.16 (22P)** or newer.",
+        "- Back up your data.",
+        "- Don't let the power fail during the update, or your Mac may not start until it's revived. Connect a MacBook to its charger. A desktop Mac has no battery, so check that no power outages are planned, and use a UPS if you have one.",
+        "",
+        "**Option 1: Apple Configurator and DFU mode (needs a second Mac)**",
+        "1. Install the latest [Apple Configurator](https://apps.apple.com/app/apple-configurator/id1037126344) on the second Mac and connect that Mac to the internet.",
+        "2. Connect both Macs with a USB-C cable that supports power and data, not a Thunderbolt 3 cable. On the T2 Mac, only one port works. [Apple shows it for each model](https://support.apple.com/120694). On the Mac mini 2018, it's the Thunderbolt port next to HDMI.",
+        "3. Open Apple Configurator, and then start the T2 Mac in DFU mode. Its screen stays black.",
+        "   - **MacBook:** shut it down. Hold the power button, the right <kbd>Shift</kbd>, the left <kbd>Option</kbd> and the left <kbd>Control</kbd> key together for about 3 seconds.",
+        "   - **Desktop Mac:** unplug it from power for at least 10 seconds. Hold the power button while you plug it in again, and keep holding it for about 3 seconds.",
+        "4. When the DFU icon appears in Apple Configurator, select it and choose **Actions → Advanced → Revive Device**.",
+        "5. Wait until the T2 Mac restarts by itself, and don't unplug anything before that.",
+        "",
+        "⚠️ Choose **Revive**, not **Restore**. Restore erases the internal disk with all your data. If the second Mac runs macOS 14 or newer, you can also revive it in Finder, without Apple Configurator. Apple's [instructions](https://support.apple.com/108900) explain that and how to start DFU mode.",
+        "",
+        "**Option 2: Internet Recovery (no second Mac needed)**",
+        "1. Turn on the T2 Mac and hold <kbd>Option</kbd>-<kbd>Command</kbd>-<kbd>R</kbd> until a globe appears. This starts without OpenCore.",
+        "2. If Tahoe is already installed, open **Disk Utility** and add a new APFS volume. An older macOS can't be installed over Tahoe. Don't erase your Tahoe volume.",
+        "3. Choose **Reinstall macOS** and select the new volume, or your normal disk if it has an older macOS. Recovery usually offers the newest macOS that Apple supports on your Mac: **Sequoia**, or **Sonoma** for the MacBook Air 2018 and 2019.",
+        "4. When it's installed, install all updates in **System Settings → General → Software Update**. bridgeOS is updated along with macOS if needed, and your Mac may restart several times.",
+        "5. To go back to Tahoe, hold <kbd>Option</kbd> at power-on and choose **EFI Boot**.",
+        "",
+        "Afterwards, run `system_profiler SPiBridgeDataType` again to check the new version.",
+        "",
+        "_Answered automatically. If you meant something else, just say so._"
+      ],
+      "reply_de": [
+        "Hallo @{login}, wenn Apple macOS Tahoe auf deinem T2-Mac nicht unterstützt, aktualisiert die Installation von Tahoe bridgeOS nicht, also die Firmware des T2-Chips. Auch BridgePatcher kann sie nicht aktualisieren, Apples eigene Werkzeuge aber schon. Es gibt zwei Wege.",
+        "",
+        "**Vorher**",
+        "- Prüfe deine Version: Führe im Terminal `system_profiler SPiBridgeDataType` aus. Tahoe braucht bridgeOS **22.16 (22P)** oder neuer.",
+        "- Sichere deine Daten.",
+        "- Während des Updates darf der Strom nicht ausfallen, sonst startet der Mac eventuell erst wieder, wenn er wiederbelebt wurde. Schließe ein MacBook ans Ladegerät an. Ein Desktop-Mac hat keinen Akku: Prüfe, ob Stromabschaltungen geplant sind, und verwende eine USV, falls du eine hast.",
+        "",
+        "**Weg 1: Apple Configurator und DFU-Modus (braucht einen zweiten Mac)**",
+        "1. Installiere auf dem zweiten Mac den neuesten [Apple Configurator](https://apps.apple.com/app/apple-configurator/id1037126344) und verbinde diesen Mac mit dem Internet.",
+        "2. Verbinde beide Macs mit einem USB-C-Kabel, das Strom und Daten überträgt, nicht mit einem Thunderbolt-3-Kabel. Am T2-Mac funktioniert nur ein bestimmter Anschluss. [Apple zeigt ihn für jedes Modell](https://support.apple.com/120694). Beim Mac mini 2018 ist es der Thunderbolt-Anschluss neben HDMI.",
+        "3. Öffne Apple Configurator und starte dann den T2-Mac im DFU-Modus. Sein Bildschirm bleibt schwarz.",
+        "   - **MacBook:** Schalte es aus. Halte die Ein-/Austaste, die rechte <kbd>Umschalttaste</kbd>, die linke <kbd>Option</kbd>- und die linke <kbd>Control</kbd>-Taste zusammen etwa 3 Sekunden lang gedrückt.",
+        "   - **Desktop-Mac:** Trenne ihn mindestens 10 Sekunden lang vom Strom. Halte die Ein-/Austaste gedrückt, während du ihn wieder anschließt, und danach noch etwa 3 Sekunden.",
+        "4. Wähle das DFU-Symbol aus, sobald es in Apple Configurator erscheint, und dann den Befehl zum Wiederbeleben (englisch: **Actions → Advanced → Revive Device**).",
+        "5. Warte, bis der T2-Mac von selbst neu startet, und trenne vorher nichts.",
+        "",
+        "⚠️ Wähle **Wiederbeleben** (**Revive**), nicht **Wiederherstellen** (**Restore**). Wiederherstellen löscht die interne Festplatte mit allen Daten. Läuft auf dem zweiten Mac macOS 14 oder neuer, geht das auch im Finder, ohne Apple Configurator. [Apples Anleitung](https://support.apple.com/de-de/108900) erklärt das und den Start im DFU-Modus.",
+        "",
+        "**Weg 2: Internetwiederherstellung (ohne zweiten Mac)**",
+        "1. Schalte den T2-Mac ein und halte <kbd>Option</kbd>-<kbd>Befehl</kbd>-<kbd>R</kbd> gedrückt, bis ein Globus erscheint. Das startet ohne OpenCore.",
+        "2. Falls Tahoe schon installiert ist, öffne das **Festplattendienstprogramm** und füge ein neues APFS-Volume hinzu. Ein älteres macOS lässt sich nicht über Tahoe installieren. Lösche dein Tahoe-Volume nicht.",
+        "3. Wähle **macOS erneut installieren** und dann das neue Volume, oder deine normale Festplatte, falls dort ein älteres macOS ist. Meistens wird das neueste macOS angeboten, das Apple auf deinem Mac unterstützt: **Sequoia**, beim MacBook Air 2018 und 2019 **Sonoma**.",
+        "4. Installiere danach alle Updates unter **Systemeinstellungen → Allgemein → Softwareupdate**. bridgeOS wird dabei zusammen mit macOS aktualisiert, falls nötig, und der Mac startet eventuell mehrmals neu.",
+        "5. Um zu Tahoe zurückzukehren, halte beim Einschalten <kbd>Option</kbd> und wähle **EFI Boot**.",
+        "",
+        "Führe danach noch einmal `system_profiler SPiBridgeDataType` aus, um die neue Version zu prüfen.",
+        "",
+        "_Automatisch beantwortet. Falls etwas anderes gemeint war, einfach Bescheid geben._"
+      ],
+      "questions": true
     }
   ]
 }
