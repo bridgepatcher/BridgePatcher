@@ -307,6 +307,30 @@ class Frame(wx.Frame):
             logging.warning(f"Could not use a frosted background, using a normal one: {error}")
 
 
+    def Hide(self) -> bool:
+        """
+        Hide the window, even if only macOS and not wx knows that it's on screen
+
+        ShowWindowModal() on a frame that never called Show() makes AppKit put the frame on
+        screen to attach the sheet to it. wx still counts it as hidden, so its own Hide() does
+        nothing, and an empty title bar stays behind until the frame is destroyed.
+        """
+        if super().Hide():
+            return True
+        if sys.platform != "darwin":
+            return False
+        try:
+            import objc
+            window = objc.objc_object(c_void_p=self.GetHandle()).window()
+            if window is None or not window.isVisible():
+                return False
+            window.orderOut_(None)
+            return True
+        except Exception as error:
+            logging.warning(f"Could not hide a window: {error}")
+            return False
+
+
 class ChatGPTWebView(wx.Frame):
     """
     Small floating window embedding the ChatGPT web app, used by the

@@ -502,6 +502,7 @@ class BuildFrame(gui_support.Frame):
         """
         screen_location = self.GetScreenPosition()
         self._dismiss_modal()
+        self.Hide()
 
         main_menu_frame = gui_main_menu.MainFrame(
             None,
@@ -525,6 +526,7 @@ class BuildFrame(gui_support.Frame):
 
         screen_location = self.GetScreenPosition()
         self._dismiss_modal() # Hides first, so it feels responsive
+        self.Hide()
 
         install_oc_frame = gui_install_oc.InstallOCFrame(
             None,
