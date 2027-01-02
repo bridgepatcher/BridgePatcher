@@ -48,6 +48,7 @@ class RepatchTestCase(unittest.TestCase):
             wxpython_variant=True, launcher_script=None, detected_os=25, detected_os_build=NEW_BUILD, detected_os_version="26.2", patcher_version="2.0",
             patcher_support_pkg_version="1.0", patcher_name="BridgePatcher", app_icon_path=self.root / "icon.icns",
             root_patcher_succeeded=False, host_is_hackintosh=False, special_build=False, update_releases_api_url="", booted_oc_disk=None,
+            bundle_identifier="com.bridgepatcher.bridgepatcher", mdm_enrolled=False,
         )
         self.properties = {}
         self.patches = {"Legacy GPU": {}}
@@ -330,6 +331,29 @@ class TestRepatchAfterMacOSUpdate(RepatchTestCase):
                  mock.patch.object(auto_update.subprocess, "run") as run:
                 self.updater.run_deadline_restart()
                 self.assertEqual(run.call_count, restarts)
+
+
+class TestManagedMac(RepatchTestCase):
+
+    def test_opt_out_ignored_after_a_macos_update(self):
+        self.constants.mdm_enrolled = True
+        self.settings[auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY] = False
+        self.assertTrue(self.updater.repatch_after_macos_update())
+        self.assertIs(self.settings[auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY], False)
+
+    def test_boot_daemon_finishes_what_the_organization_requires(self):
+        detection = SimpleNamespace(patches=self.patches)
+        for enrolled, user_choice, cancelled in ((True, False, False), (False, False, True), (False, True, False)):
+            self.constants.mdm_enrolled = enrolled
+            state = {**self.updater._new_state(detection), "Attempts": 1}
+            # The enrollment can't be read while the Mac starts
+            self.constants.mdm_enrolled = False
+            self.settings[auto_update.AUTO_ROOT_PATCH_UPDATES_KEY] = user_choice
+            with self.subTest(enrolled=enrolled, user_choice=user_choice), \
+                 mock.patch.object(self.updater, "_check_state_still_valid", return_value="stop here"), \
+                 mock.patch.object(self.updater, "_finish") as finish:
+                self.updater._patch_from_boot_daemon(state)
+                self.assertEqual(finish.call_args.args[1], auto_update.Stage.CANCELLED if cancelled else auto_update.Stage.FAILED)
 
 
 class TestOptOutOnT2Macs(unittest.TestCase):

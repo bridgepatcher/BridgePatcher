@@ -21,6 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from . import attestation
 from . import network_handler
 from . import global_settings
+from . import mdm
 from . import update_channel_availability
 from . import project_status
 from . import endpoint_health
@@ -646,7 +647,7 @@ def older_versions_offered(global_constants: constants.Constants, update_dict: d
         list: {"Version", "Name", "Link", "Changelog", "SHA256"} per release, newest first,
               empty if none may be offered
     """
-    if global_constants.auto_update is not False or update_dict.get("ChannelSwitch", False):
+    if mdm.auto_app_updates_enabled(global_constants) or update_dict.get("ChannelSwitch", False):
         return []
     if endpoint_health.updates_forced():
         return []
@@ -897,7 +898,7 @@ class CheckBinaryUpdates:
                     logging.error("NextUpdateCheck value is invalid and will be ignored: %r", next_update_check)
 
         if include_prerelease is None:
-            include_prerelease = global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is True
+            include_prerelease = mdm.prereleases_included(self.constants)
 
         _ = repair_helper
 
@@ -1015,7 +1016,11 @@ class CheckBinaryUpdates:
                     # plain "up to date" (manual checks show last_error).
                     self.last_error = (
                         f"The {self.constants.update_channel_label} channel has no stable releases yet, only pre-releases. "
-                        "Tick \"Include pre-releases\" in Settings, then \"Check for updates\", to switch to its newest pre-release."
+                        + (
+                            "Tick \"Include pre-releases\" in Settings, then \"Check for updates\", to switch to its newest pre-release."
+                            if mdm.managed_update_setting(self.constants, mdm.PRERELEASES_POLICY_KEY) is None else
+                            mdm.PRERELEASES_MANAGED_TEXT
+                        )
                     )
                 return None
             logging.error("Could not find any valid versions in the repository releases.")

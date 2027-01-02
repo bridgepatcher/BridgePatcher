@@ -24,6 +24,7 @@ from .support import (
     reroute_payloads,
     commit_info,
     logging_handler,
+    mdm,
     uninstaller,
     update_channel_availability,
     updates
@@ -280,6 +281,8 @@ class BridgePatcher:
                 logging.info("Automatic updates disabled via --disable_auto_update")
             else:
                 logging.error("Automatic updates are disabled for this launch, but the choice could not be stored")
+            if mdm.auto_app_updates_enabled(self.constants):
+                logging.warning("Automatic updates stay on, the organization that manages this Mac decides about them")
 
         # Move the patcher back to the official channel if the GitHub account/repository
         # of this build's channel is gone (after GenerateDefaults(), which sets the channel).

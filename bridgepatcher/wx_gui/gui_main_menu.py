@@ -20,7 +20,8 @@ from ..support import (
     utilities,
     network_handler,
     project_status,
-    endpoint_health
+    endpoint_health,
+    mdm
 )
 from ..wx_gui import (
     gui_build,
@@ -505,7 +506,7 @@ class MainFrame(wx.Frame):
         # root patches alone then (prepare_root_patch_update() returns TURNED_OFF),
         # and only asks before installing OpenCore while the previous build's root
         # patches are still installed (auto_update.py, step 3).
-        if not auto_update.auto_opencore_updates_enabled():
+        if not auto_update.auto_opencore_updates_enabled(self.constants):
             logging.info("Automatic OpenCore updates turned off, asking instead")
             return False
         if self.constants.launcher_script is not None:
@@ -513,7 +514,7 @@ class MainFrame(wx.Frame):
             logging.info("Running from source, asking instead of updating automatically")
             return False
 
-        root_patches = auto_update.auto_root_patch_updates_enabled()
+        root_patches = auto_update.auto_root_patch_updates_enabled(self.constants)
         logging.info(f"Starting automatic OpenCore{' and root patch' if root_patches else ''} updates")
         try:
             import subprocess
@@ -532,7 +533,7 @@ class MainFrame(wx.Frame):
                 if root_patches else
                 "OpenCore is now updated automatically (automatic root patch updates are turned off). "
             )
-            + "You can turn this off in Settings > App."
+            + ("You can turn this off in Settings > App." if mdm.managed_update_setting(self.constants, mdm.AUTO_OPENCORE_UPDATES_POLICY_KEY) is None else "")
         )
         return True
 
@@ -702,7 +703,7 @@ class MainFrame(wx.Frame):
             # itself still runs, so the user is always told about new versions.
             forced = endpoint_health.updates_forced()
             from_source = self.constants.launcher_script is not None
-            ask_first = manual or channel_switch or from_source or (self.constants.auto_update is False and not forced)
+            ask_first = manual or channel_switch or from_source or (not mdm.auto_app_updates_enabled(self.constants) and not forced)
             # Automatic check after the snooze ran out: the update may not be
             # postponed again by cancelling it (see updates.snooze_has_expired()).
             mandatory = not ask_first and (updates.snooze_has_expired() or forced)
@@ -792,6 +793,8 @@ class MainFrame(wx.Frame):
         message = f"You are running the latest version ({self.constants.patcher_version_label})."
         if include_prerelease:
             message = f"You are running the latest version ({self.constants.patcher_version_label}), pre-releases included."
+        elif mdm.managed_update_setting(self.constants, mdm.PRERELEASES_POLICY_KEY) is not None:
+            message += f"\n\nPre-releases were not included. {mdm.PRERELEASES_MANAGED_TEXT}"
         else:
             message += "\n\nPre-releases were not included. Tick \"Include pre-releases\" in Settings to also look for alpha/beta builds."
         wx.MessageBox(

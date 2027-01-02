@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from .. import constants
-from . import global_settings, subprocess_wrapper, system_lock, updates, utilities
+from . import mdm, subprocess_wrapper, system_lock, updates, utilities
 
 # Not system_lock.STATE_DIRECTORY: the uninstaller removes it, and with it the package
 # the macOS Installer is still working with. macOS cleans this one up itself.
@@ -105,7 +105,9 @@ def find_update(global_constants: constants.Constants) -> tuple[str, str]:
         return "", updates.unsupported_version_message(global_constants, checker.unsupported_version)
     if checker.last_error:
         return "", checker.last_error
-    if global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is not True:
+    if not mdm.prereleases_included(global_constants):
+        if mdm.managed_update_setting(global_constants, mdm.PRERELEASES_POLICY_KEY) is not None:
+            return "", f"There is no newer stable version to update to. {mdm.PRERELEASES_MANAGED_TEXT}"
         return "", (
             "There is no newer stable version to update to. If you use a pre-release, tick \"Include pre-releases\" "
             "in Settings and try again."

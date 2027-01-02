@@ -84,7 +84,7 @@ class TestOlderVersionsOffered(unittest.TestCase):
              mock.patch.object(updates, "published_sha256", side_effect=published_sha256) as self.lookup, \
              mock.patch.object(updates, "verify_package_attestation", side_effect=verify_package_attestation):
             offered = updates.older_versions_offered(
-                types.SimpleNamespace(auto_update=auto_update), {"Older Releases": RELEASES, **update_dict}
+                types.SimpleNamespace(auto_update=auto_update, bundle_identifier="com.bridgepatcher.bridgepatcher", mdm_enrolled=False), {"Older Releases": RELEASES, **update_dict}
             )
         self.assertTrue(all(entry["SHA256"] == SHA256 for entry in offered))
         return [entry["Version"] for entry in offered]

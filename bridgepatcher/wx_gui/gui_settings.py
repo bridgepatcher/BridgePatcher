@@ -79,6 +79,7 @@ class SettingsFrame(wx.Frame):
         # Buttons are created as locals in '_generate_elements()'; keep a handle on
         # them here so handlers can reach their own button (e.g. to show progress)
         self._buttons: dict = {}
+        self._managed_settings: dict = {}  # Checkbox, description and its width per label
 
         self.frame_modal = wx.Dialog(parent, title=title, size=(600, 685))
         self._generate_elements(self.frame_modal)
@@ -303,6 +304,9 @@ class SettingsFrame(wx.Frame):
                 if "condition" in setting_info:
                     if setting_info["condition"] is False:
                         description.SetForegroundColour((128, 128, 128))
+                if "policy" in setting_info:
+                    self._managed_settings[setting] = (checkbox, description, column_width - 20)
+                    self._show_managed_setting(setting, setting_info)
 
                 # Check number of lines in description, and adjust spacer accordingly
                 # Wrap() rewrites the label, so count the resulting lines, not the source ones
@@ -414,8 +418,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto Root Patch Updates": {
                     "type": "checkbox",
-                    "value": not auto_update.auto_root_patch_updates_enabled(),
+                    "value": not auto_update.auto_root_patch_updates_enabled(self.constants),
                     "variable": auto_update.AUTO_ROOT_PATCH_UPDATES_KEY,
+                    "policy": mdm.AUTO_ROOT_PATCH_UPDATES_POLICY_KEY,
                     # Built when the box is clicked, so it can mention an update that
                     # is already prepared (see on_checkbox())
                     "warning": self._auto_root_patch_opt_out_warning,
@@ -429,8 +434,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto Patching After macOS Updates": {
                     "type": "checkbox",
-                    "value": not auto_update.auto_root_patch_after_macos_update_enabled(),
+                    "value": not auto_update.auto_root_patch_after_macos_update_enabled(self.constants),
                     "variable": auto_update.AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY,
+                    "policy": mdm.AUTO_REPATCH_POLICY_KEY,
                     "warning": (
                         "You are about to turn off automatic root patching after macOS updates.\n\n"
                         "macOS updates remove all root patches. You are asked at the next login instead, and until "
@@ -447,8 +453,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto Wi-Fi Firmware Updates": {
                     "type": "checkbox",
-                    "value": not auto_update.auto_t2_wifi_firmware_updates_enabled(),
+                    "value": not auto_update.auto_t2_wifi_firmware_updates_enabled(self.constants),
                     "variable": auto_update.AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY,
+                    "policy": mdm.AUTO_WIFI_FIRMWARE_POLICY_KEY,
                     "warning": (
                         "You are about to turn off automatic Wi-Fi firmware updates.\n\n"
                         "If your Mac's Wi-Fi firmware is missing or damaged, Wi-Fi doesn't work on macOS Tahoe "
@@ -466,8 +473,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto OpenCore Updates": {
                     "type": "checkbox",
-                    "value": not auto_update.auto_opencore_updates_enabled(),
+                    "value": not auto_update.auto_opencore_updates_enabled(self.constants),
                     "variable": auto_update.AUTO_OPENCORE_UPDATES_KEY,
+                    "policy": mdm.AUTO_OPENCORE_UPDATES_POLICY_KEY,
                     "warning": self._auto_opencore_opt_out_warning,
                     "description": [
                         "When enabled, OpenCore is no longer",
@@ -478,8 +486,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Turn Off Auto App Updates": {
                     "type": "checkbox",
-                    "value": not self.constants.auto_update,
+                    "value": not mdm.auto_app_updates_enabled(self.constants),
                     "variable": "AllowAutoUpdates",
+                    "policy": mdm.AUTO_APP_UPDATES_POLICY_KEY,
                     "description": [
                         "When enabled, the app will still automatically",
                         "check for updates.",
@@ -506,8 +515,9 @@ class SettingsFrame(wx.Frame):
                 },
                 "Include pre-releases": {
                     "type": "checkbox",
-                    "value": global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is True,
+                    "value": mdm.prereleases_included(self.constants),
                     "variable": "IncludePrereleases",
+                    "policy": mdm.PRERELEASES_POLICY_KEY,
                     "description": [
                         "When enabled, \"Check for updates\" also looks for",
                         "alpha/beta builds. These may be unstable.",
@@ -675,6 +685,30 @@ Hardware Information:
         self.app_stats.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
         self.app_stats.SetScrollbar(wx.HORIZONTAL, 0, 600, 1200)
 
+    def _show_managed_setting(self, label: str, setting_info: dict) -> None:
+        """
+        Grey out a setting the organization decided about, see mdm.managed_update_setting()
+        """
+        checkbox, description, width = self._managed_settings[label]
+        available = setting_info.get("condition") is not False
+        managed = mdm.managed_update_setting(self.constants, setting_info["policy"]) is not None
+
+        checkbox.SetValue(available and bool(setting_info["value"]))
+        checkbox.Enable(available and not managed)
+        description.SetLabel("\n".join(mdm.MANAGED_DESCRIPTION if available and managed else setting_info["description"]))
+        description.Wrap(width)
+        description.SetForegroundColour(wx.NullColour if available and not managed else (128, 128, 128))
+
+
+    def _refresh_managed_settings(self) -> None:
+        """
+        Apply changed policies to the settings that are already shown
+        """
+        settings = self._settings()
+        for label in self._managed_settings:
+            self._show_managed_setting(label, settings[self._find_parent_for_key(label)][label])
+
+
     def _populate_policies(self, panel: wx.Frame) -> None:
         bottom = max(child.GetPosition()[1] + child.GetSize()[1] for child in panel.GetChildren())
         self.policies_text = wx.StaticText(panel, label=mdm.policy_summary(self.constants), pos=(self.STOCK_WIDTH + 30, bottom + 20))
@@ -809,7 +843,7 @@ Hardware Information:
         """
         # Read the stored value at click time - the checkbox writes it
         # immediately via _update_global_settings, so this is always current.
-        include_prerelease = global_settings.GlobalEnviromentSettings().read_property("IncludePrereleases") is True
+        include_prerelease = mdm.prereleases_included(self.constants)
 
         thread = getattr(self, "update_thread", None)
         if thread is not None and thread.is_alive():
@@ -871,6 +905,7 @@ Hardware Information:
                 button.SetLabel("Sync Policies")
                 button.Enable()
                 self.policies_text.SetLabel(mdm.policy_summary(self.constants))
+                self._refresh_managed_settings()
             if synced and not reset:
                 return
             dialog = wx.MessageDialog(

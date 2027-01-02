@@ -22,6 +22,7 @@ SHA256    = hashlib.sha256(PACKAGE).hexdigest()
 CONSTANTS = types.SimpleNamespace(
     update_channels={"official": {"repo": "https://github.com/o/r/"}, "fork": {"repo": "https://github.com/f/r/"}},
     update_channel="fork", installed_update_channel="official", patcher_version="1.2.3",
+    bundle_identifier="com.bridgepatcher.bridgepatcher", mdm_enrolled=False,
 )
 
 
@@ -98,7 +99,7 @@ class TestFindUpdate(unittest.TestCase):
         checker.check_binary_updates.return_value = update
         with mock.patch.object(updates, "CheckBinaryUpdates", return_value=checker), \
              mock.patch.object(updates, "unsupported_version_message", return_value="unsupported"), \
-             mock.patch.object(uninstaller.global_settings, "GlobalEnviromentSettings") as settings:
+             mock.patch.object(uninstaller.mdm.global_settings, "GlobalEnviromentSettings") as settings:
             settings.return_value.read_property.return_value = prereleases
             result = uninstaller.find_update(CONSTANTS)
         # Ignores a snooze: the user is waiting for an answer

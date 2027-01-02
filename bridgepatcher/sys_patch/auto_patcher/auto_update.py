@@ -106,6 +106,7 @@ from ...support  import (
     notifications,
     system_lock,
     t2_wifi_firmware,
+    mdm,
 )
 from ..patchsets import (
     HardwarePatchsetDetection,
@@ -245,33 +246,48 @@ IGNORED_VALIDATIONS: set = {
 }
 
 
-def auto_root_patch_updates_enabled() -> bool:
+def auto_root_patch_updates_enabled(global_constants: constants.Constants = None) -> bool:
     """
-    Whether root patches are updated automatically (Settings > App)
+    Whether root patches are updated automatically (Settings > App). The organization's decision
+    comes first on a managed Mac. Without 'global_constants', only the user's own choice counts.
     """
-    return global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_UPDATES_KEY) is not False
+    enabled = global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_UPDATES_KEY) is not False
+    if global_constants is None:
+        return enabled
+    return mdm.update_setting(global_constants, mdm.AUTO_ROOT_PATCH_UPDATES_POLICY_KEY, enabled)
 
 
-def auto_root_patch_after_macos_update_enabled() -> bool:
+def auto_root_patch_after_macos_update_enabled(global_constants: constants.Constants) -> bool:
     """
     Whether root patches are installed again automatically after a macOS update
-    (Settings > Software updates)
+    (Settings > Software updates). The organization's decision comes first on a managed Mac.
     """
-    return global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY) is not False
+    return mdm.update_setting(
+        global_constants, mdm.AUTO_REPATCH_POLICY_KEY,
+        global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_KEY) is not False
+    )
 
 
-def auto_opencore_updates_enabled() -> bool:
+def auto_opencore_updates_enabled(global_constants: constants.Constants) -> bool:
     """
-    Whether OpenCore is updated automatically (Settings > App)
+    Whether OpenCore is updated automatically (Settings > App). The organization's decision
+    comes first on a managed Mac.
     """
-    return global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_UPDATES_KEY) is not False
+    return mdm.update_setting(
+        global_constants, mdm.AUTO_OPENCORE_UPDATES_POLICY_KEY,
+        global_settings.GlobalEnviromentSettings().read_property(AUTO_OPENCORE_UPDATES_KEY) is not False
+    )
 
 
-def auto_t2_wifi_firmware_updates_enabled() -> bool:
+def auto_t2_wifi_firmware_updates_enabled(global_constants: constants.Constants) -> bool:
     """
-    Whether missing or outdated T2 Wi-Fi firmware is staged automatically (Settings > Software updates)
+    Whether missing or outdated T2 Wi-Fi firmware is staged automatically (Settings > Software
+    updates). The organization's decision comes first on a managed Mac.
     """
-    return global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
+    return mdm.update_setting(
+        global_constants, mdm.AUTO_WIFI_FIRMWARE_POLICY_KEY,
+        global_settings.GlobalEnviromentSettings().read_property(AUTO_T2_WIFI_FIRMWARE_UPDATES_KEY) is not False
+    )
 
 
 def forget_root_patched_os_build() -> None:
@@ -765,7 +781,7 @@ class AutomaticUpdates:
         """
         self.opencore_wait_for_root_patches = False
 
-        if not auto_opencore_updates_enabled():
+        if not auto_opencore_updates_enabled(self.constants):
             logging.info("- Automatic OpenCore updates are turned off")
             return False
 
@@ -801,7 +817,7 @@ class AutomaticUpdates:
         # Lazy imports: efi_builder and the installer pull in most of the app, and
         # sys_patch (which imports this package) must not depend on them
         from ...efi_builder import build
-        from ...support     import install, mdm
+        from ...support     import install
 
         if not self._wait_for_payloads():
             return self._opencore_not_updated("Failed to mount BridgePatcher's internal payloads", error=True)
@@ -902,7 +918,7 @@ class AutomaticUpdates:
         spec = t2_wifi_firmware.get_verified_host_wifi_spec(self.constants.computer)
         if spec is None or self.constants.detected_os < os_data.os_data.tahoe:
             return False
-        if not auto_t2_wifi_firmware_updates_enabled():
+        if not auto_t2_wifi_firmware_updates_enabled(self.constants):
             logging.info("- Automatic Wi-Fi firmware updates are turned off")
             return False
 
@@ -1072,7 +1088,7 @@ class AutomaticUpdates:
             Without 'detection.patches', the old root patches only have to be reverted.
         """
         self._pending_needs_coretrust_anchor = False
-        if not auto_root_patch_updates_enabled():
+        if not auto_root_patch_updates_enabled(self.constants):
             return None, "Automatic root patch updates are turned off in Settings."
         reason = self._host_blocker()
         if reason:
@@ -1084,7 +1100,7 @@ class AutomaticUpdates:
         if not detection.can_unpatch:
             return None, "The root patches can't be reverted on this Mac right now."
         if self.restart_needs_new_opencore():
-            if auto_opencore_updates_enabled():
+            if auto_opencore_updates_enabled(self.constants):
                 reason = self._opencore_target()[1]
             else:
                 reason = "Automatic OpenCore updates are turned off in Settings"
@@ -1107,7 +1123,7 @@ class AutomaticUpdates:
                     "Root patching now requires OpenCore with CoreTrustAnchor.kext. "
                     "Build and install OpenCore from BridgePatcher, restart, then update the root patches."
                 )
-            if auto_opencore_updates_enabled():
+            if auto_opencore_updates_enabled(self.constants):
                 reason = self._opencore_target()[1]
             else:
                 reason = "Automatic OpenCore updates are turned off in Settings"
@@ -1241,6 +1257,8 @@ class AutomaticUpdates:
         }
         if self._pending_needs_coretrust_anchor:
             state["Needs CoreTrustAnchor"] = True
+        if mdm.managed_update_setting(self.constants, mdm.AUTO_ROOT_PATCH_UPDATES_POLICY_KEY) is True:
+            state["Required By Organization"] = True
         return state
 
 
@@ -1417,7 +1435,7 @@ class AutomaticUpdates:
             logging.info("- Old root patches were already removed, waiting for a restart")
             return RootPatchUpdate.REVERTED
 
-        if not auto_root_patch_updates_enabled():
+        if not auto_root_patch_updates_enabled(self.constants):
             logging.info("- Automatic root patch updates are turned off")
             return RootPatchUpdate.TURNED_OFF
 
@@ -1534,13 +1552,12 @@ class AutomaticUpdates:
         return created + STATE_MAX_AGE
 
 
-    @staticmethod
-    def _deadline_enabled(after_macos_update: bool) -> bool:
+    def _deadline_enabled(self, after_macos_update: bool) -> bool:
         """
         Whether the Mac may restart on its own: not if the setting the update belongs to
         was turned off meanwhile
         """
-        return auto_root_patch_after_macos_update_enabled() if after_macos_update else auto_root_patch_updates_enabled()
+        return auto_root_patch_after_macos_update_enabled(self.constants) if after_macos_update else auto_root_patch_updates_enabled(self.constants)
 
 
     def _offer_restart(self, state: Optional[dict]) -> None:
@@ -1702,7 +1719,7 @@ class AutomaticUpdates:
             return False
         if utilities.host_blocks_root_patching(self.constants.computer, self.constants):
             return False
-        if not auto_root_patch_after_macos_update_enabled():
+        if not auto_root_patch_after_macos_update_enabled(self.constants):
             logging.info("- Installing root patches automatically after macOS updates is turned off")
             return False
         if global_settings.GlobalEnviromentSettings().read_property(AUTO_ROOT_PATCH_AFTER_MACOS_UPDATE_TRIED_KEY) == self._app_and_os_build():
@@ -1997,7 +2014,9 @@ class AutomaticUpdates:
             self._finish(state, Stage.FAILED, "An earlier attempt did not finish.")
             return
 
-        if not auto_root_patch_updates_enabled():
+        # Not asked from MDM again: the old root patches are already reverted, and if the
+        # enrollment can't be read this early, an ignored opt-out would leave the Mac without any
+        if state.get("Required By Organization") is not True and not auto_root_patch_updates_enabled():
             self._finish(state, Stage.CANCELLED, "Automatic root patch updates were turned off in Settings.")
             return
 
@@ -2221,7 +2240,7 @@ class AutomaticUpdates:
         if (
             stage == Stage.FAILED
             and state.get("OS Build") != self.constants.detected_os_build
-            and auto_root_patch_after_macos_update_enabled()
+            and auto_root_patch_after_macos_update_enabled(self.constants)
             and self._macos_update_removed_root_patches()
         ):
             # macOS was updated before the update finished: repatch_after_macos_update()

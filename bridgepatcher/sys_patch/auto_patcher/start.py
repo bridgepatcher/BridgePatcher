@@ -29,6 +29,7 @@ from ...support import (
     notifications,
     subprocess_wrapper,
     endpoint_health,
+    mdm,
 )
 from ..patchsets import (
     HardwarePatchsetDetection,
@@ -342,7 +343,7 @@ class StartAutomaticPatching:
             return False
         if update_dict.get("ChannelSwitch", False):
             return False
-        if self.constants.auto_update is False and not endpoint_health.updates_forced():
+        if not mdm.auto_app_updates_enabled(self.constants) and not endpoint_health.updates_forced():
             return False
         return Path(UPDATE_CHECK_AGENT_PATH).exists()
 

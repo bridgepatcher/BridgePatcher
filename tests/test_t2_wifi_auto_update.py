@@ -32,7 +32,8 @@ def tearDownModule():
 
 def _constants(model="MacBookAir9,1", device_id=0x4488, detected_os=None):
     computer = SimpleNamespace(real_model=model, t2_chip=True, wifi=SimpleNamespace(vendor_id=0x14E4, device_id=device_id))
-    return SimpleNamespace(computer=computer, detected_os=detected_os or os_data.os_data.tahoe, patcher_version="1.0", t2wlanhashstore_version="1.2.0")
+    return SimpleNamespace(computer=computer, detected_os=detected_os or os_data.os_data.tahoe, patcher_version="1.0", t2wlanhashstore_version="1.2.0",
+                           bundle_identifier="com.bridgepatcher.bridgepatcher", mdm_enrolled=False)
 
 
 class TestAutomaticWiFiFirmwareUpdate(unittest.TestCase):
