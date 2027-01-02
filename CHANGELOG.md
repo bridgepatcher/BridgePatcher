@@ -1,4 +1,17 @@
 # BridgePatcher changelog / BridgePatcher-Änderungsprotokoll
+## 4.0.0.2039000 - 4.0.0 beta 39
+This release gives BridgePatcher a new design with Liquid Glass on macOS 26 Tahoe and newer. On older macOS versions, nothing changes.
+
+**If you don't like the new design:** please tell us in [GitHub Discussions](https://github.com/bridgepatcher/BridgePatcher/discussions/new?category=general) what bothers you, and add a screenshot if you can. We'll use your feedback to decide whether to return to the old design. If you like it, let us know too. If something is broken or hard to read, please [open an issue](https://github.com/bridgepatcher/BridgePatcher/issues/new/choose) instead.
+
+**If you find the see-through windows distracting:** turn on "Reduce transparency" in the Accessibility settings of macOS, and then reopen BridgePatcher. Its windows then get a solid background again. This setting affects your whole Mac, not just BridgePatcher.
+
+This release:
+- uses Liquid Glass for the buttons. They're round now, with an outline that makes them easier to see in Light and Dark Mode, also for people with low vision. There's also more space between them ([#1361](https://github.com/bridgepatcher/BridgePatcher/pull/1361))
+- uses the macOS 26 look for the tabs, for example in the settings, and gives dropdown menus the same round shape and outline as the buttons. Dropdown menus stay gray, because macOS doesn't draw them with glass ([#1362](https://github.com/bridgepatcher/BridgePatcher/pull/1362))
+- adds a frosted background to the main menu and other windows, which blurs what's behind them. Panels that open inside a window, such as the settings, keep the background macOS gives them. The version number in the main menu has more contrast, so it stays readable ([#1363](https://github.com/bridgepatcher/BridgePatcher/pull/1363))
+- keeps the old design if your Mac has no graphics acceleration, for example before root patches are installed, because the effects would have to be drawn by the processor ([#1361](https://github.com/bridgepatcher/BridgePatcher/pull/1361), [#1363](https://github.com/bridgepatcher/BridgePatcher/pull/1363))
+
 ## 4.0.0.2038000 - 4.0.0 beta 38
 This release fixes two vulnerabilities: a fake login page could have been shown in the "Ask ChatGPT" window without you noticing, and the serial number of some managed Macs could be changed without an administrator password. It also lets organizations decide about updates, root patching and SIP on Macs they manage, updates OpenCore to the official 1.0.9 release, and fixes kexts sometimes not working after a restart because Lilu missed them.
 
