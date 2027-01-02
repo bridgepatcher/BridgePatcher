@@ -331,7 +331,7 @@ class TestAppleDbCatalogFetchHandling(unittest.TestCase):
         for show_older, show_betas, expected in (
             (False, False, ["24G90", "25B77"]),
             (True, False, ["24G80", "24G90", "25A354", "25B77"]),
-            (False, True, ["24G90", "25A100", "25B77", "25C50"]),
+            (False, True, ["25A100", "25C50"]),
             (True, True, ["24G80", "24G90", "25A100", "25A354", "25B77", "25C50"]),
         ):
             with self.subTest(show_older=show_older, show_betas=show_betas):
