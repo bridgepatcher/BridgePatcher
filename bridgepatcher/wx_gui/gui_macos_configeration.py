@@ -98,7 +98,7 @@ class MacosConfigFrame(wx.Frame):
                 revert_button.SetToolTip(
                     "Revert existing root patches on this T2 Mac to restore Apple's sealed system volume."
                 )
-                sizer.Add(revert_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
+                sizer.Add(revert_button, 0, wx.ALIGN_CENTER | wx.BOTTOM, 5)
             elif t2_wifi_spec is None:
                 root_patch_button = gui_support.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
                 root_patch_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_NORMAL))
@@ -106,7 +106,7 @@ class MacosConfigFrame(wx.Frame):
                 root_patch_button.SetToolTip(
                     "Root patching is disabled on Apple T2 Macs to keep the Signed System Volume sealed."
                 )
-                sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
+                sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.BOTTOM, 5)
         else:
             # Add root patch frame button
             root_patch_button = gui_support.Button(frame, label="Root Patching", pos=(-1, -1), size=(120, 30))
@@ -118,7 +118,7 @@ class MacosConfigFrame(wx.Frame):
             # gui_support.py.
             if (gui_support.CheckProperties(self.constants).host_can_root_patch() is False) or (self.constants.detected_os < os_data.os_data.big_sur):
                 root_patch_button.Disable()
-            sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.ALL, 0)
+            sizer.Add(root_patch_button, 0, wx.ALIGN_CENTER | wx.BOTTOM, 5)
 
         # Add return button
         return_button = gui_support.Button(frame, label="Return", pos=(-1, -1), size=(100, 30))

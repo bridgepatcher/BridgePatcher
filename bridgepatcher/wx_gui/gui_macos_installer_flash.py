@@ -299,7 +299,7 @@ class macOSInstallerFlashFrame(wx.Frame):
                 installer_button = gui_support.Button(frame_modal, label=app_str, pos=(-1, title_label.GetPosition()[1] + title_label.GetSize()[1] + spacer), size=(300, 30))
                 installer_button.Bind(wx.EVT_BUTTON, lambda event, temp=app: self.on_select(self.available_installers_local[temp]))
                 installer_button.Centre(wx.HORIZONTAL)
-                spacer += 25
+                spacer += 35
                 if unsupported:
                     installer_button.Disable()
                 elif entries == 1:
@@ -311,7 +311,7 @@ class macOSInstallerFlashFrame(wx.Frame):
             installer_button.Centre(wx.HORIZONTAL)
 
         # Button: Return to Main Menu
-        cancel_button = gui_support.Button(frame_modal, label="Return to Main Menu", pos=(-1, installer_button.GetPosition()[1] + installer_button.GetSize()[1]), size=(150, 30))
+        cancel_button = gui_support.Button(frame_modal, label="Return to Main Menu", pos=(-1, installer_button.GetPosition()[1] + installer_button.GetSize()[1] + 5), size=(150, 30))
         cancel_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         cancel_button.Centre(wx.HORIZONTAL)
 
@@ -387,24 +387,24 @@ class macOSInstallerFlashFrame(wx.Frame):
                 disk_button.Centre(wx.HORIZONTAL)
                 if entries == 1:
                     disk_button.SetDefault()
-                spacer += 25
+                spacer += 35
         else:
             disk_button = wx.StaticText(self.frame_modal, label="No disks found", pos=(-1, warning_label.GetPosition()[1] + warning_label.GetSize()[1] + 5))
             disk_button.SetFont(gui_support.font_factory(13, wx.FONTWEIGHT_BOLD))
             disk_button.Centre(wx.HORIZONTAL)
 
         # Create an installer image (.iso) instead, no disk needed
-        iso_button = gui_support.Button(self.frame_modal, label="Create ISO Image Instead", pos=(-1, disk_button.GetPosition()[1] + disk_button.GetSize()[1]), size=(200, 30))
+        iso_button = gui_support.Button(self.frame_modal, label="Create ISO Image Instead", pos=(-1, disk_button.GetPosition()[1] + disk_button.GetSize()[1] + 5), size=(200, 30))
         iso_button.Bind(wx.EVT_BUTTON, lambda event, temp=installer: self.on_create_iso(temp))
         iso_button.Centre(wx.HORIZONTAL)
 
         # Search for disks again
-        search_button = gui_support.Button(self.frame_modal, label="Search for disks again", pos=(-1, iso_button.GetPosition()[1] + iso_button.GetSize()[1]), size=(150, 30))
+        search_button = gui_support.Button(self.frame_modal, label="Search for disks again", pos=(-1, iso_button.GetPosition()[1] + iso_button.GetSize()[1] + 5), size=(150, 30))
         search_button.Bind(wx.EVT_BUTTON, lambda event, temp=installer: self.on_select(temp))
         search_button.Centre(wx.HORIZONTAL)
 
         # Button: Return to Main Menu
-        cancel_button = gui_support.Button(self.frame_modal, label="Return to Main Menu", pos=(-1, search_button.GetPosition()[1] + search_button.GetSize()[1]), size=(150, 30))
+        cancel_button = gui_support.Button(self.frame_modal, label="Return to Main Menu", pos=(-1, search_button.GetPosition()[1] + search_button.GetSize()[1] + 5), size=(150, 30))
         cancel_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         cancel_button.Centre(wx.HORIZONTAL)
 
@@ -475,15 +475,15 @@ class macOSInstallerFlashFrame(wx.Frame):
             partition_button = gui_support.Button(self.frame_modal, label=label, pos=(-1, warning_label.GetPosition()[1] + warning_label.GetSize()[1] + spacer), size=(button_width, 30))
             partition_button.Bind(wx.EVT_BUTTON, lambda event, temp=identifier: self.on_select_partition(disk, disk["partitions"][temp], installer))
             partition_button.Centre(wx.HORIZONTAL)
-            spacer += 25
+            spacer += 35
 
         # Button: Back to disk selection
-        back_button = gui_support.Button(self.frame_modal, label="Back to Disk Selection", pos=(-1, partition_button.GetPosition()[1] + partition_button.GetSize()[1]), size=(150, 30))
+        back_button = gui_support.Button(self.frame_modal, label="Back to Disk Selection", pos=(-1, partition_button.GetPosition()[1] + partition_button.GetSize()[1] + 5), size=(150, 30))
         back_button.Bind(wx.EVT_BUTTON, lambda event, temp=installer: self.on_select(temp))
         back_button.Centre(wx.HORIZONTAL)
 
         # Button: Return to Main Menu
-        cancel_button = gui_support.Button(self.frame_modal, label="Return to Main Menu", pos=(-1, back_button.GetPosition()[1] + back_button.GetSize()[1]), size=(150, 30))
+        cancel_button = gui_support.Button(self.frame_modal, label="Return to Main Menu", pos=(-1, back_button.GetPosition()[1] + back_button.GetSize()[1] + 5), size=(150, 30))
         cancel_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
         cancel_button.Centre(wx.HORIZONTAL)
 

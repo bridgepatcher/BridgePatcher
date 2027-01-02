@@ -193,14 +193,14 @@ class InstallOCFrame(wx.Frame):
                 disk_button.Bind(wx.EVT_BUTTON, lambda event, disk=disk: self._display_volumes(disk, self.available_disks))
                 if disk_root == self.available_disks[disk]['disk'] or items == 1:
                     disk_button.SetDefault()
-                spacer += 25
+                spacer += 35
 
             if disk_root:
                 disk_label = wx.StaticText(dialog, label="Note: Blue represent the disk OpenCore is currently booted from", pos=(-1, disk_button.GetPosition()[1] + disk_button.GetSize()[1] + 5))
                 disk_label.SetFont(gui_support.font_factory(10, wx.FONTWEIGHT_NORMAL))
                 disk_label.Centre(wx.HORIZONTAL)
             else:
-                disk_label = wx.StaticText(dialog, label="", pos=(-1, disk_button.GetPosition()[1] + 15))
+                disk_label = wx.StaticText(dialog, label="", pos=(-1, disk_button.GetPosition()[1] + 20))
                 disk_label.SetFont(gui_support.font_factory(10, wx.FONTWEIGHT_NORMAL))
         else:
             disk_label = wx.StaticText(dialog, label="Failed to find any applicable disks", pos=(-1, gpt_note.GetPosition()[1] + gpt_note.GetSize()[1] + 5))
@@ -211,7 +211,7 @@ class InstallOCFrame(wx.Frame):
         search_button.Centre(wx.HORIZONTAL)
         search_button.Bind(wx.EVT_BUTTON, self.on_reload_frame)
 
-        return_button = gui_support.Button(dialog, label="Return to Main Menu", size=(150,30), pos=(-1, search_button.GetPosition()[1] + search_button.GetSize()[1]))
+        return_button = gui_support.Button(dialog, label="Return to Main Menu", size=(150,30), pos=(-1, search_button.GetPosition()[1] + search_button.GetSize()[1] + 5))
         return_button.Centre(wx.HORIZONTAL)
         return_button.Bind(wx.EVT_BUTTON, self.on_return_to_main_menu)
 
@@ -260,6 +260,7 @@ class InstallOCFrame(wx.Frame):
             logging.info(f"- {partitions[partition]['partition']} - {partitions[partition]['name']} - {partitions[partition]['size']}" + (f" (blocked: {blocked_reason})" if blocked_reason else ""))
             disk_button = gui_support.Button(dialog, label=f"{partitions[partition]['partition']} - {partitions[partition]['name']} - {partitions[partition]['size']}", size=(longest_label, 30))
             sizer.Add(disk_button, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.LEFT | wx.RIGHT, 10)
+            sizer.AddSpacer(5)
             if blocked_reason:
                 # T2 Macs: EFI partition shared with Linux - OpenCore needs its own partition
                 disk_button.Disable()

@@ -138,12 +138,31 @@ class Button(wx.Button):
             # wx.Button sized itself for the standard style
             self.InvalidateBestSize()
             self.SetInitialSize(kwargs.get("size", wx.DefaultSize))
+            self._draw_outline()
 
 
     def SetLabel(self, label: str) -> None:
         # wxWidgets sets the standard style again with every new label
         super().SetLabel(label)
         self._use_glass_style()
+
+
+    def _draw_outline(self) -> None:
+        """
+        Thin gray outline, otherwise the glass can't be seen on the white windows of Light Mode
+        """
+        try:
+            import objc
+            from Quartz.CoreGraphics import CGColorCreateGenericGray
+            view = objc.objc_object(c_void_p=self.GetHandle())
+            view.setWantsLayer_(True)
+            layer = view.layer()
+            layer.setCornerRadius_(view.bounds().size.height / 2)
+            layer.setBorderWidth_(1)
+            # Half transparent, so it fits Light and Dark Mode
+            layer.setBorderColor_(CGColorCreateGenericGray(0.5, 0.35))
+        except Exception as error:
+            logging.debug(f"Could not draw the outline of the button: {error}")
 
 
     def _use_glass_style(self) -> bool:
@@ -163,6 +182,7 @@ class Button(wx.Button):
             if view.bezelStyle() != AppKit.NSBezelStyleRounded:
                 return False
             view.setBezelStyle_(AppKit.NSBezelStyleGlass)
+            view.setBorderShape_(AppKit.NSControlBorderShapeCapsule)
             return True
         except Exception as error:
             logging.debug(f"Could not use the glass button style: {error}")

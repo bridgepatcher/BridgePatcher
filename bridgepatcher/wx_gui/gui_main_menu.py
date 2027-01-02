@@ -187,7 +187,7 @@ class MainFrame(wx.Frame):
         DESCRIPTION_MAX_WIDTH = 270
 
         button_x = 25
-        button_y = self.model_button.GetPosition()[1] + 30
+        button_y = self.model_button.GetPosition()[1] + 40
         rollover = (len(menu_buttons) + 1) // 2
         index = 0
         max_height = 0
@@ -228,7 +228,7 @@ class MainFrame(wx.Frame):
                 info_btn.SetToolTip("Click to read the detailed explanation of this option and its parameters.")
                 info_btn.Bind(wx.EVT_BUTTON, lambda event, tab=button_function["info_tab"]: self.on_show_test_info(event, tab))
 
-            description_label = wx.StaticText(self, label='\n'.join(button_function["description"]), pos=(button_x + 72, button.GetPosition()[1] + 33))
+            description_label = wx.StaticText(self, label='\n'.join(button_function["description"]), pos=(button_x + 72, button.GetPosition()[1] + 37))
             description_label.SetFont(gui_support.font_factory(10, wx.FONTWEIGHT_NORMAL))
             # These labels are absolutely positioned: the left column starts at x+72 and the
             # right column's icon at 360, so anything wider than this runs underneath the
@@ -237,7 +237,7 @@ class MainFrame(wx.Frame):
             description_label.Wrap(DESCRIPTION_MAX_WIDTH)
 
             # Maintain spacing - grows if a wrapped description needs more than two lines
-            row_height = max(85, 33 + description_label.GetSize()[1] + 20)
+            row_height = max(85, 37 + description_label.GetSize()[1] + 20)
             button_y += row_height
 
             if button_y > max_height:
@@ -246,7 +246,7 @@ class MainFrame(wx.Frame):
             index += 1
             if index == rollover:
                 button_x = 360
-                button_y = self.model_button.GetPosition()[1] + 30
+                button_y = self.model_button.GetPosition()[1] + 40
 
         # --- COPYRIGHT ---
         copy_label = wx.StaticText(self, label=self.constants.copyright_date, pos=(-1, max_height + 25))
