@@ -147,6 +147,25 @@ class TestChatGPTWindow(unittest.TestCase):
                 window.SetTitle.assert_called_once_with(title)
                 window.website_limits.update.assert_called_once_with()
 
+    def test_reload(self):
+        for current, loads_again in (("https://chatgpt.com/c/1", False), ("", True), ("about:blank", True)):
+            with self.subTest(current=current):
+                window = mock.Mock(url="https://chatgpt.com")
+                window.browser.GetCurrentURL.return_value = current
+                self.gui_support.ChatGPTWebView.on_reload(window, mock.Mock())
+                self.assertEqual(window.browser.Reload.called, not loads_again)
+                self.assertEqual(window.browser.LoadURL.called, loads_again)
+
+    def test_back_and_forward(self):
+        for available in (True, False):
+            with self.subTest(available=available):
+                window = mock.Mock()
+                window.browser.CanGoBack.return_value = window.browser.CanGoForward.return_value = available
+                self.gui_support.ChatGPTWebView.on_back(window, mock.Mock())
+                self.gui_support.ChatGPTWebView.on_forward(window, mock.Mock())
+                self.assertEqual(window.browser.GoBack.called, available)
+                self.assertEqual(window.browser.GoForward.called, available)
+
 
 class TestReleaseNotesLinks(unittest.TestCase):
 
