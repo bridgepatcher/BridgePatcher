@@ -111,9 +111,11 @@ const same = (a, b, re) => {
   const all = s => (s.match(re) || []).sort().join('\n');
   return all(a) === all(b);
 };
+// The buttons that keep or erase a Mac's data in DFU mode. Many languages have one word for both
+const DFU_BUTTONS = /\*\*(?:Revive|Restore)[^*]*\*\*/g;
 // Model names and versions have to survive, or the checks would miss them
 const checkPost = (old, line) => (same(old, line, /[\w.,-]*\d[\w.,-]*\w/g) ? line : `${line} (${old})`);
-const checkReply = (old, line) => ([/https?:\/\/[^\s)"'>]+/g, /`[^`]*`/g, /@[\w-]+/g, /<[^>]*>?/g, /\]\(/g, /#\d+/g].every(re => same(old, line, re)) ? line : old);
+const checkReply = (old, line) => ([/https?:\/\/[^\s)"'>]+/g, /`[^`]*`/g, /@[\w-]+/g, /<[^>]*>?/g, /\]\(/g, /#\d+/g, DFU_BUTTONS].every(re => same(old, line, re)) ? line : old);
 
 // ---- Posts ------------------------------------------------------------------
 
@@ -176,7 +178,8 @@ function apply(context, translation) {
 const write = language => `You translate replies of the BridgePatcher support bot from English to ${language}. BridgePatcher is an app that installs macOS on older Macs. ` +
   'The input is JSON: {"lines": {"<key>": "<text>"}}. Reply only with JSON: {"lines": {"<key>": "<translation>"}} with the same keys. ' +
   'Write simply and politely. Keep Markdown, links, HTML, inline code, versions, @mentions and #numbers exactly as they are. ' +
-  'BridgePatcher\'s own windows, tabs, settings and buttons stay in English, because the app is in English. For macOS menus and settings use the names macOS has in that language. Keep warnings and conditions complete.';
+  'BridgePatcher\'s own windows, tabs, settings and buttons stay in English, because the app is in English. For macOS menus and settings use the names macOS has in that language. Keep warnings and conditions complete. ' +
+  'Keep the buttons **Revive** and **Restore** in English, and never use the same word for both actions: reviving keeps all data, restoring erases it.';
 
 // Marks which English text a translated comment was made from, so it isn't
 // translated and edited again when nothing changed
